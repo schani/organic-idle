@@ -1,0 +1,14 @@
+{
+  "name": "vivarium",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "bench": "node bench/bench.mjs",
+    "shot": "node tools/shot.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1",
+    "three": "^0.170.0"
+  }
+}
