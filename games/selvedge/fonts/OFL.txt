@@ -1,0 +1,4 @@
+IM Fell DW Pica, IM Fell DW Pica SC: copyright 2010 Igino Marini.
+Reenie Beanie: copyright 2010 Typeco.
+All three are licensed under the SIL Open Font License 1.1, https://openfontlicense.org
+Files are the latin subsets served by Google Fonts, unmodified.

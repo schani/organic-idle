@@ -84,7 +84,7 @@ export function startHost({ module, frame, onEvents = () => {} }) {
       owed += dt * h.speed * tps;
       let n = 0;
       while (owed >= 1 && performance.now() - t0 < 10) { step(); owed -= 1; n++; }
-      if (owed > tps) owed = 0; // overloaded: drop the backlog
+      if (owed > Math.max(2, tps * h.speed)) owed = 0; // overloaded: drop the backlog
       alpha = Math.min(1, owed);
       if (n) h.stats.tickMs += ((performance.now() - t0) / n - h.stats.tickMs) * 0.05;
       const ev = sim.drainEvents();

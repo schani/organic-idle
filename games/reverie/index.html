@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Reverie</title>
+<style>
+@font-face{font-family:Fell;src:url(fonts/fell.woff2)}
+@font-face{font-family:Fell;font-style:italic;src:url(fonts/fell-italic.woff2)}
+html,body{margin:0;height:100%;background:#0b0606;overflow:hidden;overscroll-behavior:none}
+#panel{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#fail{position:fixed;inset:40% 10%;font:18px Georgia,serif;color:#c9a35a;text-align:center;pointer-events:none}
+</style>
+<canvas id="panel"></canvas>
+<div id="fail" role="alert"></div>
+<script type="module" src="main.js"></script>
+</html>

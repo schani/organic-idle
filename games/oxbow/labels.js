@@ -1,0 +1,244 @@
+// Lettering, neatline and north arrow, on a 2D canvas above the press.
+import { MX } from './valley.js';
+import { RIB, M } from './sim.js';
+import { W } from './river.js';
+
+export const INK = '#2a2321', BLUE = '#21546f', RED = '#8a4a30', PAPER = 'rgba(244,236,216,';
+const ROMAN = '"Ox Roman"', ITALIC = 'italic', GOTHIC = '"Ox Gothic"';
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+export function makeLabels(canvas, v) {
+  const g = canvas.getContext('2d');
+  const set = new Map();                 // key → label
+  let widths = new Map(), w = 0, h = 0, dpr = 1, due = 0, dirty = true, numbered = -1, numbers = [], river = null, lastCam = '', busy = [];
+  const width = (font, ch) => { const k = font + ch; let q = widths.get(k); if (q === undefined) { g.font = font; q = g.measureText(ch).width; widths.set(k, q); } return q; };
+  const measure = (font, text, gap) => { let t = 0; for (const ch of text) t += width(font, ch) + gap; return t - gap; };
+
+  // glyph positions along a screen polyline, starting at arc `from`, `lift` pixels to its left
+  function along(pts, font, text, gap, from, lift) {
+    const out = [];
+    let i = 0, at = 0, seg = Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]), pos = from;
+    for (const ch of text) {
+      const cw = width(font, ch), mid = pos + cw / 2;
+      while (at + seg < mid && i < pts.length - 2) { at += seg; i++; seg = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]); }
+      const f = (mid - at) / (seg || 1), ax = pts[i][0], ay = pts[i][1], bx = pts[i + 1][0], by = pts[i + 1][1];
+      const p = Math.max(0, i - 1), q = Math.min(pts.length - 1, i + 2), a = Math.atan2(pts[q][1] - pts[p][1], pts[q][0] - pts[p][0]);
+      out.push({ ch, x: ax + (bx - ax) * f + Math.sin(a) * lift, y: ay + (by - ay) * f - Math.cos(a) * lift, a, w: cw });
+      pos += cw + gap;
+    }
+    return out;
+  }
+  const smooth = (pts, n) => { for (let k = 0; k < n; k++) pts = pts.map((p, i) => (i && i < pts.length - 1 ? [(pts[i - 1][0] + 2 * p[0] + pts[i + 1][0]) / 4, (pts[i - 1][1] + 2 * p[1] + pts[i + 1][1]) / 4] : p)); return pts; };
+
+  // ---- collision, by circles ----
+  let taken = [];
+  const inFrame = (x, y, r) => { const [fx, fy, fw, fh] = v.frame; return x - r > fx + 5 && y - r > fy + 5 && x + r < fx + fw - 5 && y + r < fy + fh - 5 && !busy.some(([bx, by, bw, bh]) => x + r > bx && x - r < bx + bw && y + r > by && y - r < by + bh); };
+  const free = (c) => c.every(([x, y, r]) => inFrame(x, y, r) && taken.every(([a, b, q]) => (a - x) ** 2 + (b - y) ** 2 > (q + r) ** 2 * 0.86));
+  const discs = (gl, r) => gl.filter((_, i) => i % 2 === 0 || i === gl.length - 1).map((q) => [q.x, q.y, r]);
+
+  function placeCurve(l, sim) { // along the lake, on whichever stretch and side reads best
+    const p = l.src.p, raw = [];
+    for (let i = 0; i < p.length; i += 2) raw.push(v.toScreen(p[i], p[i + 1]));
+    const need = measure(l.font, l.text, l.gap), lane = W * 0.5 * v.k * Math.max(1, 0.62 / v.k) + 2 + l.size * 0.36;
+    let best = null;
+    for (const flip of [false, true]) {
+      const pts = smooth(flip ? raw.slice().reverse() : raw, 6);
+      let total = 0;
+      for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      if (total < need * 0.8) continue;
+      for (let f = 0; f <= 10; f++) for (const [n, lift] of [lane, -lane, lane * 1.8, -lane * 1.8].entries()) {
+        const gl = along(pts, l.font, l.text, l.gap, ((Math.max(0, total - need)) * f) / 10, lift);
+        const upright = gl.reduce((a, q) => a + Math.cos(q.a), 0) / gl.length;
+        if (upright < 0.45) continue;
+        let bend = 0, tight = false;
+        for (let i = 1; i < gl.length; i++) { const d = Math.hypot(gl[i].x - gl[i - 1].x, gl[i].y - gl[i - 1].y), want = (gl[i].w + gl[i - 1].w) / 2 + l.gap; if (d < want * 0.8 || d > want * 1.45) tight = true; bend += Math.abs(Math.sin(gl[i].a - gl[i - 1].a)); }
+        if (tight) continue;
+        const c = discs(gl, l.size * 0.5);
+        if (!free(c)) continue;
+        const wet = gl.reduce((a, q) => { const [x, y] = v.toWorld(q.x, q.y), k = sim.cellAt(x, y); return a + (k >= 0 && sim.f.dist[k] < 12 ? 1 : 0); }, 0) / gl.length;
+        const score = upright * 1.4 - bend * 0.5 - wet * 3.2 - (n > 1 ? 0.25 : 0), slot = (flip ? 100 : 0) + f * 4 + n, held = score + (l.slot === slot ? 0.35 : 0);
+        if (!best || held > best.score) best = { score: held, glyphs: gl, c, slot };
+      }
+    }
+    return best && best.score > -0.4 ? best : null;
+  }
+
+  function placeTown(l, sim) {
+    const t = l.src, [x, y] = v.toScreen(t.x, t.y), need = measure(l.font, l.text, l.gap), r = (6 + Math.sqrt(Math.min(80, t.pop / 13)) * 1.5) * Math.max(0.75, v.k) + 3;
+    let best = null;
+    [[r, l.size * 0.32, 0], [-r - need, l.size * 0.32, 0.15], [-need / 2, -r - 2, 0.1], [-need / 2, r + l.size * 0.75, 0.12], [r * 0.7, -r * 0.6, 0.1], [r * 0.7, r * 0.6 + l.size * 0.6, 0.1], [-need - r * 0.7, -r * 0.6, 0.2], [-need - r * 0.7, r * 0.6 + l.size * 0.6, 0.2]].forEach(([dx, dy, pen], i) => {
+      const gl = [];
+      let q = x + dx;
+      for (const ch of l.text) { const cw = width(l.font, ch); gl.push({ ch, x: q + cw / 2, y: y + dy - l.size * 0.32, a: 0, w: cw }); q += cw + l.gap; }
+      const c = discs(gl, l.size * 0.48);
+      if (!free(c)) return;
+      const wet = gl.reduce((a, p) => { const [wx, wy] = v.toWorld(p.x, p.y), k = sim.cellAt(wx, wy); return a + (k >= 0 && sim.f.dist[k] < 12 ? 1 : 0); }, 0) / gl.length;
+      const score = 1 - pen - wet * 2.2 + (l.slot === i ? 0.35 : 0);
+      if (!best || score > best.score) best = { score, glyphs: gl, c, slot: i };
+    });
+    return best;
+  }
+
+  function placeRiver(l, sim) { // the river's name, large and loose, across the bottoms
+    const { valley, f } = sim, need = measure(l.font, l.text, l.gap);
+    let best = null;
+    for (let f0 = 0; f0 < 9; f0++) for (const lane of [0.2, 0.35, 0.5, 0.65, 0.8]) {
+      const x0 = 90 + f0 * 130, pts = [];
+      for (let x = x0; x < Math.min(MX - 60, x0 + (need / v.k) * 1.35); x += 25) { const a = valley.top(x), b = valley.bottom(x); pts.push(v.toScreen(x, a + (b - a) * (lane + 0.05 * Math.sin(x / 140 + f0)))); }
+      if (pts.length < 6) continue;
+      const line = smooth(pts, 12), gl = along(line, l.font, l.text, l.gap, 0, 0);
+      const c = discs(gl, l.size * 0.55);
+      if (!free(c)) continue;
+      const wet = gl.reduce((a, q) => { const [x, y] = v.toWorld(q.x, q.y), k = sim.cellAt(x, y); return a + (k >= 0 ? (f.dist[k] < 16 ? 1.6 : 0) + (sim.wet[k] > 1000 ? 0.8 : 0) + 0.7 * (1 - f.veg[k] / M) + (sim.valley.upland[k] ? 3 : 0) : 5); }, 0) / gl.length;
+      const score = -wet + (l.slot === f0 * 10 + lane ? 0.12 : 0);
+      if (!best || score > best.score) best = { score, glyphs: gl, c, slot: f0 * 10 + lane };
+    }
+    return best && best.score > -1.1 ? best : null;
+  }
+
+  // Stage numbers sit on courses that still show.
+  function renumber(sim) {
+    const rs = sim.s.ribbons, river = sim.river;
+    numbers = [];
+    for (let r = rs.length - 3; r >= 0; r -= 1) {
+      const p = rs[r].p, n = p.length / 2;
+      let got = 0;
+      for (let t = 0; t < 7 && got < 1; t++) {
+        const i = 4 + ((rs[r].k * 37 + t * 53) % Math.max(1, n - 8)), x = RIB(p[i * 2]), y = RIB(p[i * 2 + 1]);
+        if (x < 40 || x > MX - 40 || sim.river.nearest(x, y).d < 16 || numbers.some((q) => Math.hypot(q.x - x, q.y - y) < 95)) continue;
+        let seen = true;
+        for (let k = r + 1; k < rs.length && seen; k++) { const q = rs[k].p; for (let j = 0; j < q.length; j += 2) if (Math.abs(RIB(q[j]) - x) < 9 && Math.abs(RIB(q[j + 1]) - y) < 9) { seen = false; break; } }
+        if (!seen) continue;
+        const a = Math.atan2(p[i * 2 + 3] - p[i * 2 - 1], p[i * 2 + 2] - p[i * 2 - 2]);
+        numbers.push({ x, y, text: String(rs[r].k + 1), a }); got++;
+      }
+    }
+  }
+
+  function plan(sim) {
+    const s = sim.s, seen = new Set(), z = clamp(v.zoom ** 0.35, 1, 1.7) * (v.turned ? 0.86 : 1), want = [];
+    const add = (key, spec) => { seen.add(key); let l = set.get(key); if (!l) { l = { key, a: 0, n: 0, slot: -1 }; set.set(key, l); } Object.assign(l, spec); want.push(l); };
+    for (const t of s.towns) if (t.known) { const size = Math.round((t.pop > 700 ? 15 : t.pop > 300 ? 13 : t.pop > 90 ? 11.5 : 10.5) * z * 2) / 2; add(t.id, { text: t.pop > 700 ? t.name.toUpperCase() : t.name, size: t.pop > 700 ? size * 0.88 : size, gap: t.pop > 700 ? 1.1 : 0.15, font: `${t.pop > 700 ? 12.5 * z : size}px ${ROMAN}`, ink: INK, src: t, place: placeTown, rank: 1000 + t.pop }); }
+    for (const l of s.lakes) if (l.known && l.fill < 0.8 && l.len > 100) { const size = Math.round((l.len > 420 ? 13 : 11.5) * z * 2) / 2; add(l.id, { text: l.name, size, gap: 0.7, font: `${ITALIC} ${size}px ${ROMAN}`, ink: BLUE, src: l, place: placeCurve, rank: 200 + l.len * (1 - l.fill) }); }
+    for (const q of s.sites.slice(-5)) if (s.t - q.t < 500) add(`x${q.name}${q.t}`, { text: `${q.name} (lost)`, size: 9.5 * z, gap: 0.2, font: `${ITALIC} ${9.5 * z}px ${ROMAN}`, ink: RED, src: { x: q.x, y: q.y, pop: 1 }, place: placeTown, rank: 100 - (s.t - q.t) / 20 });
+    for (const q of s.wrecks) add(`w${q.name}${q.t}`, { text: `wreck of the ${q.name}`, size: 9 * z, gap: 0.2, font: `${ITALIC} ${9 * z}px ${ROMAN}`, ink: INK, src: { x: q.x, y: q.y, pop: 1 }, place: placeTown, rank: 60 });
+    for (const q of s.groves) add(`g${q.t}${q.x}`, { text: q.name, size: 10 * z, gap: 1, font: `${ITALIC} ${10 * z}px ${ROMAN}`, ink: RED, src: { x: q.x, y: q.y + 20, pop: 1 }, place: placeTown, rank: 300 });
+    if (v.zoom < 1.8) add('river', { text: `${s.name} River`.toUpperCase(), size: 25 * z, gap: 17 * z, font: `${ITALIC} ${25 * z}px ${ROMAN}`, ink: BLUE, faint: 0.8, src: null, place: placeRiver, rank: 5000 });
+    taken = [];
+    for (const t of s.towns) { const [x, y] = v.toScreen(t.x, t.y); taken.push([x, y, (4 + Math.sqrt(Math.min(80, t.pop / 13)) * 1.2) * v.k]); }
+    want.sort((a, b) => b.rank - a.rank);
+    for (const l of want) {
+      const r = l.place(l, sim);
+      l.want = !!r;
+      if (!r) continue;
+      if (l.glyphs && l.a > 0.05 && r.slot !== undefined && l.slot !== r.slot && l.slot !== -1) { l.next = r; l.want = false; if (l.a < 0.1) take(l, r); } else take(l, r);
+      taken.push(...r.c);
+    }
+    for (const [k, l] of set) if (!seen.has(k)) { l.want = false; l.gone = true; }
+  }
+  const take = (l, r) => { l.glyphs = r.glyphs; l.slot = r.slot ?? 0; l.next = null; dirty = true; };
+
+  function text(l) {
+    const a = l.a * (l.faint ?? 1), n = Math.min(l.glyphs.length, l.n);
+    g.font = l.font; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+    for (const pass of [0, 1]) for (let i = 0; i < n; i++) {
+      const q = l.glyphs[i], c = Math.cos(q.a), s = Math.sin(q.a);
+      g.setTransform(dpr * c, dpr * s, -dpr * s, dpr * c, q.x * dpr, q.y * dpr);
+      if (!pass) { g.strokeStyle = PAPER + 0.72 * a + ')'; g.lineWidth = l.size * 0.24; g.strokeText(q.ch, 0, 0); } else { g.globalAlpha = a; g.fillStyle = l.ink; g.fillText(q.ch, 0, 0); g.globalAlpha = 1; }
+    }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  const degrees = (from, q) => { const m = from * 60 - q * 2; return `${Math.floor(m / 60)}°${String(m % 60).padStart(2, '0')}′`; };
+  function neatline() {
+    const [x, y, fw, fh] = v.frame, small = v.w < 700, t = small ? 3 : 5;
+    g.strokeStyle = INK; g.fillStyle = INK;
+    g.lineWidth = 0.7; g.strokeRect(x, y, fw, fh);
+    g.strokeRect(x - t, y - t, fw + 2 * t, fh + 2 * t);
+    g.lineWidth = small ? 1.2 : 2; g.strokeRect(x - t - 2.5, y - t - 2.5, fw + 2 * t + 5, fh + 2 * t + 5);
+    // the zebra border counts map distance; it moves with the sheet
+    const a = v.toWorld(x, y), b = v.toWorld(x + fw, y + fh), P = v.zoom > 2.4 ? 25 : 50;
+    const bars = (from, to, at) => { const lo = Math.min(from, to), hi = Math.max(from, to); for (let q = Math.floor(lo / P); q * P < hi; q++) at(q, Math.max(lo, q * P), Math.min(hi, (q + 1) * P)); };
+    g.font = `9.5px ${GOTHIC}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const X = (u) => (v.turned ? v.toScreen(0, u)[0] : v.toScreen(u, 0)[0]), Y = (u) => (v.turned ? v.toScreen(u, 0)[1] : v.toScreen(0, u)[1]);
+    bars(v.turned ? a[1] : a[0], v.turned ? b[1] : b[0], (q, u0, u1) => {
+      const p = X(u0), r = X(u1);
+      if (q & 1) { g.fillRect(Math.min(p, r), y - t, Math.abs(r - p), t); g.fillRect(Math.min(p, r), y + fh, Math.abs(r - p), t); }
+      if (!small && q % 4 === 0 && u0 === q * P && p > x + 20) g.fillText(degrees(92, q), p, y - t - 10);
+    });
+    bars(v.turned ? a[0] : a[1], v.turned ? b[0] : b[1], (q, u0, u1) => {
+      const p = Y(u0), r = Y(u1);
+      if (q & 1) { g.fillRect(x - t, p, t, r - p); g.fillRect(x + fw, p, t, r - p); }
+      if (!small && q % 4 === 0 && u0 === q * P && p > y + 20) for (const s of [-1, 1]) { g.save(); g.translate(s < 0 ? x - t - 10 : x + fw + t + 10, p); g.rotate((s * Math.PI) / 2); g.fillText(degrees(35, q), 0, 0); g.restore(); }
+    });
+  }
+
+  function arrow(x, y, r) { // north
+    g.save(); g.translate(x, y); if (v.turned) g.rotate(Math.PI / 2);
+    g.strokeStyle = g.fillStyle = INK; g.lineWidth = 0.8;
+    g.beginPath(); g.arc(0, 0, r * 0.52, 0, 7); g.stroke(); g.beginPath(); g.arc(0, 0, r * 0.46, 0, 7); g.stroke();
+    for (let i = 0; i < 32; i++) { const a = (i / 32) * 6.2832; g.beginPath(); g.moveTo(Math.cos(a) * r * 0.46, Math.sin(a) * r * 0.46); g.lineTo(Math.cos(a) * r * (i % 4 ? 0.41 : 0.36), Math.sin(a) * r * (i % 4 ? 0.41 : 0.36)); g.stroke(); }
+    for (const [n, R, q] of [[4, 0.42, 0.785], [4, 0.72, 0]]) for (let i = 0; i < n; i++) {
+      const a = (i / n) * 6.2832 + q - Math.PI / 2, L = i === 0 && !q ? r * 1.0 : r * R, b = r * (q ? 0.09 : 0.12), t = [Math.cos(a) * L, Math.sin(a) * L];
+      for (const s of [-1, 1]) { const c = a + s * 0.785; g.beginPath(); g.moveTo(0, 0); g.lineTo(...t); g.lineTo(Math.cos(c) * b * 1.41, Math.sin(c) * b * 1.41); g.closePath(); if (s > 0) g.fill(); else { g.fillStyle = '#f3ead4'; g.fill(); g.fillStyle = INK; } g.stroke(); }
+    }
+    g.font = `${r * 0.36}px ${ROMAN}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillText('N', 0, -r * 1.08);
+    g.restore();
+  }
+
+  return {
+    ghost: null, compass: null, extra: null,
+    title(c, sim, box) { // the lettering a proof carries in place of the furniture
+      const name = `THE ${sim.s.name.toUpperCase()} RIVER`, year = `Surveyed to the year ${sim.s.t.toLocaleString('en-US')}`;
+      c.fillStyle = c.strokeStyle = INK; c.textBaseline = 'alphabetic';
+      const put = (font, t, x, y, gap = 0) => { c.font = font; c.letterSpacing = `${gap}px`; c.fillText(t, x + (c.textAlign === 'center' ? gap / 2 : 0), y); c.letterSpacing = '0px'; };
+      if (!box) {
+        const [x, y, fw, fh] = v.frame;
+        c.textAlign = 'left'; put(`15px ${ROMAN}`, name, x, y + fh + 26, 0.6); c.textAlign = 'right'; put(`${ITALIC} 12.5px ${ROMAN}`, year, x + fw, y + fh + 26);
+        return;
+      }
+      const [x, y, bw, bh] = box, m = x + bw / 2;
+      c.lineWidth = 1; c.strokeRect(x, y, bw, bh); c.lineWidth = 0.6; c.strokeRect(x + 3.5, y + 3.5, bw - 7, bh - 7);
+      c.textAlign = 'center';
+      put(`9.5px ${GOTHIC}`, 'SURVEY OF THE ALLUVIAL VALLEY', m, y + 26, 1.2);
+      c.font = `27px ${ROMAN}`; c.letterSpacing = '1.5px'; const fit = Math.min(1, (bw - 40) / c.measureText(name).width);
+      put(`${27 * fit}px ${ROMAN}`, name, m, y + 58, 1.5 * fit);
+      put(`${ITALIC} 14.5px ${ROMAN}`, 'and its ancient courses', m, y + 80);
+      c.fillRect(m - 27, y + 91, 54, 0.7); c.fillRect(m - 27, y + 94, 54, 0.7);
+      put(`13.5px ${ROMAN}`, year, m, y + 115);
+      const mile = 30 * v.k, L = 5 * mile * Math.max(1, Math.round(150 / (5 * mile))), n = 5, miles = L / mile; // thirty map units to the mile
+      for (let i = 0; i < n; i++) { c.strokeRect(m - L / 2 + (i * L) / n, y + 133, L / n, 5); c.fillRect(m - L / 2 + (i * L) / n, y + 133 + (i & 1 ? 2.5 : 0), L / n, 2.5); }
+      put(`11px ${GOTHIC}`, '0', m - L / 2, y + 151); put(`11px ${GOTHIC}`, String(miles), m + L / 2, y + 151); put(`9px ${GOTHIC}`, 'MILES', m, y + 151, 0.8);
+    },
+    busy(rects) { const was = busy; busy = rects; due = 0; return was; },
+    size(W_, H_, d) { w = W_; h = H_; dpr = d; canvas.width = Math.round(w * d); canvas.height = Math.round(h * d); canvas.style.width = `${w}px`; canvas.style.height = `${h}px`; dirty = true; due = 0; },
+    adopt() { set.clear(); numbered = -1; due = 0; dirty = true; },
+    fonts() { widths = new Map(); dirty = true; due = 0; },
+    wake() { dirty = true; },
+    draw(h_, dt, now, alpha) {
+      const sim = h_.sim, c = `${v.k.toFixed(4)},${v.cx.toFixed(1)},${v.cy.toFixed(1)}`;
+      if (c !== lastCam) { lastCam = c; due = Math.min(due, 0); dirty = true; for (const l of set.values()) l.slot = -1; }
+      due -= dt;
+      if (due <= 0) { due = 0.7; plan(sim); }
+      if (numbered !== sim.s.stage) { numbered = sim.s.stage; renumber(sim); dirty = true; }
+      for (const [k, l] of set) {
+        const to = l.want ? 1 : 0;
+        if (l.a !== to) { l.a = clamp(l.a + (to > l.a ? dt : -dt) / 0.45, 0, 1); dirty = true; }
+        if (l.want && l.glyphs && l.n < l.glyphs.length) { l.n += dt * 22; dirty = true; }
+        if (!l.want && l.a <= 0) { if (l.next) take(l, l.next), (l.want = true); else if (l.gone) set.delete(k); }
+      }
+      if (!dirty && !this.ghost) return;
+      dirty = !!this.ghost;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+      if (v.chrome) neatline();
+      g.save(); g.beginPath(); g.rect(...v.frame); g.clip();
+      g.font = `${7.6 * clamp(v.zoom ** 0.5, 1, 1.8)}px ${GOTHIC}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      if (!v.turned) for (const q of numbers) { const [x, y] = v.toScreen(q.x, q.y); if (!inFrame(x, y, 5) || taken.some(([a, b, r]) => (a - x) ** 2 + (b - y) ** 2 < (r + 5) ** 2)) continue; g.fillStyle = INK; g.globalAlpha = 0.78; g.fillText(q.text, x, y + 0.5); g.globalAlpha = 1; }
+      for (const l of [...set.values()].sort((a, b) => b.rank - a.rank)) if (l.glyphs && l.a > 0.01) text(l);
+      if (this.compass && v.chrome) arrow(...this.compass);
+      this.extra?.(g);
+      if (this.ghost) { g.setTransform(dpr, 0, 0, dpr, 0, 0); this.ghost(g, now); }
+      g.restore();
+    },
+  };
+}

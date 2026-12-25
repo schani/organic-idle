@@ -1,0 +1,59 @@
+// Everything airborne: sand off the crests, smoke, rain.
+import * as THREE from 'three';
+import { HEAD, NOISE, AIR, LIGHT } from './glsl.js';
+
+const N = 256, CREST = 1100, SMOKE = 160, RAIN = 900, CLOUD = 46, ALL = CREST + SMOKE + RAIN + CLOUD;
+const toward = (a, b) => { const d = (((b - a) % N) + N) % N; return d > N / 2 ? d - N : d; };
+
+const VERT = HEAD + /* glsl */ `
+in vec2 position; in vec4 eA; in vec4 eB; in vec4 eC; uniform mat4 uVP; uniform vec3 uCam; uniform float uTime; uniform vec3 uFocus; uniform sampler2D uFine;
+out vec2 vQ; out vec3 vP; out float vA; flat out float vK; flat out float vS;
+void main() {
+  float kind = eA.w, seed = eB.x, life = eB.w, ph = fract(uTime / life + seed), age = ph * life; vec3 p = eA.xyz, w = vec3(eC.x, 0., eC.y); vec2 q = position; vec3 v, right, up; float len, wid; vA = eB.z;
+  if (kind < .5) { float r = fract(seed * 77.); p.y = textureLod(uFine, p.xz / 256., 0.).r; p += w * age * (2.2 + 2.6 * r) * eC.z; p.y += .10 + .55 * r * sin(min(1., ph * 1.5) * 1.57) * eC.z - 1.5 * ph * ph * (1. - r); len = eB.y * (1.4 + 5.2 * ph); wid = eB.y * (.2 + .95 * ph); vA *= smoothstep(0., .1, ph) * pow(1. - ph, 1.4); right = normalize(w + vec3(0., .1 * (r - .5), 0.)); }
+  else if (kind < 1.5) { p += w * ph * ph * 3.2 * eC.z; p.x += .12 * sin(age * 1.3 + seed * 40.); p.y += 2.6 * ph; len = wid = eB.y * (.35 + 2.2 * ph); vA *= smoothstep(0., .08, ph) * pow(1. - ph, 1.5); right = vec3(0.); }
+  else if (kind < 2.5) { p.y += mix(26., 0., ph); p += w * (1. - ph) * -3.; right = normalize(vec3(w.x * 3., -26., w.z * 3.)); len = 1.5; wid = .0009 * length(p - uCam); vA *= .55; }
+  else { p += vec3(sin(uTime * .05 + seed * 30.), .4 * sin(uTime * .1 + seed * 50.), cos(uTime * .04 + seed * 20.)) * 1.2; len = wid = eB.y; right = vec3(0.); }
+  v = normalize(uCam - p); if (kind > .5 && (kind < 1.5 || kind > 2.5)) right = normalize(cross(vec3(0., 1., 0.), v)); up = normalize(cross(v, right)); right = normalize(cross(up, v)) * max(.25, length(right - v * dot(v, right)));
+  p += right * q.x * len + up * q.y * wid; vP = p; vQ = q; vK = kind; vS = seed; vA *= smoothstep(.6, 2.5, length(p - uCam)); gl_Position = uVP * vec4(p, 1.); if (vA < .003) gl_Position = vec4(2., 2., 2., 1.);
+}`;
+const FRAG = HEAD + NOISE + AIR + LIGHT + /* glsl */ `
+in vec2 vQ; in vec3 vP; in float vA; flat in float vK; flat in float vS; out vec4 o; uniform sampler2D uFine;
+void main() {
+  float r = dot(vQ, vQ); if (r > 1.) discard; float a = vA * (exp(-r * 3.2) - .04), g = textureLod(uFine, vP.xz / 256., 0.).r; vec3 d = normalize(vP - uCam); float f = max(0., dot(d, uKeyDir)), sh = sandShadow(vP); vec3 c;
+  vec3 up = skyLight(vec3(0., 1., 0.), vec4(0., 0., 0., 1.));
+  if (vK < .5) { a *= .1 + 1.5 * vnoise(vQ * vec2(1.7, 3.) + vS * 90.) * vnoise(vQ * vec2(3., 8.) + vS * 50.) * 1.6; a *= smoothstep(-.03, .10, vP.y - g); c = vec3(.80, .50, .26) * (uKey * sh * (.34 + 1.5 * pow(f, 6.)) + up * .9); }
+  else if (vK < 1.5) { a *= .4 + .9 * vnoise(vQ * 1.9 + vS * 60.); c = vec3(.42, .38, .35) * (uKey * sh * (.35 + .8 * pow(f, 5.)) + up); }
+  else if (vK < 2.5) { a *= smoothstep(-.1, .2, vP.y - g); c = vec3(.75, .8, .85) * (up * 1.3 + uKey * .12 + uKey * pow(f, 8.)); }
+  else { float n = vnoise(vQ * 1.6 + vS * 50.) * .6 + vnoise(vQ * 4. + vS * 20.) * .4; a *= smoothstep(.1, .7, n + .5 - r * .6); c = vec3(.55, .55, .6) * (up * 1.1 + uKey * (.14 + .6 * pow(f, 6.))) * (.7 + .3 * vQ.y); }
+  a = clamp(a, 0., 1.); o = vec4(through(c, vP) * a, a);
+}`;
+
+export function makeDust(U, sim, land) {
+  const geo = new THREE.InstancedBufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]), 2)); geo.setIndex([0, 1, 2, 0, 2, 3]);
+  const [A, B, C] = ['eA', 'eB', 'eC'].map((k) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(ALL * 4), 4); a.setUsage(THREE.DynamicDrawUsage); geo.setAttribute(k, a); return a; }); geo.instanceCount = ALL; geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+  const mesh = new THREE.Mesh(geo, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG, uniforms: U, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor })); mesh.frustumCulled = false; mesh.renderOrder = 10;
+  const turn = new Int32Array(ALL).fill(-1), seeds = Float32Array.from({ length: ALL }, Math.random), R = Math.random; let edges = [], since = 9;
+  function put(i, x, y, z, kind, size, alpha, life, wx, wz, p) { A.array.set([x, y, z, kind], i * 4); B.array.set([seeds[i], size, alpha, life], i * 4); C.array.set([wx, wz, p, 0], i * 4); }
+  function lips(s, w) { // crests near the eye with a drop behind them
+    const H = land.shown, e = U.uFocus.value, reach = Math.min(90, 12 + e.w0 * 1.6); edges = []; const ax = Math.round(w.x * 2), az = Math.round(w.y * 2);
+    for (let k = 0; k < 2600; k++) { const r = reach * Math.sqrt(R()), a = R() * 6.283, X = e.x + Math.cos(a) * r, Z = e.z + Math.sin(a) * r, x = Math.floor(X) & 255, z = Math.floor(Z) & 255, h = H[z * N + x], fall = h - H[((z + az) & 255) * N + ((x + ax) & 255)], rise = h - H[((z - az) & 255) * N + ((x - ax) & 255)]; if (fall > 0.75 && rise > -0.25 && h - s.B[z * N + x] > 1.4) edges.push(X, Z, Math.min(1, fall / 2)); }
+  }
+  return {
+    mesh,
+    update(dt, smokes, dist) {
+      const s = sim(), w = U.uWind.value, t = U.uTime.value, e = U.uFocus.value; e.w0 = dist * 0.8; since += dt; if (since > 0.7) { since = 0; lips(s, w); }
+      let dirty = false; const n = edges.length / 3, gust = Math.max(0, w.z), near = Math.min(1, 14 / dist + 0.25);
+      for (let i = 0; i < ALL; i++) {
+        const life = B.array[i * 4 + 3] || 1, c = Math.floor(t / life + seeds[i]); if (c === turn[i]) continue; dirty = true; let l = life;
+        if (i < CREST) { l = 1.6 + seeds[i] * 2.2; if (n && gust > 0.05) { const q = ((R() * n) | 0) * 3; put(i, edges[q] + (R() - 0.5), land.height(edges[q], edges[q + 1]), edges[q + 1] + (R() - 0.5), 0, 0.3 + 0.7 * R(), 0.42 * Math.min(1, gust * 1.6) * edges[q + 2] * (0.35 + 0.65 * near), l, w.x, w.y, 0.35 + 0.6 * w.w); } else put(i, 0, -99, 0, 0, 0, 0, l, 1, 0, 0); }
+        else if (i < CREST + SMOKE) { l = 5 + seeds[i] * 4; const q = smokes.length ? smokes[i % smokes.length] : null; if (q) put(i, q[0], q[1], q[2], 1, 0.4, Math.min(0.5, (q[3] ?? 0.5) * Math.min(1, 6 / (SMOKE / smokes.length) + 0.25)), l, w.x, w.y, 0.4 + 0.6 * w.z); else put(i, 0, -99, 0, 1, 0, 0, l, 1, 0, 0); }
+        else { const sh = s.shower, on = sh && s.t - sh.t < 50; l = i < CREST + SMOKE + RAIN ? 0.7 + seeds[i] * 0.4 : 3 + seeds[i] * 2;
+          if (!on) put(i, 0, -99, 0, i < CREST + SMOKE + RAIN ? 2 : 3, 0, 0, l, 1, 0, 0);
+          else { const X = e.x + toward(e.x, sh.x * N), Z = e.z + toward(e.z, sh.y * N), k = i < CREST + SMOKE + RAIN, r = sh.r * N * 0.62 * Math.sqrt(R()), a = k ? R() * 6.283 : seeds[i] * 6283, q = k ? r : sh.r * N * 0.8 * Math.sqrt((seeds[i] * 97) % 1), x = X + Math.cos(a) * q, z = Z + Math.sin(a) * q; put(i, x, k ? land.height(x, z) : 27 + ((seeds[i] * 31) % 1) * 4, z, k ? 2 : 3, 7 + ((seeds[i] * 53) % 1) * 8, k ? 0.34 : 0.55 * Math.min(1, (50 - (s.t - sh.t)) / 12), l, w.x, w.y, 1); } }
+        turn[i] = Math.floor(t / l + seeds[i]);
+      }
+      if (dirty) A.needsUpdate = B.needsUpdate = C.needsUpdate = true;
+    },
+  };
+}

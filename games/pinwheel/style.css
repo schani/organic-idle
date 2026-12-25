@@ -1,0 +1,77 @@
+@font-face { font-family: "Routed Gothic"; src: url(fonts/routed-gothic.woff2) format("woff2"); }
+@font-face { font-family: "Routed Gothic"; font-style: italic; src: url(fonts/routed-gothic-half-italic.woff2) format("woff2"); }
+:root { --ink: #dde5ea; --dim: #dde5eaa8; --faint: #dde5ea55; --gas: #8fd0f0; --hot: #ff8d7e; --life: #b7e6a4; --gold: #f2cf92; }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; background: #030408; overflow: hidden; overscroll-behavior: none; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#sky { touch-action: none; cursor: crosshair; }
+#ink { pointer-events: none; }
+#ui { position: fixed; inset: 0; pointer-events: none; color: var(--ink); font: 14px/1.42 "Routed Gothic", "Helvetica Neue", sans-serif; text-shadow: 0 0 2px #000, 0 0 6px #000d, 0 0 14px #000a; transition: opacity .6s; -webkit-user-select: none; user-select: none; }
+#ui.off, #ink.off { opacity: 0; }
+#ui.off * { pointer-events: none !important; }
+#ui.reading > :not(#sheet) { opacity: 0; pointer-events: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; text-shadow: inherit; cursor: pointer; pointer-events: auto; }
+button:focus-visible { outline: 1px solid var(--ink); outline-offset: 4px; }
+h1 { font-size: 14px; font-weight: normal; letter-spacing: .28em; text-transform: uppercase; }
+#plate { position: absolute; left: max(26px, env(safe-area-inset-left)); top: max(24px, env(safe-area-inset-top)); }
+#mood { font-size: 21px; line-height: 1.25; margin-top: 7px; max-width: 22ch; }
+#year { color: var(--dim); margin-top: 4px; }
+#made { position: absolute; right: 26px; top: max(24px, env(safe-area-inset-top)); text-align: right; display: grid; justify-items: end; gap: 3px; }
+#made b { font-weight: normal; font-size: 32px; line-height: 1; }
+#made i { font-style: normal; color: var(--dim); }
+#hands { position: absolute; left: 26px; bottom: max(58px, env(safe-area-inset-bottom)); display: grid; grid-template-columns: auto auto; column-gap: 14px; row-gap: 3px; align-items: baseline; }
+#hands dt { color: var(--dim); }
+#hands .new { color: var(--gold); }
+.pips { letter-spacing: 1px; color: var(--gas); }
+#balance { position: absolute; right: 26px; bottom: max(26px, env(safe-area-inset-bottom)); display: grid; gap: 5px; }
+#balance button { display: grid; grid-template-columns: 76px 128px 84px; gap: 9px; align-items: center; }
+#balance span:first-child { text-align: right; }
+#balance svg { width: 128px; height: 15px; overflow: visible; }
+#bands { position: absolute; left: 50%; bottom: max(26px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; gap: 20px; white-space: nowrap; }
+#bands button { color: var(--dim); padding: 4px 0 3px; border-bottom: 1px solid transparent; }
+#bands button[aria-pressed=true] { color: var(--ink); border-color: var(--ink); }
+#hint { position: absolute; left: 50%; bottom: 68px; transform: translateX(-50%); width: max-content; max-width: min(60ch, 88vw); text-wrap: balance; text-align: center; font-size: 16px; opacity: 0; transition: opacity .8s; }
+#hint.on { opacity: 1; }
+#note { position: absolute; width: 244px; pointer-events: none; }
+#note::before { content: ''; position: absolute; inset: -26px -34px; z-index: -1; background: radial-gradient(closest-side, #000a, #0006 60%, #0000); }
+#note h2 { font-size: 16px; font-weight: normal; }
+#note p { color: #dde5eae6; }
+#note button { display: inline-block; margin-top: 7px; padding: 3px 0; border-bottom: 1px solid var(--faint); color: var(--gold); }
+#note button + button { margin-left: 14px; }
+#note button:hover, #bands button:hover { color: #fff; }
+#note button[disabled] { color: var(--dim); border-color: transparent; cursor: default; }
+#sheet { position: absolute; inset: 0; background: #04060bd9; pointer-events: auto; overflow: auto; padding: 40px max(20px, 4vw); display: grid; align-content: safe center; justify-items: center; }
+#sheet[hidden], #note[hidden] { display: none; }
+#sheet > div { width: min(1120px, 100%); }
+#sheet .tabs { display: flex; gap: 24px; margin-bottom: 22px; font-size: 18px; }
+#sheet .tabs button { color: var(--dim); border-bottom: 1px solid transparent; padding-bottom: 3px; }
+#sheet .tabs button[aria-pressed=true] { color: var(--ink); border-color: var(--ink); }
+#sheet .tabs .close { margin-left: auto; }
+.table { display: grid; grid-template-columns: repeat(18, minmax(0, 1fr)); gap: 3px; }
+.el { position: relative; aspect-ratio: 1 / 1.08; padding: 5px 0 0 6px; border: 1px solid #dde5ea1f; font-size: 11px; line-height: 1.1; color: #dde5ea52; overflow: hidden; }
+.el b { display: block; font-weight: normal; font-size: clamp(9px, 1.7vw, 22px); line-height: 1.25; }
+.el.on { color: #0a0d12; text-shadow: none; border-color: transparent; background: var(--c); }
+.el.sel { outline: 1px solid var(--ink); outline-offset: 1px; }
+.el .bar { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--c); }
+.key { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 18px; color: var(--dim); }
+.key i { display: inline-block; width: 9px; height: 9px; margin-right: 7px; background: var(--c); }
+.card { min-height: 74px; margin-bottom: 20px; font-size: 16px; max-width: 62ch; }
+.card h2 { font-size: 24px; font-weight: normal; }
+.atlas { columns: 3 260px; column-gap: 34px; }
+.atlas button, .atlas p { display: block; width: 100%; break-inside: avoid; padding: 6px 0; border-top: 1px solid #dde5ea1f; }
+.atlas small { display: block; font-size: 13px; color: var(--dim); }
+@media (max-width: 760px) {
+  #ui { font-size: 13px; }
+  #mood { font-size: 18px; }
+  #plate, #hands { left: 16px; } #made { right: 16px; }
+  #balance { right: auto; left: 16px; bottom: 46px; gap: 1px; }
+  #balance button { grid-template-columns: 62px 96px 80px; } #balance svg { width: 96px; }
+  #hands { bottom: 158px; }
+  #bands { bottom: 14px; gap: 18px; }
+  #hint { bottom: auto; top: 118px; }
+  #note { width: 212px; }
+  #hands { transition: opacity .3s; }
+  .noted #hands { opacity: 0; }
+  .el { padding: 2px 0 0 2px; font-size: 0; } .el b { font-size: 11px; }
+  .table { gap: 1px; }
+}

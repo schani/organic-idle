@@ -1,0 +1,93 @@
+// One window lights everything: a chunk of GLSL patched into every material in the room.
+import * as THREE from 'three';
+
+const N = 256, half = new Uint16Array(N * N * 4);
+{ let h = 1234567; for (let i = 0; i < half.length; i++) { h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = (h + 0x9e3779b9) | 0; half[i] = THREE.DataUtils.toHalfFloat(((h ^ (h >>> 13)) >>> 0) / 4294967296); } }
+const noise = new THREE.DataTexture(half, N, N, THREE.RGBAFormat, THREE.HalfFloatType);
+noise.wrapS = noise.wrapT = THREE.RepeatWrapping; noise.minFilter = noise.magFilter = THREE.LinearFilter; noise.needsUpdate = true;
+
+export const light = {
+  uSun: { value: new THREE.Vector3(-0.7, 0.5, 0.5) },
+  uNow: { value: 0 },
+  uLeaf: { value: 1 },
+  uNoise: { value: noise },
+};
+
+export const NOISE = /* glsl */`
+uniform sampler2D uNoise;
+vec2 h22(vec2 p) { return texelFetch(uNoise, ivec2(floor(p)) & 255, 0).rg; }
+float h21(vec2 p) { return texelFetch(uNoise, ivec2(floor(p)) & 255, 0).b; }
+float vn(vec2 p) { vec2 i = floor(p), f = p - i; return textureLod(uNoise, (i + .5 + f * f * (3. - 2. * f)) / 256., 0.).r; }
+float fbm(vec2 p) { float a = .5, s = 0.; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + 17.; a *= .5; } return s; }
+`;
+
+const SUN = /* glsl */`
+uniform vec3 uSun; uniform float uNow, uLeaf;
+varying vec3 vWP;
+float slot(float x, float a, float b, float s) { return smoothstep(a - s, a + s, x) * (1. - smoothstep(b - s, b + s, x)); }
+float sunMask(vec3 p) {
+  float t = (-3.3 - p.x) / uSun.x;
+  if (t < 0.) return 0.;
+  vec3 q = p + uSun * t;
+  float s = .006 + .012 * t;
+  float a = q.z, b = q.y;
+  float m = slot(b, .55, 4.75, s) * slot(a, .30, 3.42, s);
+  float bx = abs(fract((a - .30) / 1.04 + .5) - .5) * 1.04, by = abs(fract((b - .55) / 1.05 + .5) - .5) * 1.05;
+  m *= smoothstep(.034 - s, .034 + s, bx) * smoothstep(.030 - s, .030 + s, by);
+  vec2 l = vec2(a, b) * 2.2 + vec2(sin(uNow * .31) * .08 + uNow * .004, cos(uNow * .23) * .06);
+  float leaf = smoothstep(.36, .62, fbm(l) + .16 * vn(l * 5. + uNow * .12));
+  return m * mix(1., mix(.52, 1., leaf), uLeaf);
+}
+`;
+
+/** patch(material, { uniforms, vertHead, vert, fragHead, colour, normal, after }) */
+export function patch(mat, p = {}) {
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, light, p.uniforms);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vWP;\n${p.vertHead ?? ''}`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n${p.vertNormal ?? ''}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\n${p.vert ?? ''}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>\n{ vec4 w4 = vec4(transformed, 1.);
+        #ifdef USE_INSTANCING
+        w4 = instanceMatrix * w4;
+        #endif
+        vWP = (modelMatrix * w4).xyz; }`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\n${NOISE}\n${SUN}\n${p.fragHead ?? ''}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>\n${p.colour ?? ''}`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${p.rough ?? ''}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${p.normal ?? ''}`)
+      .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= sunMask(vWP);'))
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>\n${p.ao ?? ''}`)
+      .replace('#include <opaque_fragment>', `${p.after ?? ''}\n#include <opaque_fragment>`);
+  };
+  mat.customProgramCacheKey = () => p.key ?? JSON.stringify([p.colour, p.normal, p.after, p.vert, p.ao, p.rough, p.fragHead]);
+  return mat;
+}
+
+const mix = (a, b, t) => a + (b - a) * t;
+const ramp = (stops, t) => {
+  let i = 0;
+  while (i < stops.length - 2 && t > stops[i + 1][0]) i++;
+  const [a, x] = stops[i], [b, y] = stops[i + 1], k = Math.min(1, Math.max(0, (t - a) / (b - a)));
+  return x.map((v, j) => mix(v, y[j], k * k * (3 - 2 * k)));
+};
+// phase: [elevation°, azimuth° from the window toward the room, sun rgb·power, sky rgb·power, lamp]
+const DAY = [
+  [0.00, [20, 26, 2.9, 2.05, 1.3, 0.90, 0.88, 0.92, 0.25]],
+  [0.12, [30, 34, 3.5, 2.95, 2.25, 0.98, 0.97, 0.98, 0.0]],
+  [0.35, [44, 46, 3.9, 3.65, 3.2, 1.08, 1.08, 1.08, 0.0]],
+  [0.58, [36, 58, 3.9, 3.4, 2.65, 1.02, 1.0, 0.98, 0.0]],
+  [0.74, [23, 66, 3.6, 2.35, 1.3, 0.96, 0.90, 0.86, 0.3]],
+  [0.82, [17, 70, 2.0, 1.05, 0.6, 0.92, 0.87, 0.86, 0.5]],
+  [0.93, [19, 24, 1.3, 1.15, 1.1, 0.86, 0.86, 0.92, 0.45]],
+  [1.00, [20, 26, 2.9, 2.05, 1.3, 0.90, 0.88, 0.92, 0.25]],
+];
+export const DAYLENGTH = 1500; // seconds of loom time from morning to morning
+export function daylight(seconds) {
+  const [el, az, r, g, b, R, G, B, lamp] = ramp(DAY, ((seconds / DAYLENGTH) % 1 + 1) % 1);
+  const e = (el * Math.PI) / 180, a = (az * Math.PI) / 180;
+  light.uSun.value.set(-Math.cos(e) * Math.cos(a), Math.sin(e), Math.cos(e) * Math.sin(a)).normalize();
+  return { sun: [r, g, b], sky: [R, G, B], lamp };
+}

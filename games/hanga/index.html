@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><title>Hanga</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="sheet"></canvas>
+<svg width="0" height="0" style="position:absolute"><filter id="rough" x="-10%" y="-10%" width="120%" height="120%"><feTurbulence type="fractalNoise" baseFrequency=".11" numOctaves="3" seed="4" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="2.2" result="d"/><feTurbulence type="fractalNoise" baseFrequency=".5" numOctaves="2" seed="9"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -7 5.4" result="w"/><feComposite in="d" in2="w" operator="in"/></filter></svg>
+<svg id="over"></svg>
+<div id="title" class="ui"><div class="scene"></div><div class="strip">四季の森</div><div class="en"></div></div>
+<nav id="tools" class="ui"></nav>
+<div id="foot" class="ui"><div id="say"></div><div id="links"></div></div>
+<div id="card"></div>
+<div id="fresh"></div>
+<div id="book" class="veil"></div>
+<div id="ranks" class="veil"></div>
+<div id="frame" class="veil"></div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,222 @@
+// Puts plants, towns, caravans and camps on the sand.
+import * as THREE from 'three';
+import { HEAD, NOISE, AIR, LIGHT } from './glsl.js';
+import { pass, draw, target } from './passes.js';
+import * as S from './shapes.js';
+
+const N = 256, F = 128, WALK = 1, LEAF = 2, SOLID = 0;
+export const toward = (a, b) => { const d = (((b - a) % N) + N) % N; return d > N / 2 ? d - N : d; };
+const hash = (n) => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
+const strHash = (t) => { let h = 7; for (const c of t) h = (h * 31 + c.charCodeAt(0)) % 99991; return h; };
+
+const VERT = HEAD + /* glsl */ `
+in vec3 position; in vec3 normal; in vec4 tint; in vec2 tag; in vec4 iA; in vec4 iB; in vec4 iC;
+uniform mat4 uVP; uniform mat4 uCastM; uniform sampler2D uFine; uniform float uTime; uniform vec4 uWind; uniform float uNightness;
+out vec3 vP; out vec3 vN; out vec4 vC; out float vH; out float vLeaf;
+void main() {
+  vec3 p = position, n = normal; vC = tint; vLeaf = 0.;
+#if KIND == 1
+  if (tag.x > .5 && tag.x < 4.5) { float leg = tag.x < 1.5 ? 0. : tag.x < 2.5 ? 3.14 : tag.x < 3.5 ? 1.2 : 4.34; float a = .45 * sin(iB.y + leg) * iB.z; float up = tag.y * .18; p.x += a * max(0., up - p.y); p.y += max(0., cos(iB.y + leg)) * .035 * iB.z * step(p.y, up * .5); }
+  else p.y += .012 * sin(iB.y * 2.) * iB.z;
+  if (tag.x > 4.5 && tag.x < 5.5) { vC.rgb *= iC.rgb; if (iC.a < .5) p *= 0.; }
+  else if (tag.x > 5.5) { vC.rgb *= fract(iB.w * 7.) < .5 ? vec3(.10, .14, .33) : vec3(.78, .72, .62); if (iC.a < 1.5) p *= 0.; }
+  else vC.rgb *= .8 + .45 * fract(iB.w * 13.);
+#else
+  vC.rgb *= iC.rgb; p.y *= iB.z;
+#endif
+  p *= iA.w; float c = cos(iB.x), s = sin(iB.x); p.xz = vec2(c * p.x - s * p.z, s * p.x + c * p.z); n.xz = vec2(c * n.x - s * n.z, s * n.x + c * n.z);
+  vH = p.y;
+#if KIND == 2
+  float g = .35 + uWind.z; float w = tag.y * iA.w * g * (.16 + .10 * sin(uTime * 2.1 + iB.y * 40. + p.x * 3.) + .05 * sin(uTime * 5.3 + iB.y * 90. + p.y * 9.)); p.xz += uWind.xy * w; p.y -= w * .35; vLeaf = tag.x;
+#else
+  if (tag.x > 6.5 && tag.x < 7.5) { float w = tag.y * (.02 + .05 * uWind.z) * sin(uTime * 4. + position.x * 14. + iB.y * 30.); p.xz += uWind.xy * w; vLeaf = .6; }
+  if (tag.x > 7.5) { p.xz *= .8 + .2 * sin(uTime * 11. + iB.y * 9.); p.y *= .8 + .35 * sin(uTime * 13. + position.x * 90. + iB.y * 40.); }
+#endif
+  p += iA.xyz;
+#if GROUNDED == 1
+  p.y += textureLod(uFine, iA.xz / 256., 0.).r;
+#endif
+  if (tint.a > .1 && tint.a < 1.9) vC.a = fract(tint.a * 7.31 + iB.y) < iB.w ? tint.a : .001;
+  vP = p; vN = n;
+#ifdef CAST
+  gl_Position = uCastM * vec4(p, 1.);
+#else
+  gl_Position = uVP * vec4(p, 1.);
+#endif
+}`;
+const FRAG = HEAD + NOISE + AIR + LIGHT + /* glsl */ `
+in vec3 vP; in vec3 vN; in vec4 vC; in float vH; in float vLeaf; out vec4 o; uniform float uNightness; uniform float uBuild;
+void main() {
+  vec3 v = normalize(uCam - vP), n = normalize(vN); if (dot(n, v) < 0. && vLeaf > .1) n = -n;
+  vec3 alb = vC.rgb;
+#if KIND == 0
+  float r = vnoise(vP.xz * 9. + vP.y * 7.) * .6 + vnoise(vP.xz * 31. + vP.y * 37.) * .4; alb *= .86 + .28 * r; alb = mix(alb, vec3(.70, .43, .22), smoothstep(.28, .0, vH) * .35); // sand blown against the foot of the wall
+#endif
+  float sh = sandShadow(vP) * castShadow(vP + n * .02); float d = dot(n, uKeyDir), l = max(0., d);
+  if (vLeaf > .1) l = l * .7 + .08 + .42 * max(0., -d) * vLeaf;
+  vec4 glow = textureLod(uGlow, vP.xz / 256., 0.); glow.a = mix(glow.a, 1., clamp(vH * .8, 0., .7)); 
+  vec3 low = skyLight(vec3(n.x, abs(n.y) * .5 + n.y * .5, n.z), glow) * mix(.55, 1., clamp(vH * 3. + .2, 0., 1.)); vec3 bounce = uKey * vec3(.62, .37, .17) * max(0., uKeyDir.y) * (.5 - .5 * n.y) * .45 * sh;
+  vec3 c = alb * (uKey * l * sh + low + bounce + fireLight(vP, n));
+  if (vC.a > 1.9) c = vec3(5., 1.9, .35) * 1.6; else if (vC.a > .1) c += vec3(1., .50, .16) * uNightness * 1.5 * vC.a;
+  o = vec4(through(c, vP), 1.);
+}`;
+const FCAST = HEAD + `in vec3 vP; in vec3 vN; in vec4 vC; in float vH; in float vLeaf; out vec4 o; void main() { o = vec4(1.); }`;
+
+class Flock {
+  constructor(world, geometry, cap, kind, grounded, cast = true) {
+    this.g = geometry; this.cap = cap; this.n = 0;
+    this.a = ['iA', 'iB', 'iC'].map((k) => { const b = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); b.setUsage(THREE.DynamicDrawUsage); geometry.setAttribute(k, b); return b; });
+    const mk = (cs) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: cs ? FCAST : FRAG, uniforms: world.U, defines: { KIND: kind, GROUNDED: grounded ? 1 : 0, ...(cs ? { CAST: 1 } : {}) }, side: kind === LEAF || cs ? THREE.DoubleSide : THREE.DoubleSide });
+    const key = `${kind}${grounded}`; world.mats[key] ??= mk(false); world.casts[key] ??= mk(true);
+    this.mesh = new THREE.Mesh(geometry, world.mats[key]); this.mesh.frustumCulled = false; world.scene.add(this.mesh);
+    if (cast) { this.shadow = new THREE.Mesh(geometry, world.casts[key]); this.shadow.frustumCulled = false; world.castScene.add(this.shadow); }
+    world.flocks.push(this);
+  }
+  clear() { this.n = 0; }
+  add(x, y, z, s, yaw = 0, seed = 0, amt = 1, lit = 0, r = 1, g = 1, b = 1, a = 1) {
+    if (this.n >= this.cap) return; const i = this.n++ * 4, [A, B, C] = this.a.map((q) => q.array);
+    A[i] = x; A[i + 1] = y; A[i + 2] = z; A[i + 3] = s; B[i] = yaw; B[i + 1] = seed; B[i + 2] = amt; B[i + 3] = lit; C[i] = r; C[i + 1] = g; C[i + 2] = b; C[i + 3] = a;
+  }
+  end() { this.g.instanceCount = this.n; this.mesh.visible = this.n > 0; if (this.shadow) this.shadow.visible = this.n > 0; for (const b of this.a) { b.clearUpdateRanges(); b.addUpdateRange(0, this.n * 4); b.needsUpdate = true; } }
+}
+
+export function layout(t) { // where the houses of a town stand; the same for the living town and its ruin
+  const h0 = strHash(t.name) + t.x * 3 + t.y * 7, n = Math.min(30, 4 + Math.floor(t.peak / 17)), turn = hash(h0) * 1.57, out = [];
+  for (let i = 0; i < n; i++) {
+    const r = 1.02 * Math.sqrt(i + 1.6) * (0.92 + 0.2 * hash(h0 + i)), a = i * 2.39996 + hash(h0 + i * 3) * 0.5; const k = i === 3 ? 4 : i === 5 ? 3 : [0, 1, 2, 0, 1][(hash(h0 + i * 7) * 5) | 0];
+    out.push({ x: t.x + 0.5 + Math.cos(a) * r, z: t.y + 0.5 + Math.sin(a) * r, k, yaw: turn + Math.round(hash(h0 + i * 5) * 4) * 1.5708 + (hash(h0 + i * 11) - 0.5) * 0.24, s: 0.92 + 0.22 * hash(h0 + i * 13), seed: hash(h0 + i * 17), ruin: i % 3 });
+  }
+  return out;
+}
+const GOOD = [[0.9, 0.87, 0.82], [0.55, 0.28, 0.12], [0.13, 0.17, 0.42], [0.62, 0.29, 0.14]];
+
+export function makeThings(gl, U, sim, land) {
+  const w = { U, mats: {}, casts: {}, scene: new THREE.Scene(), castScene: new THREE.Scene(), flocks: [] };
+  Object.assign(U, { uNightness: { value: 0 }, uCastBias: { value: 0.001 }, uFires: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uFireOn: { value: 0 }, uBuild: { value: 0 } });
+  const f = (g, cap, kind, ground, cast) => new Flock(w, g, cap, kind, ground, cast);
+  const palmA = f(S.palm(true), 420, LEAF, true), palmB = f(S.palm(false), 5000, LEAF, true), bushA = f(S.bush(true), 900, LEAF, true), bushB = f(S.bush(false), 9000, LEAF, true, false);
+  const houses = [0, 1, 2, 3, 4].map((k) => f(S.house(k), 600, SOLID, false)), ruins = [0, 1, 2].map((k) => f(S.ruin(k), 700, SOLID, false));
+  const camels = f(S.camel(), 1400, WALK, true), goats = f(S.goat(), 400, WALK, true), folk = f(S.figure(), 400, SOLID, true), tents = f(S.tent(true), 80, SOLID, true), pale = f(S.tent(false), 80, SOLID, true);
+  const awnings = f(S.awning(), 200, SOLID, false), lines = f(S.line(), 120, SOLID, false), salts = f(S.salt(), 120, SOLID, false), kilns = f(S.kiln(), 60, SOLID, false), wells = f(S.well(), 120, SOLID, false), cairns = f(S.cairn(), 120, SOLID, true), inns = f(S.inn(), 24, SOLID, false), shafts = f(S.shaft(), 200, SOLID, true), bricks = f(S.brick(), 3000, SOLID, false), fires = f(S.fire(), 80, SOLID, true, false);
+  const still = [palmA, palmB, bushA, bushB, ...houses, ...ruins, awnings, lines, salts, kilns, wells, cairns, inns, shafts, bricks, pale], lively = [camels, goats, folk, tents, fires];
+  let since = 9, layouts = new Map(), strings = new Map(), lastT = -1, hearths = [], smokes = [], cookSmoke = [];
+  const shapeOf = (t) => { const k = t.name + t.x + ':' + t.y + ':' + Math.floor(t.peak / 17); let l = layouts.get(k); if (!l) { if (layouts.size > 200) layouts.clear(); l = layout(t); layouts.set(k, l); } return l; };
+
+  // every copy of a point of the torus that lies within r of the eye
+  function images(x, z, r, fn) { const e = U.uFocus.value, X = e.x + toward(e.x, x), Z = e.z + toward(e.z, z), k = r > 128 ? 1 : 0; for (let j = -k; j <= k; j++) for (let i = -k; i <= k; i++) { const a = X + i * N, b = Z + j * N; if (Math.abs(a - e.x) < r && Math.abs(b - e.z) < r) fn(a, b, a - x, b - z); } }
+
+  function plant(s, reach, cam) {
+    const nearP = 46, nearB = 24;
+    for (let y = 0; y < F; y++) for (let x = 0; x < F; x++) {
+      const i = y * F + x, q = s.tam[i], p = s.palm[i]; if (q < 0.05 && p < 0.05) continue;
+      images(x * 2 + 1, y * 2 + 1, reach, (X, Z) => {
+        const d = Math.hypot(X - cam.x, Z - cam.z);
+        for (let k = 0, n = Math.ceil(p * 3.2); k < n; k++) { const h = i * 5 + k * 3.7, a = X - 1 + 2 * hash(h), b = Z - 1 + 2 * hash(h + 1), g = (0.5 + 0.55 * Math.min(1, p * 1.4)) * (0.8 + 0.4 * hash(h + 2)); (d < nearP ? palmA : palmB).add(a, -0.05, b, g, hash(h + 3) * 6.28, hash(h + 4)); }
+        for (let k = 0, n = Math.ceil(q * 2.6); k < n; k++) { const h = i * 7 + k * 5.3 + 0.5, a = X - 1 + 2 * hash(h), b = Z - 1 + 2 * hash(h + 1), g = (0.45 + 0.6 * q) * (0.7 + 0.6 * hash(h + 2)); (d < nearB ? bushA : bushB).add(a, -0.04, b, g, hash(h + 3) * 6.28, hash(h + 4)); }
+      });
+    }
+  }
+  function build(s, reach, cam, night) {
+    for (const k of still) k.clear(); hearths = []; smokes = [];
+    plant(s, reach, cam);
+    const lit = night > 0.02 ? 1 : 0;
+    for (const t of s.towns) images(t.x, t.y, reach, (X, Z, ox, oz) => {
+      const L = shapeOf(t), live = Math.min(1, t.pop / t.peak), y = t.floor, h0 = strHash(t.name);
+      L.forEach((h, i) => { const on = i / L.length < live + 0.12; if (i === 0) return; if (on) houses[h.k].add(h.x + ox, y, h.z + oz, h.s, h.yaw, h.seed, 1, lit * (0.25 + 0.45 * live)); else ruins[h.ruin].add(h.x + ox, y, h.z + oz, h.s, h.yaw, h.seed, 0.8); });
+      wells.add(X + 0.5, y, Z + 0.5, 1, h0, 0, 1); hearths.push([X + 1.2, Z + 0.9, 0.9, t.floor]);
+      const n = 2 + (t.pop / 90 | 0), R = 0.8; for (let i = 0; i < n && i < 6; i++) { const a = hash(h0 + i) * 6.28 + i, c = GOOD[(t.make + (i % 3 ? 0 : i)) % 4]; awnings.add(X + 0.5 + Math.cos(a) * (R + 0.35 * (i % 2)), y, Z + 0.5 + Math.sin(a) * (R + 0.35 * (i % 2)), 0.9, a, i, 1, 0, ...(i % 2 ? c : [0.7, 0.62, 0.5]), 1); }
+      const out = 1.02 * Math.sqrt(L.length + 1.6) + 0.9; for (let i = 0; i < Math.min(5, 1 + t.pop / 100); i++) { const a = hash(h0 + 40) * 6.28 + i * 0.42, px = X + 0.5 + Math.cos(a) * out, pz = Z + 0.5 + Math.sin(a) * out; if (t.make === 0) salts.add(px, y, pz, 1.1, a, i); if (t.make === 2) lines.add(px, y, pz, 1, a + 1.57, i); if (t.make === 3 && i < 2) { kilns.add(px, y, pz, 1, a, i, 1, lit); smokes.push([px, y + 0.35, pz, 0.55]); } }
+    });
+    for (const r of s.ruins) images(r.x, r.y, reach, (X, Z, ox, oz) => {
+      if (r.kind === 'town') { if (r.load < 2.2) shapeOf(r).forEach((h, i) => { if (i && hash(h.seed * 99) < 0.35 + r.whole) ruins[h.ruin].add(h.x + ox, r.floor, h.z + oz, h.s, h.yaw, h.seed, 0.45 + 0.75 * r.whole); }); }
+      else pale.add(X, -0.15, Z, 0.8, r.id, 0, 0.5);
+    });
+    for (const c of s.cairns) images(c.x, c.y, reach, (X, Z) => cairns.add(X, 0, Z, c.up ? 1 : 0.8, c.id, 0, 1));
+    for (const c of s.inns) images(c.x, c.y, reach, (X, Z) => { const y = land.height(c.x, c.y); inns.add(X, y - Math.max(0, c.sand) - 0.1, Z, 1, c.id, 0.3, 1, lit * 0.7); hearths.push([X, Z, 0.8, y]); });
+    for (const c of s.wells) images(c.x, c.y, reach, (X, Z) => { shafts.add(X, 0, Z, 1, 0); pale.add(X + 1.3, 0, Z + 0.6, 0.8, 1); });
+    for (const q of s.qanats) { const dx = toward(q.x, q.x2), dz = toward(q.y, q.y2), d = Math.hypot(dx, dz), n = Math.floor(d / 4); for (let i = 0; i <= n; i++) images(q.x + (dx * i) / n, q.y + (dz * i) / n, reach, (X, Z) => shafts.add(X, 0, Z, i === n ? 1.5 : 1, i)); }
+    for (const q of s.walls) { const a = q.cells[0], b = q.cells.at(-2) ?? q.cells.at(-1), ax = (a % N) + 1, az = (a / N | 0) + 0.5, dx = toward(ax, (b % N) + 1), dz = toward(az, (b / N | 0) + 0.5), n = Math.max(1, Math.round(Math.hypot(dx, dz))), yaw = Math.atan2(dz, dx); for (let i = 0; i <= n; i++) { const x = ax + (dx * i) / n, z = az + (dz * i) / n, k = (Math.floor(z) & 255) * N + (Math.floor(x) & 255); images(x, z, Math.min(reach, 128), (X, Z) => bricks.add(X, s.B[k] - q.h - 0.25, Z, 1, yaw, 0, Math.max(0.05, q.h * 0.8 + 0.25))); } }
+    for (const k of still) k.end();
+  }
+
+  function beasts(s, dt, alpha, reach, night, now) {
+    for (const k of lively) k.clear();
+    const fresh = s.t !== lastT; lastT = s.t; const feet = [], cook = [];
+    for (const c of s.caravans) {
+      let q = strings.get(c.id);
+      if (!q) { q = { x: c.x, z: c.y, ax: c.x, az: c.y, bx: c.x, bz: c.y, trail: [], walked: 0, gone: 0 }; if (c.k > 0) for (let i = Math.max(0, c.k - 4); i <= c.k; i++) { const g = c.path[i], X = (g % 64) * 4 + 2, Z = (g / 64 | 0) * 4 + 2, l = q.trail.at(-1); if (l) for (let e = 1; e <= 12; e++) q.trail.push([l[0] + (toward(l[0], X) * e) / 12, l[1] + (toward(l[1], Z) * e) / 12]); else q.trail.push([X, Z]); } strings.set(c.id, q); }
+      if (fresh) { q.ax = q.bx; q.az = q.bz; q.bx = c.x; q.bz = c.y; } q.seen = s.t; q.c = c;
+    }
+    for (const [id, q] of strings) {
+      const c = q.c, here = q.seen === s.t; if (!here) { q.gone += dt * 0.5; if (q.gone > c.n * 0.62 + 1) { strings.delete(id); continue; } }
+      if (Math.hypot(toward(q.x, q.bx), toward(q.z, q.bz)) > 14) { q.x = q.bx; q.z = q.bz; q.trail = []; }
+      const tx = q.ax + toward(q.ax, q.bx) * alpha, tz = q.az + toward(q.az, q.bz) * alpha, k = 1 - Math.exp(-dt * 0.45), mx = toward(q.x, tx) * k, mz = toward(q.z, tz) * k; q.x += mx; q.z += mz; const step = Math.hypot(mx, mz); q.walked += step; q.pace = (q.pace ?? 1) + ((step > dt * 0.06 ? 1 : 0) - (q.pace ?? 1)) * Math.min(1, dt * 3);
+      const l = q.trail.at(-1); if (!l || Math.hypot(toward(l[0], q.x), toward(l[1], q.z)) > 0.2) { q.trail.push([q.x, q.z]); if (q.trail.length > 90) q.trail.shift(); }
+      if (c.digging) { q.camp = true; }
+      // the string follows in the leader's steps
+      let px = q.x, pz = q.z, i = q.trail.length - 1, run = 0; const fol = c.kind === 'folk', good = c.load > 0 ? GOOD[c.good] : fol ? [0.6, 0.45, 0.3] : [0.5, 0.42, 0.34];
+      for (let j = 0; j < c.n; j++) {
+        const want = j * 0.62 - q.gone; if (want < 0) continue; let ok = j === 0;
+        while (i >= 0) { const g = q.trail[i], d = Math.hypot(toward(px, g[0]), toward(pz, g[1])); if (run + d >= want) { const f2 = d > 0 ? (want - run) / d : 0; q.o = [px + toward(px, g[0]) * f2, pz + toward(pz, g[1]) * f2, Math.atan2(-toward(pz, g[1]), -toward(px, g[0]))]; ok = true; break; } run += d; px = g[0]; pz = g[1]; i--; }
+        if (!ok) break; const o = q.o ?? [px, pz, 0], yaw = j === 0 && i >= 0 ? Math.atan2(-toward(q.z, q.trail[Math.max(0, q.trail.length - 3)][1]), -toward(q.x, q.trail[Math.max(0, q.trail.length - 3)][0])) : o[2]; const X = j ? o[0] : q.x, Z = j ? o[1] : q.z, off = (hash(id + j) - 0.5) * 0.14;
+        const wx = X - Math.sin(yaw) * off, wz = Z + Math.cos(yaw) * off; if (here || want > 0) feet.push(wx, wz);
+        images(((wx % N) + N) % N, ((wz % N) + N) % N, reach, (a, b) => { camels.add(a, 0, b, 0.92 + 0.16 * hash(id * 3 + j), yaw, q.walked * 11 + j * 1.9, q.pace, hash(id + j * 7), ...good, j % 4 === 0 ? 2 : 1); if (j % 3 === 1) folk.add(a - Math.sin(yaw) * 0.42, 0, b + Math.cos(yaw) * 0.42, 1, yaw, j, 1, 0, ...(hash(id + j) < 0.5 ? [0.16, 0.2, 0.42] : [0.74, 0.68, 0.58]), 1); });
+      }
+      if (night > 0.15 && (c.rest > 4 || c.digging)) cook.push([c.x + 0.9, c.y + 0.4]);
+      if (c.digging) for (let j = 0; j < 8; j++) { const a = j * 0.9 + now * 0.05, r = 1 + 2.2 * hash(j + c.id) + Math.sin(now * 0.3 + j) * 0.5; images(c.x, c.y, reach, (X, Z) => folk.add(X + Math.cos(a) * r, 0, Z + Math.sin(a) * r, 1, now + j, j, 0.8 + 0.2 * Math.sin(now * 3 + j), 0, 0.7, 0.62, 0.5, 1)); }
+    }
+    for (const b of s.bands) {
+      const o = (b.sm ??= null); let q = strings.get('b' + b.id); if (!q) { q = { x: b.x, z: b.y, seen: 0, band: true }; bandsAt.set(b.id, bandsAt.get(b.id) ?? q); } q = bandsAt.get(b.id); q.x += toward(q.x, b.x) * (1 - Math.exp(-dt * 0.8)); q.z += toward(q.z, b.y) * (1 - Math.exp(-dt * 0.8));
+      const yaw = Math.atan2(toward(b.y, b.ty), toward(b.x, b.tx)), n = Math.min(26, b.herd / 3 | 0);
+      images(((q.x % N) + N) % N, ((q.z % N) + N) % N, reach, (X, Z) => {
+        if (!b.moving) for (let i = 0; i < 3 + (b.herd / 25 | 0); i++) tents.add(X + Math.cos(i * 2.2 + b.id) * 1.5, 0, Z + Math.sin(i * 2.2 + b.id) * 1.5, 1, i * 2.2 + b.id + 1.6, i);
+        for (let i = 0; i < n; i++) { const r = b.moving ? 1.6 : 3.4, a = hash(i + b.id) * 6.28 + Math.sin(now * 0.05 + i) * 0.7, d = r * (0.35 + hash(i * 3 + b.id)), c = hash(i * 7) < 0.6 ? 0.1 : 0.6; goats.add(X + Math.cos(a) * d, 0, Z + Math.sin(a) * d, 1, b.moving ? yaw : a + i, now * (b.moving ? 7 : 1) + i, b.moving ? 1 : 0.15, hash(i), c, c * 0.8, c * 0.65, 1); }
+        for (let i = 0; i < 4; i++) { camels.add(X + Math.cos(i * 1.7) * 2.1, 0, Z + Math.sin(i * 1.7) * 2.1, 1, b.moving ? yaw : i * 2, now * 5 + i, b.moving ? 1 : 0, hash(i + b.id), 0.3, 0.1, 0.08, b.moving ? 1 : 0); folk.add(X + Math.cos(i * 1.4 + now * 0.03) * 1.2, 0, Z + Math.sin(i * 1.4 + now * 0.03) * 1.2, 1, i, i, 1, 0, 0.12, 0.13, 0.26, 1); }
+      });
+      if (night > 0.1 && !b.moving) cook.push([b.x, b.y]);
+    }
+    // townspeople about their errands
+    const e = U.uFocus.value; for (const t of s.towns) { if (Math.hypot(toward(e.x, t.x), toward(e.z, t.y)) > 40) continue; const L = shapeOf(t), n = Math.min(14, 3 + t.pop / 22 | 0) * (night > 0.6 ? 0.3 : 1); for (let i = 0; i < n; i++) { const A = L[1 + (i * 5) % (L.length - 1)], sp = 0.045 + 0.02 * hash(i), u = (now * sp + hash(i + t.id)) % 2, v = u < 1 ? u : 2 - u, ax = t.x + 0.5 + Math.cos(i) * 0.7, az = t.y + 0.5 + Math.sin(i) * 0.7, dx = A.x - ax, dz = A.z - az, side = Math.sin(v * 3.14) * 0.4; images(t.x, t.y, 60, (X, Z, ox, oz) => folk.add(ax + dx * v - dz * side * 0.3 + ox, 0, az + dz * v + dx * side * 0.3 + oz, 0.95, Math.atan2(dz, dx) + (u < 1 ? 0 : 3.14), i, 1, 0, ...(i % 3 === 0 ? [0.16, 0.2, 0.42] : i % 3 === 1 ? [0.74, 0.66, 0.54] : [0.45, 0.16, 0.1]), 1)); } }
+    // fires
+    const L = []; if (night > 0.08) { for (const c of cook) images(c[0], c[1], reach, (X, Z) => { fires.add(X, 0, Z, 1, 0, hash(c[0])); L.push([X, land.height(c[0], c[1]) + 0.25, Z, 2.2]); }); for (const h of hearths) { fires.add(h[0], 0, h[1], 0.8, 0, hash(h[0])); L.push([h[0], h[3] + 0.3, h[1], 2.8]); } }
+    L.sort((a, b) => Math.hypot(a[0] - e.x, a[2] - e.z) - Math.hypot(b[0] - e.x, b[2] - e.z));
+    cookSmoke = L.slice(0, 5).map((q) => [q[0], q[1], q[2], 0.3]);
+    U.uFires.value.forEach((v, i) => { const q = L[i]; if (q) v.set(q[0], q[1], q[2], q[3] * (0.85 + 0.15 * Math.sin(now * 9 + i * 3) * Math.sin(now * 5.3 + i))); else v.set(0, 0, 0, 0); });
+    for (const k of lively) k.end();
+    return feet;
+  }
+  const bandsAt = new Map();
+
+  // footprints: a map of the whole world that the wind slowly wipes
+  const track = target(1024, 1024, { type: THREE.UnsignedByteType, format: THREE.RedFormat }), tg = new THREE.BufferGeometry(), tp = new THREE.BufferAttribute(new Float32Array(4000 * 3), 3); tg.setAttribute('position', tp);
+  const dots = new THREE.Points(tg, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uAdd: { value: 0.1 }, uSize: { value: 2.4 } }, vertexShader: 'precision highp float; in vec3 position; uniform float uSize; void main() { gl_Position = vec4(fract(position.xy / 256.) * 2. - 1., 0., 1.); gl_PointSize = uSize; }', fragmentShader: 'precision highp float; uniform float uAdd; out vec4 o; void main() { float d = length(gl_PointCoord - .5) * 2.; o = vec4(uAdd * smoothstep(1., .2, d)); }', blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, depthTest: false, depthWrite: false, transparent: true }));
+  dots.frustumCulled = false; const dotScene = new THREE.Scene(); dotScene.add(dots); const wipe = pass('uniform float uK; out vec4 o; void main() { o = vec4(uK); }', { uK: { value: 0.99 } }, { blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, transparent: true });
+  U.uTrack.value = track.texture; let wiped = 0, printed = 0; const flat = new THREE.Camera();
+  function print(pts, add, size) { const n = Math.min(4000, pts.length / 2); for (let i = 0; i < n; i++) { tp.array[i * 3] = pts[i * 2]; tp.array[i * 3 + 1] = pts[i * 2 + 1]; } tp.needsUpdate = true; tg.setDrawRange(0, n); dots.material.uniforms.uAdd.value = add; dots.material.uniforms.uSize.value = size; gl.setRenderTarget(track); gl.render(dotScene, flat); }
+  function oldRoads(s) { gl.setRenderTarget(track); gl.clear(true, false, false); for (const k in s.roads) { const P = s.roads[k].path.map((g) => [(g % 64) * 4 + 2, (g / 64 | 0) * 4 + 2]); const pts = []; for (let i = 1; i + 2 < P.length; i++) { const [a, b, c, d] = [P[i - 1], P[i], P[i + 1], P[i + 2]].map((q) => [P[i][0] + toward(P[i][0], q[0]), P[i][1] + toward(P[i][1], q[1])]); for (let t = 0; t < 1; t += 0.045) { const f1 = (j) => ((1 - t) ** 3 * a[j] + (3 * t ** 3 - 6 * t * t + 4) * b[j] + (-3 * t ** 3 + 3 * t * t + 3 * t + 1) * c[j] + t ** 3 * d[j]) / 6; pts.push(f1(0) + N, f1(1) + N); } } for (let o = 0; o < pts.length; o += 8000) print(pts.slice(o, o + 8000), 0.17, 3); } }
+
+  // sun's-eye view of whatever stands near the focus
+  const depth = new THREE.DepthTexture(2048, 2048, THREE.UnsignedIntType); depth.minFilter = depth.magFilter = THREE.NearestFilter; const castRT = new THREE.WebGLRenderTarget(2048, 2048, { depthTexture: depth, format: THREE.RedFormat, type: THREE.UnsignedByteType });
+  U.uCast.value = depth; const sunCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), eye = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  function cast(cam, dist) {
+    const c = U.uFocus.value, r = Math.min(150, Math.max(9, dist * 0.95)), deep = r * 1.5 + 30, d = U.uKeyDir.value; const px = (2 * r) / 2048;
+    sunCam.left = sunCam.bottom = -r; sunCam.right = sunCam.top = r; sunCam.near = 0; sunCam.far = deep * 2; sunCam.position.copy(d).multiplyScalar(deep).add(c); sunCam.up = up; sunCam.lookAt(c.x, c.y, c.z); sunCam.updateMatrixWorld();
+    eye.set(0, 0, 0).applyMatrix4(sunCam.matrixWorldInverse); sunCam.left -= ((eye.x % px) + px) % px - px; sunCam.right = sunCam.left + 2 * r; sunCam.bottom -= ((eye.y % px) + px) % px - px; sunCam.top = sunCam.bottom + 2 * r; sunCam.updateProjectionMatrix();
+    U.uCastM.value.multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse); U.uCastBias.value = (0.012 + px * 1.2) / (deep * 2);
+    U.uCastOn.value = d.y > 0.01 ? 1 : 0; U.uCast.value = null; gl.setRenderTarget(castRT); gl.setClearColor(0xffffff, 1); gl.clear(true, true, false); gl.render(w.castScene, cam); U.uCast.value = depth;
+  }
+
+  return {
+    scene: w.scene, track, strings, bandsAt, get smokes() { return [...smokes.slice(0, 8), ...cookSmoke]; },
+    update({ dt, speed, alpha, now, cam, dist, night, first }) {
+      const s = sim(), reach = Math.min(330, Math.max(110, dist * 3.2)); since += dt;
+      U.uNightness.value = night; U.uFireOn.value = Math.min(1, night * 1.4);
+      if (first) oldRoads(s);
+      if (since > 0.5 || first) { since = 0; build(s, reach, cam.position, night); }
+      const feet = beasts(s, dt * Math.max(1, speed), alpha, reach, night, now); printed += dt; wiped += dt;
+      if (printed > 0.25 && feet.length) { printed = 0; print(feet, 0.06, 2.4); }
+      if (wiped > 1.5) { wiped = 0; wipe.uniforms.uK.value = 1 - 0.006 * (0.4 + U.uWind.value.w); draw(gl, wipe, track); }
+      cast(cam, dist);
+    },
+  };
+}

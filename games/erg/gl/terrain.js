@@ -1,0 +1,212 @@
+// The sand: a fine map rebuilt from the coarse one with its crests kept sharp, its shadows, its reflected light, and the ground you see.
+import * as THREE from 'three';
+import { pass, draw, target, strip } from './passes.js';
+import { HEAD, NOISE, AIR, LIGHT } from './glsl.js';
+
+const N = 256, FINE = 2048, SHADE = 1024, GLOW = 512, STEPS = 10;
+
+const SOFT = /* glsl */ `out vec4 o; uniform sampler2D uGround; float h(ivec2 p) { return texelFetch(uGround, p & 255, 0).r; }
+void main() { ivec2 p = ivec2(gl_FragCoord.xy); float s = 0.; for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) s += h(p + ivec2(i, j)) * exp(-float(i * i + j * j) * .35); o = vec4(s / 8.8, 0., 0., 1.); }`;
+// combs the height along the run of each crest, so ridges read as one line and stay sharp across
+const COMB = /* glsl */ `out vec4 o; uniform sampler2D uGround; uniform sampler2D uSoftMap;
+float s(ivec2 p) { return texelFetch(uSoftMap, p & 255, 0).r; }
+float h(vec2 p) { vec2 i = floor(p), f = p - i; ivec2 a = ivec2(i); return mix(mix(texelFetch(uGround, a & 255, 0).r, texelFetch(uGround, (a + ivec2(1, 0)) & 255, 0).r, f.x), mix(texelFetch(uGround, (a + ivec2(0, 1)) & 255, 0).r, texelFetch(uGround, (a + 1) & 255, 0).r, f.x), f.y); }
+void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec2 P = vec2(p); vec4 g = texelFetch(uGround, p, 0); float c = s(p);
+  float xx = s(p + ivec2(1, 0)) + s(p - ivec2(1, 0)) - 2. * c, yy = s(p + ivec2(0, 1)) + s(p - ivec2(0, 1)) - 2. * c, xy = .25 * (s(p + 1) + s(p - 1) - s(p + ivec2(1, -1)) - s(p + ivec2(-1, 1)));
+  float t = .5 * atan(2. * xy, xx - yy), m = .5 * (xx + yy), r = length(vec2(.5 * (xx - yy), xy)); float l1 = m + r, l2 = m - r; vec2 d = vec2(cos(t), sin(t)); if (abs(l1) > abs(l2)) d = vec2(-d.y, d.x);
+  float k = smoothstep(.015, .09, abs(abs(l1) - abs(l2))); float e = (h(P + d) + h(P - d)) * .22 + (h(P + 2. * d) + h(P - 2. * d)) * .13 + (h(P + 3. * d) + h(P - 3. * d)) * .05 + g.r * .2; o = vec4(mix(g.r, e, k), g.g, 0., 1.); }`;
+
+// how sharply, and which way, the ground folds: double angle so it can be blended
+const FOLD = /* glsl */ `out vec4 o; uniform sampler2D uSoftMap; float s(ivec2 p) { return texelFetch(uSoftMap, p & 255, 0).r; }
+void main() { ivec2 p = ivec2(gl_FragCoord.xy); float c = s(p); float xx = s(p + ivec2(1, 0)) + s(p - ivec2(1, 0)) - 2. * c, yy = s(p + ivec2(0, 1)) + s(p - ivec2(0, 1)) - 2. * c, xy = .25 * (s(p + 1) + s(p - 1) - s(p + ivec2(1, -1)) - s(p + ivec2(-1, 1)));
+  float m = .5 * (xx + yy); vec2 q = vec2(.5 * (xx - yy), xy); float r = length(q) + 1e-6; o = vec4((m > 0. ? q : -q), m - r, 1.); }`;
+
+// Fine height. The sim rounds its crests over a cell or two; here each flank is continued until the two meet.
+const FINER = NOISE + /* glsl */ `
+out vec4 o; uniform sampler2D uFold; uniform sampler2D uGround; uniform vec2 uGap;
+vec2 spline(vec2 p) { vec2 i = floor(p), f = p - i, f2 = f * f, f3 = f2 * f; vec2 a = (1. - f) * (1. - f) * (1. - f) / 6., b = (4. - 6. * f2 + 3. * f3) / 6., d = f3 / 6., c = 1. - a - b - d; vec2 g0 = a + b, g1 = c + d, h0 = (i - .5 + b / g0) / 256., h1 = (i + 1.5 + d / g1) / 256.;
+  return g0.y * (g0.x * textureLod(uGround, h0, 0.).rg + g1.x * textureLod(uGround, vec2(h1.x, h0.y), 0.).rg) + g1.y * (g0.x * textureLod(uGround, vec2(h0.x, h1.y), 0.).rg + g1.x * textureLod(uGround, h1, 0.).rg); }
+float along(vec2 p, vec2 c) { return .3 * (spline(p - c).x + spline(p + c).x) + .4 * spline(p).x; }
+float stone(vec2 p) { return pfbm(p / 256. * 64., 64.) + .5 * pnoise(p / 256. * 512., 512.); }
+void main() {
+  vec2 P = uv * 256., p = P - .5; vec2 base = spline(p); float h = base.x, rock = base.y;
+  vec4 f = textureLod(uFold, uv, 0.); float ridge = smoothstep(-.03, -.16, f.z) * smoothstep(.015, .07, length(f.xy));
+  if (ridge > 0.) { float t = .5 * atan(f.y, f.x); vec2 e = vec2(cos(t), sin(t)), c = vec2(-e.y, e.x) * 2.3; float a = uGap.x, b = uGap.y, k = a / (b - a);
+    float l1 = along(p - e * a, c), l = l1 + (l1 - along(p - e * b, c)) * k, r1 = along(p + e * a, c), r = r1 + (r1 - along(p + e * b, c)) * k;
+    float d = l - r, w = .035, m = min(l, r) - max(0., w - abs(d)) * max(0., w - abs(d)) / (4. * w); h = mix(h, clamp(m, h - .02, h + .7), ridge); }
+  float high = smoothstep(2.6, 4., rock), R = rock + (stone(P) - .72) * mix(.05, .5, high);
+  float bed = R / .75 + pfbm(uv * 9., 9.) * .8, st = fract(bed); R += (smoothstep(.12, .62, st) - st) * .75 * high; // beds weather into ledges
+  float cover = smoothstep(-.03, .035, h - R - .015);
+  o = vec4(mix(R, max(h, R), cover), cover, 0., 1.);
+}`;
+const TILT = /* glsl */ `out vec4 o; uniform sampler2D uHigh; float h(ivec2 p) { return texelFetch(uHigh, p & 2047, 0).r; }
+void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec2 c = texelFetch(uHigh, p, 0).rg; o = vec4(c.x, (h(p + ivec2(1, 0)) - h(p - ivec2(1, 0))) * 4., (h(p + ivec2(0, 1)) - h(p - ivec2(0, 1))) * 4., c.y); }`;
+
+const FIRST = /* glsl */ `out vec4 o; uniform sampler2D uFine; uniform vec2 uStep; uniform float uFall; uniform float uFar; void main() { o = vec4(textureLod(uFine, uv + uStep, 0.).r - uFall, uFar, 0., 1.); }`;
+const DOUBLE = /* glsl */ `out vec4 o; uniform sampler2D uPrev; uniform vec2 uStep; uniform float uFall; uniform float uFar; void main() { vec2 a = textureLod(uPrev, uv, 0.).rg, b = textureLod(uPrev, uv + uStep, 0.).rg + vec2(-uFall, uFar); o = vec4(b.x > a.x ? b : a, 0., 1.); }`;
+
+// open sky (a) and the warm light that sunlit slopes throw at each other (rgb)
+const BOUNCE = NOISE + /* glsl */ `
+out vec4 o; uniform sampler2D uFine; uniform sampler2D uShade; uniform vec3 uKeyDir; uniform vec3 uKey; uniform float uSoft;
+void main() { vec3 a = textureLod(uFine, uv, 0.).rgb; float sky = 0.; vec3 got = vec3(0.); float turn = hash12(gl_FragCoord.xy) * .5236;
+  for (int i = 0; i < 12; i++) { float t = float(i) * .5236 + turn; vec2 d = vec2(cos(t), sin(t)); float top = 0.;
+    for (int j = 0; j < 7; j++) { float r = .55 * pow(1.95, float(j)) * (.8 + .4 * hash12(gl_FragCoord.xy + float(j * 7 + i))); vec4 q = textureLod(uFine, uv + d * r / 256., max(0., float(j) - 1.)); float e = (q.r - a.r) / r;
+      if (e > top) { vec3 n = normalize(vec3(-q.g, 1., -q.b)); vec2 s = textureLod(uShade, uv + d * r / 256., 0.).rg; float lit = max(0., dot(n, uKeyDir)) * smoothstep(-1., 1., (q.r - s.x) / (s.y * uSoft + .1)); float w = e / sqrt(1. + e * e) - top / sqrt(1. + top * top); got += lit * w; top = e; } }
+    sky += 1. - top / sqrt(1. + top * top); }
+  o = vec4(got / 12. * uKey * vec3(.62, .40, .235) * 1.25, sky / 12.); }`;
+
+const VERT = HEAD + /* glsl */ `
+in vec2 position; uniform mat4 uVP; uniform vec3 uCam; uniform vec4 uFan; uniform sampler2D uFine; uniform float uGrid;
+out vec3 vP; void main() {
+  float a = uFan.x + position.x * uFan.y, r = uFan.z * exp(position.y * uFan.w), step = uFan.w / 460.; vec2 d = vec2(cos(a), sin(a));
+  float lod = max(0., log2(max(r * uFan.y / uGrid, r * step * .2) * 8.)), q[9], top = 0., best = 0.; // slide vertices onto the crest nearest them, or skylines come out sawn
+  for (int i = 0; i < 9; i++) q[i] = textureLod(uFine, (uCam.xz + d * r * exp((float(i) - 4.) * .2 * step)) / 256., lod).r;
+  float lean = (q[8] - q[0]) / 8.; for (int i = 1; i < 8; i++) { float dev = q[i] - q[0] - lean * float(i); if (dev > top) { top = dev; float l = q[i] - q[i - 1] - lean, u = q[i] - q[i + 1] + lean; best = float(i) - 4. + clamp((l - u) / (2. * max(l, u) + 1e-6), -.5, .5); } }
+  r *= exp(best * .2 * step * smoothstep(.01, .03, top / (r * step))) * float(position.y > 0.); vec2 p = uCam.xz + d * r; float h = textureLod(uFine, p / 256., lod).r;
+  vP = vec3(p.x, h - r * r * 4e-6, p.y); gl_Position = uVP * vec4(vP, 1.); }`;
+
+const FRAG = HEAD + NOISE + AIR + LIGHT + /* glsl */ `
+in vec3 vP; out vec4 o;
+uniform sampler2D uFine; uniform sampler2D uLand; uniform sampler2D uTrack; uniform sampler2D uTone; uniform float uTime; uniform vec4 uWind; uniform vec4 uRip; uniform float uBlow; uniform vec3 uFocus; uniform vec4 uMark; uniform float uWaterView; uniform vec4 uLine; uniform float uLineOn;
+// ripples of one bearing: slope along d
+vec4 pebbles(vec2 p) { vec2 c = floor(p); vec4 r = vec4(0.); for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 k = c + vec2(i, j), h = hash22(k), q = p - k - h; float a = hash12(k + 5.) * 3.14, sz = .16 + .34 * pow(hash12(k + 11.), 3.); mat2 R = mat2(cos(a), -sin(a), sin(a), cos(a)); q = R * q; q.y *= 1.5; float l = length(q) / sz; if (l < 1.) { float z = sqrt(1. - l * l); if (z * sz > r.z) r = vec4((q * R) / sz, z * sz, .45 + .9 * hash12(k + 2.)); } } return r; }
+float comb(vec2 p, vec2 d, float l, float seed) { vec2 e = vec2(-d.y, d.x); vec2 q = vec2(dot(p, d), dot(p, e)) / l; float w = vnoise(q * vec2(.23, .09) + seed) * 3.2 + vnoise(q * vec2(.6, .22) + seed * 1.7) * 1.1; float f = q.x + w; f -= floor(f); return f < .68 ? mix(-.55, .5, f / .68) * 1. : mix(1., -1.1, (f - .68) / .32); }
+void main() {
+  vec2 p = vP.xz; vec2 u = p / 256.; vec3 v = uCam - vP; float dist = length(v), foot = max(length(dFdx(p)), length(dFdy(p))); v /= dist; vec4 f = texture(uFine, u + normalize(v.xz + 1e-5) * min(foot * .8, .3) / 256.); // a hair towards the eye: a skyline shows its near side
+  vec2 g = f.gb; float cover = f.a; vec4 land = texture(uLand, u); // land: tamarisk+palm, wet, wear, water depth
+  vec3 n0 = normalize(vec3(-g.x, 1., -g.y)); float slope = length(g);
+  vec2 wd = uWind.xy; float across = dot(n0.xz, vec2(-wd.y, wd.x)), along = dot(g, wd);
+  float slip = smoothstep(.46, .6, slope) * cover;
+  vec2 bump = vec2(0.);
+  // wind ripples: two bearings printed over each other while the wind turns
+  float dress = cover * (1. - slip) * smoothstep(.9, .3, slope);
+  float turn = (uRip.x + across * -.9) / .3926991, bin = floor(turn), blend = smoothstep(.3, .7, turn - bin);
+  for (int i = 0; i < 2; i++) {
+    float w = i == 0 ? 1. - blend : blend; if (w < .02) continue; float a = (bin + float(i)) * .3926991; vec2 d = vec2(cos(a), sin(a));
+    float l1 = .062, l2 = .42, k1 = smoothstep(.5, .12, foot / l1), k2 = smoothstep(.6, .15, foot / l2);
+    vec2 pp = p - floor(uFocus.xz / 16.) * 16.;
+    if (k1 > .0) bump += d * comb(pp, d, l1, 3.1) * .2 * k1 * w * (.55 + .6 * vnoise(p * .7));
+    if (k2 > .0) bump += d * comb(pp + 7.3, d, l2, 11.7) * .10 * k2 * w * smoothstep(.25, .7, vnoise(p * .13 + 4.));
+  }
+  bump *= dress;
+  // slipfaces: tongues of sand that have run
+  float fs = smoothstep(.5, .1, foot / .22); if (slip > .01 && fs > 0.) { float t = atan(g.y, g.x) / .3926991 + 8., b0 = floor(t), k = smoothstep(.35, .65, t - b0);
+    for (int i = 0; i < 2; i++) { float w = i == 0 ? 1. - k : k; if (w < .02) continue; float a = (b0 + float(i) - 8.) * .3926991; vec2 dn = vec2(cos(a), sin(a)), si = vec2(-dn.y, dn.x), q = vec2(dot(p, si) * 4.5, dot(p, dn) * .55); float n1 = vnoise(q + 3.), n2 = vnoise(q + vec2(.3, 0.) + 3.); bump += si * (n2 - n1) * .3 * smoothstep(.35, .7, vnoise(p * .35 + 20.)) * w * slip * fs; } }
+  float fine = smoothstep(.5, .05, foot / .035); if (fine > 0.) { vec2 q = p * 34.; bump += (vec2(vnoise(q + vec2(.5, 0)) - vnoise(q - vec2(.5, 0)), vnoise(q + vec2(0, .5)) - vnoise(q - vec2(0, .5)))) * .12 * fine; }
+  float track = texture(uTrack, u).r * (.35 + .85 * vnoise(p * 2.1) + .5 * vnoise(p * 7.3)), trod = smoothstep(.02, .5, track) * (1. - .6 * slip); bump *= 1. - .7 * trod;
+  float ft = smoothstep(.5, .1, foot / .1); if (trod > .01 && ft > 0.) { vec2 c = p * 9., i = floor(c), j = hash22(i); float d2 = length(c - i - .25 - .5 * j); bump += (c - i - .25 - .5 * j) * smoothstep(.3, .12, d2) * 1.6 * trod * ft; }
+  vec3 n = normalize(vec3(-g.x - bump.x, 1., -g.y - bump.y));
+  // colour of the ground
+  vec2 tone = texture(uTone, u).rg; float broad = tone.x, mid = tone.y;
+  vec3 sand = mix(vec3(.73, .395, .165), vec3(.80, .50, .25), smoothstep(.28, .66, broad)); sand = mix(sand, vec3(.67, .305, .105), smoothstep(.50, .75, mid) * .5);
+  sand *= mix(.94, 1.06, smoothstep(-.4, .5, along)); // coarse grains stay to windward
+  float grit = vnoise(p * 1.9) * .45 + vnoise(p * 5.3) * .3 + vnoise(p * 13.) * .25, veil = smoothstep(.36, .66, mid * .55 + grit * .45 + .06);
+  vec3 rockA = mix(mix(vec3(.36, .235, .155), vec3(.43, .29, .19), grit), sand * .92, veil * .8), rockB = vec3(.27, .20, .165);
+  float joint = vnoise(p * 2.6) * .6 + vnoise(p * 7.) * .4, beds = vP.y + mid * .5, fineBed = smoothstep(.5, .08, foot / .06); float strata = vnoise(vec2(beds * 5., 1.)) * .6 + mix(.5, vnoise(vec2(beds * 21., 7.)), fineBed) * .4; float high = smoothstep(2.9, 4.2, vP.y) * (1. - cover);
+  vec3 rock = mix(rockA, mix(vec3(.46, .27, .17), rockB, strata), high);
+  float cliff = high * smoothstep(.35, .9, slope); if (high > .01) { rock *= mix(1., mix(.62, 1.14, smoothstep(.25, .6, joint)), cliff); rock = mix(rock, sand * .95, high * smoothstep(.5, .2, slope) * smoothstep(.35, .6, grit) * .7);
+    float e = .012, up = (vnoise(vec2((beds + e) * 21., 7.)) - vnoise(vec2((beds - e) * 21., 7.))) * fineBed; vec2 q = p * 5.; n = normalize(n + (vec3(0., up * 1.6, 0.) + vec3(vnoise(q + vec2(.4, 0.)) - vnoise(q - vec2(.4, 0.)), 0., vnoise(q + vec2(0., .4)) - vnoise(q - vec2(0., .4))) * .9 * smoothstep(.5, .1, foot / .15)) * cliff); }
+  if (cover < .98) for (int i = 0; i < 2; i++) { float z = i == 0 ? 6.5 : 19.; float kf = smoothstep(.45, .1, foot * z) * (1. - cover) * (1. - veil * .75) * (1. - .9 * cliff); if (kf < .01) continue; vec4 b = pebbles(p * z + float(i) * 31.); if (b.z > 0.) { rock = mix(rock, vec3(.34, .24, .17) * b.w, kf * .85); n = normalize(n + vec3(b.x, .0, b.y) * 1.1 * kf); } }
+  float pan = smoothstep(.72, 1., land.a) * (1. - cover); float crackle = abs(vnoise(p * 2.3) - .5) + abs(vnoise(p * 5.1 + 9.) - .5) * .5; rock = mix(rock, mix(vec3(.80, .74, .66), vec3(.60, .50, .41), smoothstep(.10, .03, crackle)), pan * smoothstep(.3, .6, mid + .12) * .8);
+  vec3 alb = mix(rock, sand, cover);
+  float wet = land.g; alb *= 1. - .42 * wet * (1. - .6 * cover);
+  float sward = smoothstep(.25, .8, wet) * (.45 + .55 * vnoise(p * 1.7)) * (1. - slip) * smoothstep(.75, .2, slope) * (1. - .65 * cover); alb = mix(alb, mix(vec3(.17, .22, .075), vec3(.36, .37, .13), vnoise(p * .6)), sward * .75);
+  if (sward > .05) { vec2 c = p * 5., i = floor(c); float fl = smoothstep(.16, .08, length(c - i - .2 - .6 * hash22(i))) * step(.72, hash12(i + 2.)) * smoothstep(.5, .1, foot / .15); alb = mix(alb, mix(vec3(.85, .62, .12), vec3(.62, .25, .5), step(.6, hash12(floor(p * .4)))), fl * sward); }
+  alb = mix(alb, mix(sand * .86, sand * vec3(.70, .64, .60), cover), trod * mix(.6, .85, cover) * mix(.38, .9, smoothstep(.012, .09, foot))); alb = mix(alb, alb * vec3(.6, .66, .5), min(1., land.r * 1.3) * .5);
+  // light
+  gSoft = .34 + min(1.2, foot * 3.);
+  float ndl = dot(n, uKeyDir), sh = sandShadow(vP + vec3(0., .02, 0.)) * castShadow(vP + n0 * .03);
+  float ndv = max(dot(n, v), .02), back = max(0., dot(-v, uKeyDir));
+  float lam = max(ndl, 0.); float rough = lam * (1. + .32 * cover * (1. - lam) * (1. - ndv)) ; // sand is brighter seen edge-on
+  vec3 G = vec3(1.); vec4 glow = texture(uGlow, u); glow.a = mix(glow.a, 1., .06);
+  vec3 lit = alb * (uKey * rough * sh + skyLight(n, glow));
+  lit += alb * alb * uKey * sh * cover * .22 * pow(back, 3.) * smoothstep(-.25, .15, ndl) * (1. - lam); // light leaking through the lip of a crest
+  lit += alb * fireLight(vP + vec3(0., .05, 0.), n);
+  // grains that catch the sun
+  float gk = smoothstep(.10, .02, foot) * cover * (1. - .8 * uFireOn); mat2 J = mat2(dFdx(p), dFdy(p)); float det = determinant(J);
+  if (gk > 0. && abs(det) > 1e-12) { float cell = exp2(ceil(log2(max(foot, .0006) * 2.6))); vec2 i = floor(p / cell); vec3 m = normalize(vec3(hash22(i + cell * 99.) - .5, .55).xzy); float s = pow(max(0., dot(reflect(-v, normalize(n + m * .9)), uKeyDir)), 160.); vec2 at = (i + .2 + .6 * hash22(i + 3.)) * cell - p, px = mat2(J[1].y, -J[0].y, -J[1].x, J[0].x) * at / det; lit += uKey * sh * s * 2.6 * gk * step(.6, hash12(i + 5.)) * (.2 + .8 * hash12(i + 8.)) * smoothstep(1.15, .35, length(px)); }
+  // sand on the move: thin streaks running down the wind
+  float gust = uWind.z; if (gust > .02) { vec2 q = p - floor(uFocus.xz / 64.) * 64.; float a = dot(q, wd), b = dot(q, vec2(-wd.y, wd.x)); b += .5 * vnoise(vec2(a * .21 - uTime * .9, b * .4)) + .16 * vnoise(vec2(a * 1.1 - uTime * 3.4, b * 1.7));
+    float s = smoothstep(.42, .85, vnoise(vec2(a * .22 - uTime * 2.1, b * 1.1))) * smoothstep(.35, .8, vnoise(vec2(a * .8 - uTime * 5.2, b * 9.))); s *= smoothstep(.12, .03, foot) * (1. - slip) * (.35 + .65 * smoothstep(-.1, .3, along)) * gust;
+    lit = mix(lit, sand * (uKey * (.42 + .8 * pow(back, 4.)) * sh + skyLight(vec3(0, 1, 0), glow)) * 1.1, clamp(s * .42, 0., .5)); }
+  if (uMark.w > 0.) { vec2 m = abs(fract((p - uMark.xy) / 256. + .5) - .5) * 256.; float r = length(m), w = foot * 1.6; float ring = smoothstep(w, 0., abs(r - uMark.z)) * uMark.w; lit = mix(lit, uKey * .2 + vec3(1.6, 1.35, .95) * (.25 + length(uSkyUp)), ring * .8); }
+  if (uLineOn > 0.) { vec2 ld = uLine.zw - uLine.xy; vec2 m = fract((p - uLine.xy) / 256. + .5) * 256. - 128.; float L = length(ld) + 1e-4, k = clamp(dot(m, ld) / (L * L), 0., 1.), r = length(m - ld * k), w = max(foot * 1.4, .05); float dash = smoothstep(.0, .1, abs(fract(k * L * .8) - .5) - .12); lit = mix(lit, uKey * .2 + vec3(1.6, 1.35, .95) * (.25 + length(uSkyUp)), smoothstep(w * 1.7, w * .6, r) * dash * uLineOn); }
+  if (uWaterView > 0.) { float d = land.a; lit = mix(lit, lit * .35 + mix(vec3(.05, .04, .035), vec3(.03, .50, .66), smoothstep(.30, .92, d)) * (.35 + .65 * smoothstep(.02, .0, abs(fract(d * 6.) - .5) / 6. / max(fwidth(d), .001) * .01)) * (.3 + length(uKey)*.3), uWaterView * .7); }
+  o = vec4(through(lit, vP), 1.);
+}`;
+
+export function makeTerrain(gl, U, sim) {
+  const f32 = (w, data, ch) => { const t = new THREE.DataTexture(data, w, w, ch === 2 ? THREE.RGFormat : THREE.RGBAFormat, THREE.FloatType); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = t.magFilter = THREE.NearestFilter; return t; };
+  const ground = new Float32Array(N * N * 2), groundTex = f32(N, ground, 2);
+  const land = new Uint8Array(128 * 128 * 4), landTex = new THREE.DataTexture(land, 128, 128); landTex.wrapS = landTex.wrapT = THREE.RepeatWrapping; landTex.minFilter = landTex.magFilter = THREE.LinearFilter;
+  const foldRT = target(N, N), smooth32 = gl.extensions.has('OES_texture_float_linear') ? {} : { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
+  const highRT = target(FINE, FINE, { type: THREE.FloatType, format: THREE.RGFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  const fineRT = target(FINE, FINE, { minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: false, anisotropy: 8 });
+  const shade = [0, 1, 2].map(() => target(SHADE, SHADE, { format: THREE.RGFormat }));
+  const glowRT = target(GLOW, GLOW);
+  Object.assign(U, { uFine: { value: fineRT.texture }, uShade: { value: null }, uGlow: { value: glowRT.texture }, uLand: { value: landTex }, uSoft: { value: 0.02 } });
+  const toneRT = target(1024, 1024, { format: THREE.RGFormat, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 4 }); draw(gl, pass(NOISE + 'out vec4 o; void main() { o = vec4(pfbm(uv * 5., 5.), pfbm(uv * 23. + .3, 23.), 0., 1.); }', {}), toneRT); U.uTone = { value: toneRT.texture };
+  const mFold = pass(FOLD, { uSoftMap: { value: null } }), mHigh = pass(FINER, { uFold: { value: foldRT.texture }, uGround: { value: null }, uGap: { value: new THREE.Vector2(1.5, 2.6) } }), mTilt = pass(TILT, { uHigh: { value: highRT.texture } });
+  const softRT = target(N, N, { type: THREE.FloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), combRT = [0, 1].map(() => target(N, N, { type: THREE.FloatType, format: THREE.RGFormat, ...smooth32 }));
+  const mSoft = pass(SOFT, { uGround: { value: groundTex } }), mComb = pass(COMB, { uGround: { value: null }, uSoftMap: { value: softRT.texture } });
+  mHigh.uniforms.uGround.value = combRT[1].texture; mFold.uniforms.uSoftMap.value = softRT.texture;
+  function slopes() { draw(gl, mSoft, softRT); mComb.uniforms.uGround.value = groundTex; draw(gl, mComb, combRT[0]); mComb.uniforms.uGround.value = combRT[0].texture; draw(gl, mComb, combRT[1]); draw(gl, mFold, foldRT); }
+  const mFirst = pass(FIRST, { uFine: U.uFine, uStep: { value: new THREE.Vector2() }, uFall: { value: 0 }, uFar: { value: 0 } });
+  const mDouble = pass(DOUBLE, { uPrev: { value: null }, uStep: { value: new THREE.Vector2() }, uFall: { value: 0 }, uFar: { value: 0 } });
+  const mBounce = pass(BOUNCE, { uFine: U.uFine, uShade: U.uShade, uKeyDir: U.uKeyDir, uKey: U.uKey, uSoft: U.uSoft });
+
+  // the ground you see: a fan of quads spreading from under the camera, evenly fine on screen
+  const A = 640, B = 460, pos = new Float32Array((A + 1) * (B + 1) * 2), idx = new Uint32Array(A * B * 6);
+  for (let j = 0, k = 0; j <= B; j++) for (let i = 0; i <= A; i++) { pos[k++] = i / A; pos[k++] = j / B; }
+  for (let j = 0, k = 0; j < B; j++) for (let i = 0; i < A; i++) { const a = j * (A + 1) + i, b = a + A + 1; idx.set([a, a + 1, b, a + 1, b + 1, b], k); k += 6; }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 2)); geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+  Object.assign(U, { uFan: { value: new THREE.Vector4() }, uGrid: { value: A } });
+  const mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG, uniforms: U, side: THREE.DoubleSide });
+  const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false;
+
+  const shown = new Float32Array(N * N); // sand surface as displayed: eases toward the sim, wall masonry taken out
+  let started = false, row = 0, phase = 0;
+
+  function takeGround(dt) {
+    const s = sim(), H = s.H, B2 = s.B, k = started ? 1 - Math.exp(-dt / 2.5) : 1, wall = walls(s);
+    for (let i = 0; i < N * N; i++) { const w = wall ? wall[i] : 0, h = H[i] - w; shown[i] += (h - shown[i]) * k; ground[i * 2] = shown[i]; ground[i * 2 + 1] = B2[i] - w; }
+    groundTex.needsUpdate = true;
+  }
+  let masonry = null;
+  function walls(s) { if (!s.walls.length) return null; masonry ??= new Float32Array(N * N); masonry.fill(0); for (const w of s.walls) for (const c of w.cells) masonry[c] += w.h; return masonry; }
+  function takeLand() {
+    const { tam, palm, wet, T, wear, H, B: rock } = sim();
+    for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+      const i = y * 128 + x, g = (y >> 1) * 64 + (x >> 1), h = rock[y * 2 * 256 + x * 2], gx = x & 1 ? 1 : 63, gy = y & 1 ? 1 : 63, a = (y >> 1) * 64, b = (((y >> 1) + gy) & 63) * 64, c = x >> 1, d = (c + gx) & 63, water = 0.5625 * T[a + c] + 0.1875 * (T[a + d] + T[b + c]) + 0.0625 * T[b + d];
+      land[i * 4] = Math.min(255, (tam[i] + palm[i]) * 255); land[i * 4 + 1] = wet[g] * 255; land[i * 4 + 2] = Math.min(255, wear[g] * 40); land[i * 4 + 3] = Math.max(0, Math.min(255, 255 * (1 - (h - water) / 4)));
+    }
+    landTex.needsUpdate = true;
+  }
+  function shadows() {
+    const d = U.uKeyDir.value, flat = Math.hypot(d.x, d.z) || 1, tan = Math.max(0.012, d.y / flat), ux = d.x / flat, uz = d.z / flat; let s = N / SHADE, a = 0;
+    mFirst.uniforms.uStep.value.set((ux * s) / N, (uz * s) / N); mFirst.uniforms.uFall.value = s * tan; mFirst.uniforms.uFar.value = s; draw(gl, mFirst, shade[0]);
+    for (let k = 0; k < STEPS; k++, s *= 2) { const u = mDouble.uniforms, to = k === STEPS - 1 ? 2 : 1 - a; u.uPrev.value = shade[a].texture; u.uStep.value.set((ux * s) / N, (uz * s) / N); u.uFall.value = s * tan; u.uFar.value = s; draw(gl, mDouble, shade[to]); a = to; }
+    U.uShade.value = shade[2].texture;
+  }
+  const finer = (mips) => { fineRT.texture.generateMipmaps = mips; draw(gl, mHigh, highRT); draw(gl, mTilt, fineRT); };
+
+  return {
+    mesh, shown,
+    update(dt) {
+      takeGround(dt);
+      if (!started) {
+        takeLand(); slopes(); highRT.scissorTest = fineRT.scissorTest = false; finer(true); shadows(); glowRT.scissorTest = false; draw(gl, mBounce, glowRT); started = true; return;
+      }
+      // everything else is spread over eight frames
+      if (row === 0) { slopes(); takeLand(); }
+      strip(highRT, (row * FINE) / 8, ((row + 1) * FINE) / 8); strip(fineRT, (row * FINE) / 8, ((row + 1) * FINE) / 8); finer(row === 7);
+      shadows();
+      strip(glowRT, (row * GLOW) / 8, ((row + 1) * GLOW) / 8); draw(gl, mBounce, glowRT);
+      row = (row + 1) & 7; phase++;
+    },
+    height(x, z) { // bilinear, for placing things and the camera
+      const X = ((x - 0.5) % N + N) % N, Y = ((z - 0.5) % N + N) % N, a = X | 0, b = Y | 0, u = X - a, v = Y - b, c = (a + 1) & 255, d = (b + 1) & 255;
+      return (shown[b * N + a] * (1 - u) + shown[b * N + c] * u) * (1 - v) + (shown[d * N + a] * (1 - u) + shown[d * N + c] * u) * v;
+    },
+  };
+}

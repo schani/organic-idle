@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Albedo</title>
+<script type="importmap">{"imports":{"three":"../../vendor/three.module.js","three/addons/":"../../vendor/three-addons/"}}</script>
+<link rel="stylesheet" href="style.css">
+<canvas id="world"></canvas>
+<canvas id="over"></canvas>
+<div id="ui">
+  <header>
+    <h1>Albedo</h1>
+    <p id="when"></p>
+    <p id="pollen"></p>
+    <button id="book" title="Herbarium (B)"><canvas></canvas><span></span></button>
+  </header>
+  <div id="balance"><canvas></canvas><p></p></div>
+  <div id="notes" aria-live="polite"></div>
+  <nav id="tray"></nav>
+  <p id="hint"></p>
+  <div id="ribbon" title="the record: north above, south below, now at the right"><canvas></canvas><span></span></div>
+  <div id="pace"></div>
+</div>
+<div id="tag" hidden></div>
+<div id="herbarium" hidden><div class="shelf"><h2>Herbarium</h2><p class="sub"></p><button class="close">close the cabinet</button><div class="sheets"></div></div><div class="plate" hidden></div></div>
+<div id="away" hidden></div>
+<script type="module" src="main.js"></script>
+</html>

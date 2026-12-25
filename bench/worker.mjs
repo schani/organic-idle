@@ -19,6 +19,8 @@ const policies = {
     for (let i = 0; i < 20 && sim.act(a.id, p); i++);
   },
 };
+// Thread CPU time, so a busy machine does not read as a slowdown.
+const cpu = () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; };
 const spot = (rng) => ({ x: rng.next(), y: rng.next(), x2: rng.next(), y2: rng.next() });
 
 parentPort.on('message', async (job) => {
@@ -49,7 +51,7 @@ function simulate({ meta, createSim, bots = {} }, job) {
   const unlockAt = {};
   const collection = [];
   const chunk = [];
-  let size0 = 0, t0 = performance.now();
+  let size0 = 0, t0 = cpu();
   const chunkTicks = Math.max(1, Math.floor(ticks / 200));
 
   for (let t = 1; t <= ticks; t++) {
@@ -68,7 +70,7 @@ function simulate({ meta, createSim, bots = {} }, job) {
       collection.push(p.collection);
     }
     if (t === warm) size0 = sim.save().length;
-    if (t % chunkTicks === 0) { const n = performance.now(); chunk.push((n - t0) / chunkTicks); t0 = n; }
+    if (t % chunkTicks === 0) { const n = cpu(); chunk.push((n - t0) / chunkTicks); t0 = n; }
   }
   const p = sim.progress();
   const record = analyse({ meta, series, events, every, warm, ticks, shockAt });
