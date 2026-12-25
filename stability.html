@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vivarium, stability</title>
+<style>
+@font-face { font-family: Schibsted; src: url(hub/fonts/schibsted-400.woff2) format('woff2'); font-weight: 400; }
+@font-face { font-family: Schibsted; src: url(hub/fonts/schibsted-600.woff2) format('woff2'); font-weight: 600; }
+:root { color-scheme: light; --ground: #e9ebe6; --ink: #1d211c; --soft: #5b6259; --rule: #cdd1c9; --afk: #257de0; --greedy: #f47230; --bad: #dc3c3d; }
+@media (prefers-color-scheme: dark) { :root { color-scheme: dark; --ground: #171a17; --ink: #e8ebe4; --soft: #969d92; --rule: #343934; --afk: #338ced; --greedy: #e76624; } }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--ground); color: var(--ink); font: 400 16px/1.5 Schibsted, sans-serif; padding: 28px clamp(16px, 4vw, 64px) 96px; }
+a { color: inherit; text-underline-offset: 3px; }
+h1 { font-size: clamp(30px, 4.4vw, 60px); line-height: 1.04; letter-spacing: -.025em; margin: 40px 0 20px; max-width: 18ch; text-wrap: balance; }
+.intro { max-width: 64ch; color: var(--soft); }
+.intro p + p { margin-top: .7em; }
+.key { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 28px 0 0; padding: 12px 0; position: sticky; top: 0; background: var(--ground); z-index: 2; border-bottom: 1px solid var(--rule); }
+.key i { display: inline-block; width: 18px; height: 2px; vertical-align: 4px; margin-right: 8px; }
+section { padding: 52px 0 0; }
+h2 { font-size: 30px; letter-spacing: -.015em; line-height: 1.1; }
+.sum { color: var(--soft); margin: 6px 0 22px; }
+.fail { color: var(--ink); } .fail b { color: var(--bad); }
+.charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 26px 32px; }
+figure { position: relative; }
+figcaption { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 5px; }
+figcaption span { color: var(--soft); font-variant-numeric: tabular-nums; }
+svg { display: block; width: 100%; height: 88px; overflow: visible; touch-action: pan-y; }
+svg path { fill: none; stroke-width: 1.5; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+svg line { vector-effect: non-scaling-stroke; }
+.tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--ground); font-size: 13px; line-height: 1.4; padding: 5px 9px; white-space: nowrap; z-index: 3; font-variant-numeric: tabular-nums; }
+.forces { margin-top: 26px; columns: 340px; column-gap: 48px; padding: 0; list-style: none; font-size: 15px; }
+.forces li { break-inside: avoid; padding: 5px 0; color: var(--soft); }
+.forces b { color: var(--ink); font-weight: 600; }
+details { margin-top: 18px; font-size: 14px; color: var(--soft); }
+summary { cursor: pointer; }
+.wide { overflow-x: auto; }
+table { border-collapse: collapse; margin-top: 8px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 18px 4px 0; border-bottom: 1px solid var(--rule); font-weight: 400; }
+th:first-child, td:first-child { text-align: left; color: var(--ink); }
+</style>
+</head>
+<body>
+<a href="./">Vivarium</a>
+<h1>Two weeks alone, and nothing died or blew up</h1>
+<div class="intro">
+  <p>Each game was run without a screen for 14 simulated days, several times. The top and bottom of every chart are limits set in advance: the world counts as healthy only while it stays between them. Lines are averages over 84 minutes; the numbers beside each name are the lowest and highest values seen at any moment in any run.</p>
+  <p>Then each mechanism was switched off in turn. If a world stays healthy without its balancing forces, the balance was fake.</p>
+</div>
+<div class="key"><span><i style="background:var(--afk)"></i>left alone</span><span><i style="background:var(--greedy)"></i>played hard by a bot</span></div>
+<main id="out"></main>
+<script type="module">
+const { days, games } = await (await fetch('bench/results/summary.json')).json();
+const out = document.getElementById('out');
+const el = (tag, html = '', cls = '') => { const e = document.createElement(tag); e.innerHTML = html; if (cls) e.className = cls; return e; };
+const f = (x) => (Math.abs(x) >= 1000 ? Math.round(x).toLocaleString('en') : String(Number(Number(x).toPrecision(3))));
+const NAMES = { afk: 'left alone', greedy: 'played hard' };
+
+for (const g of games) {
+  const s = el('section');
+  s.append(el('h2', `<a href="games/${g.id}/">${g.title}</a>`));
+  const part = (r, label) => (r ? (r.pass ? `${label}: all ${r.checks} checks pass over ${r.hours.toLocaleString('en')} simulated hours.` : `<span class="fail"><b>✕ ${label}:</b> ${r.failed.join('; ')}.</span>`) : '');
+  s.append(el('p', `${part(g.soak, 'Two weeks')} ${part(g.full, 'One day, five ways of playing')} Runs ${(g.soak ?? g.full).speed.toLocaleString('en')}× faster than real time.`, 'sum'));
+  const charts = el('div', '', 'charts');
+  for (const [v, band] of Object.entries(g.bands)) charts.append(chart(g, v, band));
+  s.append(charts);
+  const ul = el('ul', '', 'forces');
+  const order = { breaks: 0, 'goes stale': 1, shifts: 2 };
+  for (const [name, x] of Object.entries(g.forces).sort((a, b) => (order[a[1].verdict] ?? 3) - (order[b[1].verdict] ?? 3))) {
+    const what = x.verdict === 'breaks' ? `breaks it: ${x.outVital} is out of bounds ${Math.round(x.out * 100)}% of the time`
+      : x.verdict === 'goes stale' ? 'freezes it: nothing much changes any more'
+      : x.verdict === 'shifts' ? `tilts it: ${x.moved} settles ${Math.abs(x.z).toFixed(1)} sd ${x.z > 0 ? 'higher' : 'lower'}` : 'changes nothing';
+    ul.append(el('li', `Removing <b>${name}</b> ${what}.`));
+  }
+  s.append(ul);
+  const rows = Object.entries(g.bands).map(([v, b]) => {
+    const r = g.runs.map((x) => x.vitals[v]);
+    return `<tr><td>${v}</td><td>${f(b.lo)}</td><td>${f(Math.min(...r.map((x) => x.min)))}</td><td>${f(Math.max(...r.map((x) => x.max)))}</td><td>${f(b.hi)}</td><td style="text-align:left">${b.desc ?? ''}</td></tr>`;
+  }).join('');
+  s.append(el('details', `<summary>Table</summary><div class="wide"><table><tr><th></th><th>lower limit</th><th>lowest seen</th><th>highest seen</th><th>upper limit</th><th></th></tr>${rows}</table></div>`));
+  out.append(s);
+}
+
+function chart(g, v, { lo, hi, desc }) {
+  const W = 240, H = 88, fig = el('figure');
+  const all = g.runs.map((r) => r.vitals[v]);
+  fig.append(el('figcaption', `${v}<span>${f(Math.min(...all.map((x) => x.min)))} to ${f(Math.max(...all.map((x) => x.max)))}</span>`));
+  fig.title = desc ?? '';
+  const y = (x) => H - ((x - lo) / (hi - lo)) * H;
+  const shown = ['afk', 'greedy'].map((p) => g.runs.find((r) => r.policy === p)).filter(Boolean);
+  const n = shown[0].vitals[v].a.length;
+  const box = el('div', `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${v} over ${days} days">
+    <line x1="0" x2="${W}" y1="0" y2="0" stroke="var(--rule)"/><line x1="0" x2="${W}" y1="${H}" y2="${H}" stroke="var(--rule)"/>
+    ${shown.map((r) => `<path stroke="var(--${r.policy})" d="M${r.vitals[v].a.map((x, i) => `${((i / (n - 1)) * W).toFixed(1)} ${y(x).toFixed(1)}`).join('L')}"/>`).join('')}
+    <line class="x" y1="0" y2="${H}" stroke="var(--soft)" visibility="hidden"/></svg>`);
+  const svg = box.firstElementChild, cross = svg.querySelector('.x');
+  fig.append(svg);
+  let tip;
+  svg.addEventListener('pointermove', (e) => {
+    const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.round(((e.clientX - r.left) / r.width) * (n - 1))));
+    const X = (i / (n - 1)) * W;
+    cross.setAttribute('x1', X); cross.setAttribute('x2', X); cross.setAttribute('visibility', 'visible');
+    tip ??= fig.appendChild(el('div', '', 'tip'));
+    tip.innerHTML = `day ${((i / (n - 1)) * days).toFixed(1)}<br>${shown.map((q) => `${NAMES[q.policy]} ${f(q.vitals[v].a[i])}`).join('<br>')}`;
+    const px = (X / W) * r.width;
+    tip.style.cssText = `top:${r.height + 32}px;${px > r.width / 2 ? `right:${r.width - px}px` : `left:${px}px`}`;
+  });
+  svg.addEventListener('pointerleave', () => { tip?.remove(); tip = null; cross.setAttribute('visibility', 'hidden'); });
+  return fig;
+}
+</script>
+</body>
+</html>

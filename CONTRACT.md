@@ -29,8 +29,9 @@ export const meta = {
   vitals: { name: { lo, hi, desc } },   // 5–8 numbers that say whether the world is well
   forces: { name: 'what it does' },     // 5–8 opposing mechanisms, each removable. Or { desc, policy: 'greedy' } if it needs unlocks
   shocks: { name: 'what it does' },     // 2–4 disasters
+  worlds: { id: { title, desc, vitals } },  // other grounds to move to; vitals overrides bands where they differ
 };
-export function createSim({ seed, ablate = [] }) → sim   // ablate: names of forces to switch off
+export function createSim({ seed, ablate = [], world }) → sim   // ablate: names of forces to switch off
 export function loadSim(string) → sim
 export const bots = { greedy(sim, rng), griefer(sim, rng) }  // play well; try to wreck it. Only through actions()/act()
 
@@ -39,6 +40,7 @@ sim.metrics()        // { vital: number }; pure
 sim.drainEvents()    // [{ type, ... }] since last call; notable moments only
 sim.actions()        // [{ id, label, cost, ready }]; pure
 sim.act(id, { x, y, x2, y2, ... })   // world coordinates 0..1; returns true if it happened. Must accept any values
+sim.act('travel', { world })         // move to another ground. Not listed in actions(): bots stay where they are
 sim.shock(name)
 sim.progress()       // { score, unlocks: [ids], collection: number }
 sim.save()           // string; loadSim(save()) must continue bit-for-bit
@@ -57,6 +59,7 @@ The bench removes each force in turn; if nothing breaks, the balance was fake.
 - Watchable for an hour with no input, and different when you come back.
 - Something visible happens within 5 seconds. First unlock within a couple of minutes, the last after hours, then an endless collection.
 - Unlocks add a thing that behaves, or a new way to touch the world. No "+10%".
+- When the last unlock lands, new ground opens: other worlds with different dynamics and a different look, and something carried between them.
 - The player matters but cannot kill it. Overdoing anything has a natural cost.
 - Touch the world itself, not a panel of buttons.
 - Tapping a thing says what it is and what is happening to it.

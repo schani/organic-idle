@@ -1,4 +1,4 @@
-// node bench/bench.mjs <game> [quick|full|soak] [--jobs N] [--only runs|ablate|shock|reload]
+// node bench/bench.mjs <game> [quick|full|soak] [--jobs N] [--only runs|worlds|ablate|shock|reload]
 // quick ≈ iterate, full = the bar, soak = weeks of simulated play.
 import { Worker } from 'node:worker_threads';
 import { writeFile, mkdir } from 'node:fs/promises';
@@ -10,9 +10,9 @@ import { LIMITS, mean } from './checks.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const H = 3600;
 const MODES = {
-  quick: { hours: 4, seeds: [1, 2], policies: ['afk', 'greedy', 'spam'], ablate: { hours: 3, seeds: [1, 2] }, shock: { hours: 5, seeds: [1] } },
-  full: { hours: 24, seeds: [1, 2, 3, 4], policies: ['afk', 'greedy', 'griefer', 'random', 'spam'], ablate: { hours: 8, seeds: [1, 2, 3] }, shock: { hours: 8, seeds: [1, 2, 3] } },
-  soak: { hours: 14 * 24, seeds: [11, 12], policies: ['afk', 'greedy'] },
+  quick: { hours: 4, seeds: [1, 2], policies: ['afk', 'greedy', 'spam'], ablate: { hours: 3, seeds: [1, 2] }, shock: { hours: 5, seeds: [1] }, worlds: { hours: 4, seeds: [1], policies: ['afk'] } },
+  full: { hours: 24, seeds: [1, 2, 3, 4], policies: ['afk', 'greedy', 'griefer', 'random', 'spam'], ablate: { hours: 8, seeds: [1, 2, 3] }, shock: { hours: 8, seeds: [1, 2, 3] }, worlds: { hours: 24, seeds: [1, 2], policies: ['afk', 'greedy', 'spam'] } },
+  soak: { hours: 14 * 24, seeds: [11, 12], policies: ['afk', 'greedy'], worlds: { hours: 7 * 24, seeds: [11], policies: ['afk', 'greedy'] } },
 };
 
 export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log = console.log } = {}) {
@@ -24,6 +24,7 @@ export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log =
   const want = (k) => !only || only === k;
   if (want('reload')) list.push({ kind: 'reload', seed: 5 });
   if (want('runs')) for (const policy of mode.policies) for (const seed of mode.seeds) list.push({ kind: 'run', policy, seed, seconds: mode.hours * H });
+  if (want('worlds')) for (const world of Object.keys(meta.worlds ?? {})) for (const policy of mode.worlds.policies) for (const seed of mode.worlds.seeds) list.push({ kind: 'run', world, policy, seed, seconds: mode.worlds.hours * H });
   const forcePolicy = (f) => meta.forces[f].policy ?? 'afk';
   if (want('ablate') && mode.ablate) {
     const { hours, seeds } = mode.ablate;
@@ -42,6 +43,7 @@ export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log =
   const good = out.filter((r) => r.ok);
   const of = (k) => good.filter((r) => r.job.kind === k);
   const runs = of('run');
+  const home = runs.filter((r) => !r.job.world);
 
   for (const r of of('reload')) for (const [k, v] of Object.entries(r.reload)) check(`save: ${k}`, v, '');
 
@@ -65,27 +67,27 @@ export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log =
       const [v, d] = Object.entries(r.drift).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))[0];
       return `${v} ${f2(d)} sd`;
     });
-    for (const p of new Set(runs.map((r) => r.job.policy))) {
+    for (const p of new Set(home.map((r) => r.job.policy))) {
       if (p === 'greedy' && modeName !== 'soak') continue; // still unlocking things
-      const rs = runs.filter((r) => r.job.policy === p);
+      const rs = home.filter((r) => r.job.policy === p);
       const d = names.map((v) => [v, mean(rs.map((r) => r.drift[v]))]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))[0];
       if (rs.length >= 3) check(`no shared drift (${p})`, Math.abs(d[1]) < LIMITS.seedDrift, `${d[0]} ${f2(d[1])} sd`);
     }
     each('steady cost', (r) => cost(r) < LIMITS.slowdown, (r) => `late/early ${f2(cost(r))}`);
     each('bounded state', (r) => r.size[1] / r.size[0] < LIMITS.growth || r.size[1] < 20000, (r) => `${r.size[0]} → ${r.size[1]} chars`);
     const use = names.map((v) => {
-      const lo = Math.min(...runs.map((r) => r.vitals[v].p1)), hi = Math.max(...runs.map((r) => r.vitals[v].p99));
+      const lo = Math.min(...(home.length ? home : runs).map((r) => r.vitals[v].p1)), hi = Math.max(...(home.length ? home : runs).map((r) => r.vitals[v].p99));
       return [v, (hi - lo) / (meta.vitals[v].hi - meta.vitals[v].lo)];
     }).sort((a, b) => a[1] - b[1]);
     check('honest bands', use[0][1] >= LIMITS.bandUse, `${use[0][0]} uses ${(use[0][1] * 100).toFixed(0)}% of its band`);
-    const score = (p) => mean(runs.filter((r) => r.job.policy === p).map((r) => r.progress.score));
-    if (mode.policies.includes('greedy')) {
+    const score = (p) => mean(home.filter((r) => r.job.policy === p).map((r) => r.progress.score));
+    if (home.length && mode.policies.includes('greedy')) {
       check('player matters', score('greedy') / score('afk') >= LIMITS.agency, `greedy/afk score ×${f2(score('greedy') / score('afk'))}`);
-      const u = runs.filter((r) => r.job.policy === 'greedy').map((r) => Object.values(r.progress.unlocks).sort((a, b) => a - b));
+      const u = home.filter((r) => r.job.policy === 'greedy').map((r) => Object.values(r.progress.unlocks).sort((a, b) => a - b));
       check('enough unlocks', Math.min(...u.map((x) => x.length)) >= LIMITS.unlocks || modeName === 'quick', `${u.map((x) => x.length).join('/')}`);
       check('first unlock ≤ 3 min', Math.max(...u.map((x) => x[0] ?? Infinity)) <= 180, u.map((x) => `${f2(x[0])}s`).join(' '));
       if (modeName === 'full') check('unlocks last 2–24 h', u.every((x) => x.at(-1) >= 2 * H), u.map((x) => `${f2(x.at(-1) / H)}h`).join(' '));
-      const late = runs.filter((r) => r.job.policy === 'greedy').map((r) => { const c = r.progress.collection; return c.at(-1) - c[Math.floor(c.length * 0.75)]; });
+      const late = home.filter((r) => r.job.policy === 'greedy').map((r) => { const c = r.progress.collection; return c.at(-1) - c[Math.floor(c.length * 0.75)]; });
       check('collection keeps growing', Math.min(...late) > 0, `+${late.map(f2).join('/+')} in last quarter`);
     }
   }
@@ -121,7 +123,8 @@ export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log =
     game: meta.id, title: meta.title, mode: modeName, wallSeconds: (Date.now() - started) / 1000,
     simHours: list.reduce((s, j) => s + (j.seconds ?? 0), 0) / H, tickMs: tick, ticksPerSecond: meta.ticksPerSecond,
     pass: checks.every((c) => c.pass), checks, forces, shocks, bands: meta.vitals,
-    runs: runs.map(({ job: { policy, seed }, vitals, charts, regimes, loops, kinds, progress }) => ({ policy, seed, vitals, charts, regimes, loops, kinds, progress })),
+    worlds: Object.keys(meta.worlds ?? {}),
+    runs: runs.map(({ job: { policy, seed, world }, vitals, charts, regimes, loops, kinds, progress }) => ({ policy, seed, world, vitals, charts, regimes, loops, kinds, progress })),
   };
   for (const c of checks) log(`${c.pass ? '  ok ' : 'FAIL '} ${c.name.padEnd(28)} ${c.detail}`);
   for (const [f, x] of Object.entries(forces)) log(`      without ${f.padEnd(20)} ${x.verdict.padEnd(10)} ${x.out > 0.02 ? `${x.outVital} out ${(x.out * 100).toFixed(0)}%` : `${x.moved} ${f2(x.z)} sd`}`);
@@ -129,7 +132,7 @@ export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log =
   return report;
 }
 
-const tag = (j) => [j.kind === 'run' ? '' : j.kind, j.policy, j.ablate ?? j.shock, `s${j.seed}`].filter(Boolean).join('/');
+const tag = (j) => [j.kind === 'run' ? '' : j.kind, j.world, j.policy, j.ablate ?? j.shock, `s${j.seed}`].filter(Boolean).join('/');
 const median = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
 const cost = (r) => { const q = r.tickMs.length >> 2; return median(r.tickMs.slice(-q)) / median(r.tickMs.slice(q, 2 * q)); };
 

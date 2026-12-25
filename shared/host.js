@@ -10,7 +10,7 @@ const num = (k, d) => (params.has(k) ? Number(params.get(k)) : d);
  * @param frame   (h, { dt, alpha, now }) => void, once per animation frame
  * @param onEvents (events, h) => void, for sim events (not called during catch-up)
  *
- * URL: ?seed=7 &warp=3600 (sim seconds to run first) &bot=greedy &speed=4 &fresh &nosave
+ * URL: ?seed=7 &warp=3600 (sim seconds to run first) &bot=greedy &speed=4 &world=id &fresh &nosave
  */
 export function startHost({ module, frame, onEvents = () => {} }) {
   const { meta, createSim, loadSim, bots = {} } = module;
@@ -35,7 +35,7 @@ export function startHost({ module, frame, onEvents = () => {} }) {
         return;
       } catch (e) { console.warn('save discarded', e); }
     }
-    sim = createSim({ seed: num('seed', debug ? 1 : (Math.random() * 2 ** 31) | 0) });
+    sim = createSim({ seed: num('seed', debug ? 1 : (Math.random() * 2 ** 31) | 0), world: params.get('world') ?? undefined });
   };
 
   const h = {

@@ -33,7 +33,8 @@ async function run(job) {
   return job.kind === 'reload' ? reload(mod, job) : simulate(mod, job);
 }
 
-function simulate({ meta, createSim, bots = {} }, job) {
+function simulate({ meta: home, createSim, bots = {} }, job) {
+  const meta = { ...home, vitals: { ...home.vitals, ...home.worlds?.[job.world]?.vitals } };
   const tps = meta.ticksPerSecond;
   const vitals = Object.keys(meta.vitals);
   const ticks = Math.round(job.seconds * tps);
@@ -43,7 +44,7 @@ function simulate({ meta, createSim, bots = {} }, job) {
   const policy = policies[job.policy] ?? bots[job.policy];
   if (!policy) throw new Error(`no such policy: ${job.policy}`);
   const rng = makeRng(job.seed * 7919 + 13);
-  const sim = createSim({ seed: job.seed, ablate: job.ablate ? [job.ablate] : [] });
+  const sim = createSim({ seed: job.seed, ablate: job.ablate ? [job.ablate] : [], world: job.world });
   const shockAt = job.shock ? Math.floor(ticks / 2) : -1;
 
   const series = Object.fromEntries(vitals.map((v) => [v, []]));

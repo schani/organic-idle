@@ -2,6 +2,7 @@
 //   node tools/shot.mjs <game> [--at 0,600,7200] [--bot greedy] [--seed 1] [--speed 1]
 //        [--size 1440x900] [--dpr 1] [--wait 2] [--out dir] [--script file.mjs] [--query "a=b"]
 // --at      sim seconds to warp before each shot (one fresh page per value)
+// --timeout seconds to allow for the warp (default 120)
 // --script  default-exports async ({ page, shot, sleep }) => {} ; shot(name) saves a PNG
 import { chromium } from 'playwright-core';
 import path from 'node:path';
@@ -37,8 +38,8 @@ for (const at of opt('at', '0').split(',').map(Number)) {
   if (opt('bot')) q.set('bot', opt('bot'));
   if (opt('speed')) q.set('speed', opt('speed'));
   const url = game === 'hub' ? `http://localhost:${port}/` : `http://localhost:${port}/games/${game}/?${q}`;
-  await page.goto(url);
-  if (game !== 'hub') await page.waitForFunction(() => window.__game?.ready, null, { timeout: 600000 });
+  if (!(await page.goto(url)).ok()) { console.error(`no page at ${url}`); process.exit(2); }
+  if (game !== 'hub') await page.waitForFunction(() => window.__game?.ready, null, { timeout: Number(opt('timeout', 120)) * 1000 });
   await sleep(Number(opt('wait', 2)) * 1000);
   const shot = async (name) => { const p = path.join(out, `${name}.png`); await page.screenshot({ path: p }); console.log(p); return p; };
   if (opt('script')) await (await import(pathToFileURL(path.resolve(opt('script'))).href)).default({ page, shot, sleep });
