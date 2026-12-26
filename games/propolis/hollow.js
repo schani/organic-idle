@@ -5,7 +5,7 @@ import { makeRng } from '../../shared/rng.js';
 import { FLORA, F, describe } from './flora.js';
 import { LANDS, W, R, N, COLS, EV, OD, PX, PY, SPAN_X, SPAN_Y } from './lands.js';
 import { MAXB, YEAR, TPS, DT, EMPTY, BROOD, HONEY, POLLEN, RESIN, WALL, WORKER, QUEEN, NOBEE, IDLE, PATROL, FEED, CLEAN, BUILD, STORE, EXIT, OUT, UNLOAD, POLLENIN, GUARD, EAT, RETINUE, SWARM, FIGHT, LAY, RESININ, CELLF, BEEF, pack, unpack, blank, enc, dec, clamp } from './state.js';
-import { makeCountry, makeAlmanac, newPatch } from './country.js';
+import { makeCountry, makeAlmanac, newPatch, meadow, fullness } from './country.js';
 import { makeKin } from './kin.js';
 import { makeCellar, TOOLS } from './cellar.js';
 
@@ -50,7 +50,7 @@ function wrap(s, cells, bees, rng) {
   let events = [], free = s.free ?? 0;
   const say = (type, o = {}) => { events.push({ type, t: s.t, ...o }); if (events.length > 400) events.shift(); };
   const { reign, crown, daughter } = makeKin({ s, rng }), { bottle, jarOf } = makeCellar({ s, say, reign });
-  const country = makeCountry({ s, land, rng, say, bees, rich: K, sprayed() {} }), almanac = makeAlmanac(s, ['mites', 'nectar', 'pollen', 'queen']);
+  const country = makeCountry({ s, land, rng, say, bees, rich: K, sprayed() {} }), almanac = makeAlmanac(s, ['mites', 'nectar', 'brim', 'pollen', 'queen']);
   const occ = new Uint8Array(N), who = new Int16Array(N), next = new Float32Array(N);
   const season = () => (s.t / YEAR) % 1, year = () => Math.floor(s.t / YEAR);
 
@@ -257,11 +257,11 @@ function wrap(s, cells, bees, rng) {
   }
 
   function census() {
-    let b = 0, br = 0, h = 0, po = 0, re = 0, w = 0, sl = 0, edge = 0, capped = 0, nectar = 0, young = 0;
+    let b = 0, br = 0, h = 0, po = 0, re = 0, w = 0, sl = 0, edge = 0, capped = 0, young = 0;
     for (let i = 0; i < s.hi; i++) if (bk[i] !== NOBEE) { b++; if (dev[i] < 0.62) young++; }
     for (let c = W; c < N - W; c++) { if (!OPEN[c]) continue; const k = kind[c]; if (slime[c]) sl++; if (k === BROOD) { br++; w++; if (!cap[c]) edge++; } else { if (wax[c] > 0.5) w++; if (k === HONEY) { h += amt[c]; if (cap[c]) capped++; } else if (k === POLLEN) po += amt[c]; else if (k === RESIN) re += amt[c]; } }
-    for (const o of s.patches) nectar += o.s; let live = 0; for (const o of s.beetles) if (o.stuck < 1) live++;
-    return { bees: b, brood: br, honey: h, pollen: po, resin: re, warmth: s.core, mites: b ? 100 * (sl + live) / b : 0, comb: w, nectar, larvae: br, capped, edge, slime: sl, young };
+    let live = 0; for (const o of s.beetles) if (o.stuck < 1) live++;
+    return { bees: b, brood: br, honey: h, pollen: po, resin: re, warmth: s.core, mites: b ? 100 * (sl + live) / b : 0, comb: w, ...meadow(s), larvae: br, capped, edge, slime: sl, young };
   }
   function notices() {
     const p = season(), m = census(); almanac.note({ ...m, queen: s.queen >= 0 && s.mated ? 100 * s.vigor : 0 }); const once = (k, cond, o = {}) => { if (cond && !s.flags[k]) { s.flags[k] = 1; say(k.slice(1), o); } };
@@ -352,7 +352,7 @@ function wrap(s, cells, bees, rng) {
 
   const sim = {
     geo: land.geo, land: 'hollow', s, cells, bees, tick, census, shock, actions, act, season, year, describePot: () => describe(s.pot.map((e) => e + 1e-9)),
-    metrics() { const m = census(); return { bees: m.bees, brood: m.brood, honey: m.honey, pollen: almanac.mean('pollen'), warmth: m.warmth, mites: almanac.mean('mites'), comb: m.comb, nectar: almanac.mean('nectar'), temper: 100 * s.alarm, queen: almanac.mean('queen'), resin: m.resin }; },
+    metrics() { const m = census(); return { bees: m.bees, brood: m.brood, honey: m.honey, pollen: almanac.mean('pollen'), warmth: m.warmth, mites: almanac.mean('mites'), comb: m.comb, nectar: fullness(almanac), temper: 100 * s.alarm, queen: almanac.mean('queen'), resin: m.resin }; },
     drainEvents() { const e = events; events = []; return e; },
     progress: () => ({ score: (s.raised - (s.raised0 ?? 0)) / 20 + (s.stored - (s.stored0 ?? 0)) / 10 + s.jarCount * 6, unlocks: s.owned.slice(), collection: s.labels.length + s.qcount }),
     pack() { s.free = free; return { s, rng: rng.state(), cells: { ...pack(CELLF, cells), wt: enc(ready) }, bees: pack(BEEF, bees) }; },

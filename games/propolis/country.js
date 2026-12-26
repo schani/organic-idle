@@ -71,6 +71,10 @@ export function makeCountry({ s, land, rng, say, bees, rich, sprayed }) {
   return { sky, newYear };
 }
 
+/** nectar standing in the flowers, and what they would hold if nobody came */
+export function meadow(s) { let nectar = 0, brim = 0; for (const o of s.patches) { nectar += o.s; if (o.open > 0.05) brim += FILL * o.size; } return { nectar, brim }; }
+export const fullness = (almanac) => 100 * Math.min(1, almanac.mean('nectar') / Math.max(1, almanac.mean('brim')));
+
 /** each number averaged over the last twelve months, or as many as there have been */
 export function makeAlmanac(s, keys) {
   const a = s.almanac ??= { m: -1, n: 0, sum: {}, by: {} }, LEN = YEAR / 12 / 8;

@@ -30,7 +30,7 @@ export const LANDS = {
   },
   cliff: {
     geo: geo((x, y) => ((x - SPAN_X / 2) / 30.2) ** 2 + (y / (SPAN_Y + 0.4)) ** 2 < 1, SILL), flora: of('cliff'), edge: false,
-    k: { roam: 9, apart: 2.1, hearth: 0.05, loss: 0.0052, nectar: 2.2, groom: 4, stray: 2, wary: 2 },
+    k: { roam: 9, apart: 2.1, hearth: 0.05, loss: 0.0052, nectar: 2.2, groom: 4, stray: 2, fert: 2.1, wary: 2 },
     air: (p) => 21 + 6 * wave(p, 0.02) - 3 * cl(1 - Math.abs(p - 0.42) / 0.14), cloud: (p) => 0.34 + 0.42 * cl(1.4 * (1 - Math.abs(p - 0.42) / 0.16)), shelter: 0,
     light: (p) => 1 - 0.55 * cl(1.5 * (1 - Math.abs(p - 0.42) / 0.14)), keep: (p) => 0.06 * cl((p - 0.15) / 0.1) * cl((0.55 - p) / 0.1),
     swarms: (p) => p < 0.24 || (p > 0.62 && p < 0.8), mates: () => true, drones: (p) => p < 0.3 || p > 0.6, guard: () => 0.28,

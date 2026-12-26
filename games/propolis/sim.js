@@ -4,7 +4,7 @@ import { FLORA, F, describe } from './flora.js';
 import { LANDS, COLS, ROWS, W, R, N, EV, OD, PX, PY, SPAN_X, SPAN_Y } from './lands.js';
 import { makeCurtain } from './curtain.js';
 import { MAXB, YEAR, TPS, DT, EMPTY, BROOD, HONEY, POLLEN, WALL, WORKER, DRONE, QUEEN, ROBBER, NOBEE, IDLE, PATROL, FEED, CLEAN, BUILD, CAP, HEAT, FAN, STORE, EXIT, OUT, UNLOAD, POLLENIN, DANCE, FOLLOW, GUARD, EAT, RETINUE, SWARM, SHARE, FIGHT, GORGE, LAY, HANG, STAGE, CELLF, BEEF, enc, dec, pack, unpack, blank, clamp } from './state.js';
-import { makeCountry, makeAlmanac, newPatch } from './country.js';
+import { makeCountry, makeAlmanac, newPatch, meadow, fullness } from './country.js';
 import { makeKin } from './kin.js';
 import { makeCellar, JAR, TOOLS } from './cellar.js';
 import { settleHollow, reviveHollow } from './hollow.js';
@@ -16,7 +16,7 @@ export const { OPEN, NB, DOORC } = LANDS.home.geo;
 // tuned with a random search over whole colony-years, then by hand
 const TUNE = {
   load: 2.2, search: 7, nectar: 2, pollen: 1.8, polLoad: 1.8, burn: 0.5, wear: 0.0026, age: 0.0074, base: 0.00031, eo: 1.8, up: 130,
-  down: 534, hungry: 21.1, feed: 0.202, digest: 0.00485, heat: 0.861, loss: 0.0076, egg: 3.6, lean: 0.26, cruel: 0.02, crowd: 0.035, apart: 1.4, roam: 15, belt: 0.06, keen: 0.2, beat: 60, snug: 0.45, shun: 1.6, hearth: 0.12, trip: 0.05, press: 0.0003, groom: 1, stray: 0.3, wary: 1,
+  down: 534, hungry: 21.1, feed: 0.202, digest: 0.00485, heat: 0.861, loss: 0.0076, egg: 3.6, lean: 0.26, cruel: 0.02, crowd: 0.035, apart: 1.4, roam: 15, belt: 0.06, keen: 0.2, beat: 60, snug: 0.45, shun: 1.6, hearth: 0.12, trip: 0.05, press: 0.0003, groom: 1.5, stray: 1.2, fert: 2.5, wary: 1,
 };
 
 const [RAND, WARM, TOBROOD, UP, DOOR, COOL, TOHONEY, TOPOLLEN, FROMBROOD] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
@@ -49,9 +49,9 @@ export const meta = {
     warmth: { lo: 11, hi: 40, desc: '°C at the heart of the hive' },
     mites: { lo: 0.005, hi: 60, desc: 'mites per hundred bees, mean of the last year' },
     comb: { lo: 900, hi: 2356, desc: 'cells of comb' },
-    nectar: { lo: 4, hi: 45, desc: 'nectar standing in the meadow, mean of the last year' },
+    nectar: { lo: 15, hi: 91, desc: 'how full the flowers stand, % over the last year; full means nobody comes' },
     temper: { lo: 0, hi: 100, desc: 'how roused the bees are; none is calm' },
-    queen: { lo: 15, hi: 100, desc: 'vigour of the queen, mean of the last year; none counts as nothing' },
+    queen: { lo: 25, hi: 100, desc: 'vigour of the queen, mean of the last year; none counts as nothing' },
   },
   forces: {
     warmth: 'bees shiver when cold and fan when hot',
@@ -73,14 +73,14 @@ export const meta = {
     cliff: {
       title: 'Honey cliff', desc: 'Giant bees on one open comb under an overhang. No walls, so they are the wall: hornets come, and waves run over the bees to scare them.',
       vitals: {
-        bees: { lo: 80, hi: 1200 }, brood: { lo: 20, hi: 330 }, honey: { lo: 60, hi: 1250 }, pollen: { lo: 15, hi: 240 }, warmth: { lo: 18, hi: 40 }, mites: { lo: 0.05, hi: 30 }, comb: { lo: 900, hi: 1840 }, nectar: { lo: 5, hi: 35, desc: 'nectar standing in the hills, mean of the last year' },
+        bees: { lo: 80, hi: 1200 }, brood: { lo: 20, hi: 330 }, honey: { lo: 60, hi: 1250 }, pollen: { lo: 15, hi: 240 }, warmth: { lo: 18, hi: 40 }, mites: { lo: 0.05, hi: 30 }, comb: { lo: 900, hi: 1840 }, nectar: { lo: 25, hi: 92 },
         shimmer: { lo: 150, hi: 14000, desc: 'bees flipping over in a minute' },
       },
     },
     hollow: {
       title: 'Hollow gum', desc: 'Stingless bees in a log. Brood is walled up over its food, beside cells just closed, so the comb turns as a spiral. Resin keeps the beetles out.',
       vitals: {
-        bees: { lo: 120, hi: 900 }, brood: { lo: 15, hi: 620, desc: 'cells of brood' }, honey: { lo: 15, hi: 560 }, pollen: { lo: 25, hi: 420, desc: 'pollen in the pots, mean of the last year' }, warmth: { lo: 18, hi: 39 }, mites: { lo: 0.02, hi: 8, desc: 'beetles and fouled cells per hundred bees, mean of the last year' }, comb: { lo: 450, hi: 1650, desc: 'cells of brood and pots' }, nectar: { lo: 2.5, hi: 32 }, queen: { lo: 8, hi: 100 },
+        bees: { lo: 120, hi: 900 }, brood: { lo: 15, hi: 620, desc: 'cells of brood' }, honey: { lo: 15, hi: 560 }, pollen: { lo: 25, hi: 420, desc: 'pollen in the pots, mean of the last year' }, warmth: { lo: 18, hi: 39 }, mites: { lo: 0.02, hi: 8, desc: 'beetles and fouled cells per hundred bees, mean of the last year' }, comb: { lo: 450, hi: 1650, desc: 'cells of brood and pots' }, nectar: { lo: 5, hi: 65 }, queen: { lo: 8, hi: 100 },
         resin: { lo: 30, hi: 270, desc: 'resin in the pots' },
       },
     },
@@ -165,7 +165,7 @@ function wrap(s, cells, bees, rng) {
   const say = (type, o = {}) => { events.push({ type, t: s.t, ...o }); if (events.length > 400) events.shift(); };
 
   const { reign, crown, daughter } = makeKin({ s, rng }), { bottle, jarOf } = makeCellar({ s, say, reign }), country = makeCountry({ s, land, rng, say, bees, rich: K, sprayed });
-  const almanac = makeAlmanac(s, ['brood', 'pollen', 'nectar', 'mites', 'queen']);
+  const almanac = makeAlmanac(s, ['brood', 'pollen', 'nectar', 'brim', 'mites', 'queen']);
 
   // scratch, rebuilt each tick
   const occ = new Uint8Array(N), who = new Int16Array(N), heat = new Float32Array(N), T2 = new Float32Array(N), sc2 = new Float32Array(N), smell = new Float32Array(N), room = new Float32Array(N), crowd = new Float32Array(N), leak = new Float64Array(20);
@@ -400,7 +400,7 @@ function wrap(s, cells, bees, rng) {
             else if (nDance && rnd() < 0.4 && !noDance) {
               const j = dancers[rng.int(nDance)], e = Math.hypot(PX[at[j]] - PX[c], PY[at[j]] - PY[c]);
               if (e < 9) { q[i] = j; st[i] = FOLLOW; tm[i] = 5 + rng.int(5); return; }
-            } else if (rnd() < 0.05) { wx[i] = 0; st[i] = EXIT; tm[i] = 60; }
+            } else if (rnd() < (v[i] > 0.75 ? 0.05 : 0.004)) { wx[i] = 0; st[i] = EXIT; tm[i] = 60; } // one in four is a scout; the rest wait to be told
           }
           return step(i, RAND, 1);
         }
@@ -566,7 +566,7 @@ function wrap(s, cells, bees, rng) {
   }
 
   // a queen good enough to keep; late in summer they ask whether she will last the winter
-  const sound = () => s.vigor > (season() > 0.3 && season() < 0.6 ? 0.58 : 0.4);
+  const sound = () => s.vigor > (season() > 0.3 && season() < 0.6 ? 0.66 : 0.4);
   function royals() { let n = 0; for (let c = 0; c < N; c++) if (kind[c] === BROOD && caste[c] === 2) n++; return n; }
   function queenCell(c, i) {
     if (royals() >= 5) return;
@@ -623,13 +623,13 @@ function wrap(s, cells, bees, rng) {
     }
     if (!s.mated) {
       s.qtimer += DT;
-      if (s.qtimer > 24 && flyable()) { st[i] = EXIT; if (DOORD[c] < 1.3) { st[i] = OUT; tm[i] = (14 + rng.int(10)) * TPS; } else stride(i); return; }
+      if (s.qtimer > 24 && flyable()) { if (st[i] !== EXIT) s.cradle = c; st[i] = EXIT; if (DOORD[c] < 1.3) { st[i] = OUT; tm[i] = (14 + rng.int(10)) * TPS; } else stride(i); return; }
       return step(i, T[c] < 25 ? WARM : RAND, 1.5);
     }
     const age_ = (s.t - reign().born) / YEAR;
     s.vigor = clamp(1.15 - 0.16 * Math.exp(age_ * 0.75) * (2 - clamp(s.genes.fec, 0.6, 1.4)), 0, 1);
     if (s.vigor < 0.07 || (age_ > 2.2 && rnd() < 0.00003 * (age_ - 2))) return queenGone('died of age');
-    s.qegg = Math.min(2, s.qegg + DT * K.egg * s.genes.fec * (0.3 + 0.7 * s.vigor) * s.qfood);
+    s.qegg = Math.min(2, s.qegg + DT * K.egg * s.genes.fec * (0.1 + 0.9 * s.vigor) * s.qfood);
     s.qfood = Math.max(0, s.qfood - 0.006 * DT);
     if (T[c] < 24 && s.qfood < 0.05) return step(i, WARM, 0.5); // she keeps to the middle of the winter cluster
     if (!lay(i, c)) lay(i, wander(i, c));
@@ -647,15 +647,22 @@ function wrap(s, cells, bees, rng) {
     st[i] = PATROL;
     return false;
   }
+  function roomy(c) { let n = 0; for (let e = 0; e < 6; e++) { const k = NB[c * 6 + e]; if (kind[k] === EMPTY && wax[k] >= 1) n++; } return n > 1; }
   function wander(i, c) {
-    const t = T[c];
-    if (t < 31) { const u = rnd(); if (u < 0.55) step(i, WARM, 0.5); if (u < 0.9) return at[i]; } // toward what warmth is left, or she waits for the crowd to make some
+    if (s.cradle > 0) { // home from her flight, she walks back into the nest she left
+      let bd = 1e9, h = s.cradle;
+      for (let k = 0; k < 6; k++) { const n = NB[c * 6 + k], d = OPEN[n] ? Math.hypot(PX[n] - PX[h], PY[n] - PY[h]) + 0.4 * rnd() : 1e9; if (d < bd) { bd = d; dir[i] = k; } }
+      if (bd < 2 || bd === 1e9) s.cradle = 0;
+      return bd === 1e9 ? c : at[i] = NB[c * 6 + dir[i]];
+    }
+    const t = T[c], astray = s.full && !roomy(c); // among full cells she neither waits for warmth nor follows it, but walks on
+    if (t < 31 && !astray) { const u = rnd(); if (u < 0.55) step(i, WARM, 0.5); if (u < 0.9) return at[i]; } // toward what warmth is left, or she waits for the crowd to make some
     // she walks toward warm empty cells
     const d = dir[i]; let best = -1e9, bd = d;
     for (let k = 0; k < 6; k++) {
       const n = NB[c * 6 + k]; if (!OPEN[n]) continue;
       const turn = Math.min((k - d + 6) % 6, (d - k + 6) % 6);
-      let p = rnd() * 1.2 - 0.6 * turn - Math.abs(clamp(T[n], 20, 40) - 34.3) * (t < 31 ? 3 : 0.35);
+      let p = rnd() * 1.2 - 0.6 * turn - Math.abs(clamp(T[n], 20, 40) - 34.3) * (astray ? 0.03 : t < 31 ? 3 : 0.35);
       if (kind[n] === EMPTY && wax[n] >= 1 && !dirty[n]) { p += 1.4; for (let e = 0; e < 6; e++) if (kind[NB[n * 6 + e]] === BROOD) p += K.snug; }
       if (wax[n] < 0.5) p -= 2;
       p += 0.25 * Math.min(2, occ[n]) - K.shun * Math.min(1, hs[n] * 3) - K.hearth * Math.abs(DOORD[n] - 13); // away from the smell of honey, near the door but out of its draught
@@ -727,16 +734,17 @@ function wrap(s, cells, bees, rng) {
       } else if (wax[c] > 0 && warmS && occ[c] === 0 && old[c] > 1) {
         // wax moth: old comb nobody walks on, spreading from its own galleries
         let near = 0; for (let e = 0; e < 6; e++) { const n = NB[c * 6 + e]; if (occ[n]) near -= 2; else if (wax[n] < 0.9 && wax[n] > 0) near++; }
-        if (rnd() < 0.00025 + (near > 0 ? 0.012 * near : 0)) { wax[c] -= 0.35; if (wax[c] <= 0.05) { wax[c] = 0; old[c] = 0; dirty[c] = 0; s.loose = 1; s.moth = (s.moth ?? 0) + 1; } }
+        if (rnd() < 0.00025 + (near > 0 ? 0.012 * near : 0)) { wax[c] -= 0.35; if (wax[c] < FIRM) s.loose = 1; if (wax[c] <= 0.05) { wax[c] = 0; old[c] = 0; dirty[c] = 0; s.moth = (s.moth ?? 0) + 1; } }
       }
     }
   }
-  // comb that no longer reaches the frame falls
+  // comb that no longer reaches the frame through sound cells falls
+  const FIRM = 0.34;
   function fall() {
     s.loose = 0;
     const held = new Uint8Array(N), todo = [];
     for (let c = W; c < N - W; c++) if (OPEN[c] && wax[c] > 0) for (let e = 0; e < 6; e++) if (!OPEN[NB[c * 6 + e]] && (land.edge || c < 2 * W)) { held[c] = 1; todo.push(c); break; }
-    while (todo.length) { const c = todo.pop(); for (let e = 0; e < 6; e++) { const n = NB[c * 6 + e]; if (OPEN[n] && wax[n] > 0 && !held[n]) { held[n] = 1; todo.push(n); } } }
+    while (todo.length) { const c = todo.pop(); if (wax[c] >= FIRM) for (let e = 0; e < 6; e++) { const n = NB[c * 6 + e]; if (OPEN[n] && wax[n] > 0 && !held[n]) { held[n] = 1; todo.push(n); } } }
     for (let c = W; c < N - W; c++) if (OPEN[c] && wax[c] > 0 && !held[c]) { clear(c, 0); wax[c] = 0; old[c] = 0; big[c] = 0; }
   }
   function royalCapped(c) {
@@ -768,7 +776,7 @@ function wrap(s, cells, bees, rng) {
     fat[i] = 0.35 + 0.5 * w - 0.12 * m; crop[i] = 0.3;
     if (m && !noMites) {
       // founders share one cell: the more there are, the fewer young each
-      let out = m + m * (k === 1 ? 3.2 : 2.1) / (0.6 + 0.4 * m);
+      let out = m + m * K.fert * (k === 1 ? 1.5 : 1) / (0.6 + 0.4 * m);
       out = Math.floor(out) + (rnd() < out % 1 ? 1 : 0);
       mite[i] = Math.min(3, out); out -= mite[i];
       for (let e = 0; e < 6 && out > 0; e++) { const j = who[NB[c * 6 + e]]; if (j >= 0 && has(j) && bk[j] < QUEEN && mite[j] < 3) { mite[j]++; out--; } }
@@ -860,7 +868,7 @@ function wrap(s, cells, bees, rng) {
     if (royals() === 0) { s.flags.cells = 0; if (s.queen < 0) s.lone += 8; else s.lone = 0; } else s.lone = 0;
     // a hive with no queen and no hope of one, or one too weak to hold its door (or to see out the winter), is taken over by a passing swarm
     if (flyable()) {
-      const open = !home || (p > 0.05 && p < (s.queen < 0 ? 0.68 : 0.62)), chance = !open ? 0 : s.queen < 0 ? (s.lone > 150 && m.larvae === 0 ? 0.08 : 0) : m.bees < (home && p > 0.48 ? 180 : 120) ? 0.35 : 0;
+      const open = !home || (p > 0.05 && p < (s.queen < 0 ? 0.68 : 0.62)), chance = !open ? 0 : s.queen < 0 ? (s.lone > 80 && m.larvae === 0 ? 0.3 : 0) : m.bees < (!home ? 120 : p > 0.48 ? 180 : 140) ? 0.35 : 0;
       if (rnd() < chance) moveIn();
     }
     // no queen, nothing in the flowers or little in the comb makes for short tempers
@@ -893,8 +901,7 @@ function wrap(s, cells, bees, rng) {
       if (k === BROOD) { br++; mi += cmite[c]; if (age[c] < 66) larvae++; } else if (k === HONEY) { h += amt[c]; if (cap[c]) capped++; } else if (k === POLLEN) po += amt[c];
       if (T[c] > hot) hot = T[c];
     }
-    let nectar = 0; for (const o of s.patches) nectar += o.s;
-    return { bees: b, brood: br, honey: h, pollen: po, warmth: hot, mites: b ? (100 * mi) / b : 0, comb: w, nectar, larvae, capped, young };
+    return { bees: b, brood: br, honey: h, pollen: po, warmth: hot, mites: b ? (100 * mi) / b : 0, comb: w, ...meadow(s), larvae, capped, young };
   }
 
   const curtain = s.world === 'cliff' ? makeCurtain({ s, wt, bees, who, crowd, geo: land.geo, rng, die, say, DT }) : null;
@@ -1130,7 +1137,7 @@ function wrap(s, cells, bees, rng) {
   const sim = {
     geo: land.geo, land: s.world ?? 'home', s, cells, bees, tick, census, shock, actions, act, season, year,
     describePot: () => describe(s.pot.map((v) => v + 1e-9)),
-    metrics() { const m = census(); return { bees: m.bees, brood: almanac.mean('brood'), honey: m.honey, pollen: almanac.mean('pollen'), warmth: m.warmth, mites: almanac.mean('mites'), comb: m.comb, nectar: almanac.mean('nectar'), temper: 100 * s.alarm, queen: almanac.mean('queen'), ...(curtain ? { shimmer: s.shim ?? 0 } : {}) }; },
+    metrics() { const m = census(); return { bees: m.bees, brood: almanac.mean('brood'), honey: m.honey, pollen: almanac.mean('pollen'), warmth: m.warmth, mites: almanac.mean('mites'), comb: m.comb, nectar: fullness(almanac), temper: 100 * s.alarm, queen: almanac.mean('queen'), ...(curtain ? { shimmer: s.shim ?? 0 } : {}) }; },
     drainEvents() { const e = events; events = []; return e; },
     progress: () => ({ score: (s.raised - (s.raised0 ?? 0)) / 20 + (s.stored - (s.stored0 ?? 0)) / 10 + s.jarCount * 6, unlocks: s.owned.slice(), collection: s.labels.length + s.qcount }),
     pack() {
