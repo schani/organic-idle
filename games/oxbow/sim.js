@@ -14,12 +14,12 @@ export const meta = {
   ticksPerSecond: 1, warmup: 3600, botEvery: 5, offlineCap: 8 * 3600,
   vitals: {
     sinuosity: { lo: 1.1, hi: 4.2, desc: 'length of river per length of valley' },
-    wander: { lo: 0.09, hi: 0.42, desc: 'how fast the banks move' },
+    wander: { lo: 0.09, hi: 0.44, desc: 'how fast the banks move' },
     lakes: { lo: 1, hi: 30, desc: 'open oxbow lakes' },
-    wood: { lo: 0.22, hi: 0.83, desc: 'share of the valley floor under trees' },
+    wood: { lo: 0.2, hi: 0.83, desc: 'share of the valley floor under trees' },
     silt: { lo: 0.16, hi: 0.56, desc: 'fertility of the valley floor' },
     souls: { lo: 100, hi: 6400, desc: 'people in the valley' },
-    ridge: { lo: -0.3, hi: 0.44, desc: 'height of the river bed above its plain' },
+    ridge: { lo: -0.3, hi: 0.46, desc: 'height of the river bed above its plain' },
   },
   worlds: {
     forks: {
@@ -64,12 +64,13 @@ const FARE = [2000, 4000];                   // the first survey of a new sheet
 
 export function createSim({ seed = 1, ablate = [], world } = {}) {
   const here = PLACES.includes(world) ? world : 'valley';
-  const purse = { ink: 0, earned: 0, owned: [], plates: [], plateNo: 0, fulfilled: 0, named: 0, trips: 0, news: {} };
+  const purse = { ink: 0, earned: 0, owned: [], plates: [], plateNo: 0, fulfilled: 0, sales: 0, named: 0, trips: 0, news: {} };
   if (here !== 'valley') Object.assign(purse, { owned: UNLOCKS.map((u) => u.id), ink: 900 });
   return atlas({ here, seed, ablate, purse, drawer: {}, sheet: survey(here, seed, ablate, purse) });
 }
 export function loadSim(str) {
-  const o = JSON.parse(str);
+  const o = JSON.parse(str), { purse } = o;
+  purse.sales ??= Math.min(9, 0.05 * purse.fulfilled + 0.01 * (purse.plateNo - purse.fulfilled)); // an older save has none
   return atlas({ ...o, sheet: reopen(o.sheet, o.purse) });
 }
 
@@ -96,7 +97,7 @@ function promising(sheet, late) {
     if (b && b.q > 3 && b.d < 120 && b.closing > 0.03) { const years = (b.d - 14.5) / b.closing; soon = years > 15 && years < 240 && seen((river.x[b.a] + river.x[b.b]) / 2, (river.y[b.a] + river.y[b.b]) / 2); }
   }
   if (!soon) return false;
-  const trial = reopen(JSON.parse(JSON.stringify(sheet.save())), { ink: 0, earned: 0, owned: [], plates: [], plateNo: 0, fulfilled: 0, named: 0, trips: 0, news: {} });
+  const trial = reopen(JSON.parse(JSON.stringify(sheet.save())), { ink: 0, earned: 0, owned: [], plates: [], plateNo: 0, fulfilled: 0, sales: 0, named: 0, trips: 0, news: {} });
   trial.begin();
   for (let i = 0; i < 105; i++) trial.tick();
   const cuts = trial.drainEvents().filter((e) => ['cutoff', 'chute', 'avulsion'].includes(e.type));

@@ -389,7 +389,7 @@ export function makeUI(root, canvas, view, h, sound) {
   }
   function openAtlas() {
     const s = h.sim.s; sheet.hidden = false; note.hidden = true; pick(null);
-    sheet.innerHTML = `<header><h2>Atlas of the ${s.name} River</h2><button class="close">close</button></header><p class="sum">${s.plateNo ? `${s.plateNo} plates, ${s.fulfilled} of them to order. Each plate ordered brings ink for as long as the atlas sells.` : 'No plates yet. The first is struck when a subject is met, or at the thousandth year.'}</p><div class="plates"></div>
+    sheet.innerHTML = `<header><h2>Atlas of the ${s.name} River</h2><button class="close">close</button></header><p class="sum">${s.plateNo ? `${s.plateNo} plates, ${s.fulfilled} of them to order. Each plate ordered sells until the river has moved on.` : 'No plates yet. The first is struck when a subject is met, or at the thousandth year.'}</p><div class="plates"></div>
       <h3>Gazetteer</h3><p class="sum">${num(s.count.named)} features lettered. ${num(tally(s)[0])} ${tally(s)[1][1]}. The river has taken ${num(s.count.drowned)} towns${s.count.avulsions ? `, and ${{ valley: 'changed its whole bed', forks: 'opened new threads', mouths: 'broken through to the sea' }[s.kind]} ${s.count.avulsions === 1 ? 'once' : `${num(s.count.avulsions)} times`}` : ''}.</p>
       <div class="gaz">${s.sites.slice().reverse().map((q) => `<p><b>${q.name}</b> ${num(q.pop)} souls. Years ${num(Math.max(1, q.born))} to ${num(q.t)}.</p>`).join('')}</div><footer><button class="again">Survey another river</button></footer>`;
     const grid = sheet.querySelector('.plates');

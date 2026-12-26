@@ -15,10 +15,11 @@ import { makeMouths, SEA } from './mouths.js';
 
 const STRIPS = 16, STRIP = NC / STRIPS;
 const TOWNS = 16, LAKES = 40;
+const STALE = 172800;                      // years for a plate to go out of date: the river has moved on, and it sells less
 const OPEN = 0.45;                           // a lake this full of silt is a marsh
 const WATERS = { valley: makeBends, forks: makeForks, mouths: makeMouths };
 // carried from sheet to sheet by the surveyor
-export const PURSE = ['ink', 'earned', 'owned', 'plates', 'plateNo', 'fulfilled', 'named', 'trips', 'news'];
+export const PURSE = ['ink', 'earned', 'owned', 'plates', 'plateNo', 'fulfilled', 'sales', 'named', 'trips', 'news'];
 
 export function makeSheet(s, f, rng, purse, forces) {
   for (const k of PURSE) Object.defineProperty(s, k, { get: () => purse[k], set: (v) => { purse[k] = v; }, enumerable: false, configurable: true });
@@ -421,13 +422,14 @@ export function makeSheet(s, f, rng, purse, forces) {
   };
   function yields() {
     const souls = live.souls(), open = live.lakes();
-    return { lakes: 0.009 * open, towns: 0.006 * s.towns.length + 0.00005 * souls, course: 0.025 * Math.min(4, water.length), plates: 0.05 * s.fulfilled + 0.01 * (s.plateNo - s.fulfilled) };
+    return { lakes: 0.009 * open, towns: 0.006 * s.towns.length + 0.00005 * souls, course: 0.025 * Math.min(4, water.length), plates: s.sales };
   }
   function office() {
     if (!(s.t & 7) || !s.rate) s.rate = yields();
     const { rate } = s;
     earn(rate.lakes + rate.towns + rate.course + rate.plates);
     s.toil *= 0.9965;
+    s.sales *= 1 - 1 / STALE;
     if (!s.want && s.t >= (s.nextWant ?? 2)) { s.want = SUBJECTS.draw(s, rng, api); if (!s.want) s.nextWant = s.t + 20; }
     if (s.want && !(s.t & 3) && (s.want.done = SUBJECTS.measure(s.want, s, api)) < 0) { s.want = null; s.nextWant = s.t + 20; note('The society has lost sight of its subject.'); }
     if (!(s.t & 15)) for (const q of unknown().sort((a, b) => b.born - a.born).slice(6)) if (s.t - q.born > 420) q.known = true; // six flags always wait
@@ -445,6 +447,7 @@ export function makeSheet(s, f, rng, purse, forces) {
     };
     s.plates.push(plate);
     if (s.plates.length > 24) s.plates.shift();
+    s.sales += want ? 0.05 : 0.01;
     if (want) { earn(want.reward); s.fulfilled++; }
     emit(want ? 'plate' : 'edition', { no: plate.no, title: plate.title, ink: plate.reward });
     note(want ? `Plate ${plate.no} engraved: ${plate.title}.` : `The thousand-year sheet is struck. Plate ${plate.no}.`);

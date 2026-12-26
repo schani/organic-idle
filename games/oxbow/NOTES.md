@@ -7,13 +7,13 @@ A river, its abandoned courses, and the towns, woods and fields that live on wha
 
 - **II, The Bottoms** (home). **Curvature** feeds bends; **cutoffs** shorten them, sooner on a long river. **Roots** slow the banks; the **axe** and fire open them. **Floods** lay silt and drown towns; ploughing **wears** the silt out. Dead loops turn to **clay** the river must go round. Bare ground washes in and lifts the bed (`ridge`) until the river **avulses**.
 - **III, The Forks** (upstream, ice). Every thread buries its own bed in gravel, loses water to lower ones and chokes; floods split the fullest. The ice moves with the climate.
-- **I, The Mouths** (downstream, sea). Passes build land at their tips, grow long and slack, and lose to shorter ones that floods break open. The wider the land, the less silt reaches the tips. Unfed ground sinks; waves take bare shore, not willow or levee.
+- **I, The Mouths** (downstream, sea). Passes build land at their tips, grow long and slack, and lose to shorter ones that floods break open; the more there are, the faster. The wider the land, the less silt reaches the tips. Unfed ground sinks; waves take bare shore, not willow or levee.
 - Empty country draws settlers; crowded towns breed fever and trade carries it. Towns the water leaves fail; towns it reaches drown.
 
 ## Playing
 
 - Red flag: tap to letter it. Anything else: tap to ask. The pencil marks the next loop to go.
-- "Wanted for the atlas" names a state to bring about and shows the tools that do it. The stamp engraves it. Ordered plates pay for good.
+- "Wanted for the atlas" names a state to bring about and shows the tools that do it. The stamp engraves it. A plate goes out of date and sells less (`STALE`), so ink levels off, and with it the planting and digging.
 - Legend: tools and prices; its heading folds it. Tap a balance to have it read out.
 - Willows, levees: drag beside the water. Spade: across a neck, or out from a thread. Long line: draw a course.
 - "Adjoining sheets" opens the margins. One trunk goes along (`TRUNKS` in `grounds.js`) and changes how that sheet behaves; how bare the Bottoms are sets how much silt reaches the Mouths. Sheets wait while you are away.

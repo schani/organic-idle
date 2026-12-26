@@ -25,7 +25,8 @@ export function makeMouths(ctx) {
     let best = Infinity, avg = 0, sum = 0;
     for (const t of net.list) best = Math.min(best, t.r.length);
     for (const t of net.list) { t.lean = 1.5 * t.q - 2.6 * (t.r.length / best - 1); avg += t.lean * t.q; }
-    for (const t of net.list) { t.q *= Math.exp(clamp(0.02 * (t.lean - avg) - 0.0012, -0.05, 0.03)); t.q = Math.max(t.q, 0.03); sum += t.q; }
+    const strife = 0.0033 * net.list.length; // the more mouths, the harder they take from each other
+    for (const t of net.list) { t.q *= Math.exp(clamp(strife * (t.lean - avg) - 0.0012, -0.05, 0.03)); t.q = Math.max(t.q, 0.03); sum += t.q; }
     for (const t of net.list) t.q /= sum;
     for (const t of net.list.slice()) {
       if (net.list.length < 4) break;
