@@ -47,9 +47,15 @@ export function createView(canvas) {
 
   /* ---------- light ---------- */
 
+  // With no moon up the low sky keeps a paleness of its own, and the wood stands dark against it.
+  function starlight(sc) {
+    const I = sc.inks, k = I.night * (1 - sc.sun.moon * sc.sun.show) * (1 - 0.6 * sc.wet);
+    if (k < 0.02) return;
+    for (const [n, c, t] of [['low', [132, 170, 188], 0.5], ['glow', [168, 196, 200], 0.5], ['mid', [44, 84, 132], 0.5], ['far', [140, 176, 194], 0.4]]) I[n] = mix(I[n], c, t * k);
+  }
   // Turns a colour as it is on the shelf into what it prints as: this hour, this far back, this near a lamp.
   function lighting(sc, L) {
-    const I = sc.inks, n = I.night, li = I.light, haze = mix(I.low, I.mid, 0.5), amt = 1 + 0.4 * sc.mist, moonlit = n * (0.18 + 0.82 * sc.sun.moon * sc.sun.show);
+    const I = sc.inks, n = I.night, li = I.light, haze = mix(I.low, I.mid, 0.5), amt = 1 + 0.4 * sc.mist, moonlit = n * (0.45 + 0.55 * sc.sun.moon * sc.sun.show);
     sc.hazeCol = haze;
     sc.dye = (c, r, lamp = 0, keep = 0) => {
       const night = NIGHT[r], k = 0.78 * n * (1 - keep) * (1 - Math.min(1, lamp)), h = r > 3 ? 0 : Math.min(0.92, ROWS[r].haze * amt), w = Math.min(1, lamp) * 0.85;
@@ -81,7 +87,7 @@ export function createView(canvas) {
 
   function compose(sc, L) {
     const { W, H } = L;
-    sc.sun = scenery.lamp(sc, L); lighting(sc, L);
+    sc.sun = scenery.lamp(sc, L); starlight(sc); lighting(sc, L);
     scenery.sky(sc, L); scenery.land(sc, L);
     ground.far(sc, L); if (L.D.land > 0.04) for (const T of sc.far ?? []) trees.tree(sc, T, L);
     if (L.D.wood > 0.4) mist(W * 0.5, H * L.rows[0].y, W * 0.95, H * 0.05, sc.hazeCol, 0.6 * L.D.wood, 0);

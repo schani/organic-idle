@@ -43,6 +43,11 @@ void main(){
   disc*=abs(phase)<1.?1.-shade:1.;
   c=mix(c,sunCol,disc*sun.w);
   if(stars>.01){ vec2 g=q*26.; vec2 id=floor(g); float r=h21(id+seed); vec2 o=fract(g)-.5-.35*(vec2(h21(id+3.),h21(id+7.))-.5)*2.; float s=smoothstep(.05,.02,length(o))*step(.86,r)*(1.-smoothstep(.3,.75,y)); c=mix(c,vec3(.93,.92,.84),s*stars*(1.-disc)); }
+  // the river of heaven shows when the moon does not
+  if(stars>.7){ vec2 e=q-vec2(asp*.5,.2); float a=e.x*.42+e.y+.05*sin(q.x*3.+seed)+(vn(q*7.+seed)-.5)*.1, w=exp(-a*a*150.), n=.6*vn(q*vec2(9.,13.)+seed)+.4*vn(q*vec2(26.,34.)+seed);
+    float cloud=w*.5+.5*smoothstep(.62,.75,n+w*.45)*w; cloud*=1.-.75*exp(-pow((a+.012)*40.,2.))*smoothstep(.35,.6,vn(q*6.+seed*2.));
+    float m=(stars-.7)*2.*(1.-smoothstep(.45,.9,y)); c=mix(c,vec3(.56,.68,.76),cloud*m*.44);
+    vec2 g=q*70.; vec2 id=floor(g); float r=h21(id+seed+9.); c=mix(c,vec3(.93,.92,.84),smoothstep(.13,.04,length(fract(g)-.5-.3*(vec2(h21(id+3.),h21(id+7.))-.5)))*step(1.-.22*w,r)*m*.8); }
   c0=vec4(c,1.); c1=vec4(0.,.95*(1.-disc*.7),lit,1.);
 }`;
 

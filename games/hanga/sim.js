@@ -40,7 +40,8 @@ const PLAIN = {
   girth: 0.9,                   // how far a thick trunk alone stands fire
   ill: 0.13, spread: 0.7, prime: 9,
   seeds: [0, 1, 2, 3, 4, 5, 6],
-  need: 0.31, crowd: 1.15, drift: 0.006,   // light and elbow room for a seedling; seeds from elsewhere
+  need: 0.31, crowd: 1.15, drift: 0.009,   // light and elbow room for a seedling; seeds from elsewhere
+  sear: 0.8, mice: 0.5,         // how full sun withers shade-bred seedlings; how hard mice press the commonest shape
 };
 // The weather keeps a temper for a decade or two, and the wood is shaped by it.
 export const ERAS = {
@@ -54,11 +55,11 @@ const AIRS = ['gales', 'rains', 'snows', 'sparks'];
 export const GROUNDS = {
   home: PLAIN,
   // Sea at one end, and wind from it all year. Hard-leaved trees at the front keep the salt off whatever stands behind.
-  iso: { ...PLAIN, drift: 0.009, blow: 0.5, salt: 0.1, gales: 1, gust: 0.7, snows: 0.4, sparks: 0.5, lean: 0.0003, seeds: [0, 0, 1, 5, 6, 3] },
+  iso: { ...PLAIN, blow: 0.5, salt: 0.1, gales: 1, gust: 0.7, snows: 0.4, sparks: 0.5, lean: 0.0003, seeds: [0, 0, 1, 5, 6, 3] },
   // Pressure builds under the mountain and comes out as rock. Every flow starts the ground again from nothing.
   kazan: { ...PLAIN, vent: 1 / (YEAR * 4.5), sparks: 0.7, rains: 0.9, lean: 0.001, drift: 0.013, seeds: [0, 0, 2, 3, 4, 6, 1] },
   // Bamboo closes over everything, until a whole clone flowers and dies in one year.
-  take: { ...PLAIN, bamboo: 1, gales: 0.6, rains: 1.4, snows: 0.6, sparks: 0.6, seeds: [1, 2, 3, 4, 5, 6] },
+  take: { ...PLAIN, bamboo: 1, drift: 0.011, gales: 0.6, rains: 1.4, snows: 0.6, sparks: 0.6, seeds: [1, 2, 3, 4, 5, 6] },
 };
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
@@ -117,13 +118,13 @@ export const meta = {
   // each is what a year has averaged
   vitals: {
     canopy: { lo: 7, hi: 96, desc: 'trees taller than twelve shaku' },
-    height: { lo: 15, hi: 47.5, desc: 'mean height of the ten tallest' },
-    kinds: { lo: 6.5, hi: 44, desc: 'kinds of tree alive' },
+    height: { lo: 15, hi: 50, desc: 'mean height of the ten tallest' },
+    kinds: { lo: 6.5, hi: 48, desc: 'kinds of tree alive' },
     forms: { lo: 1, hi: 9.8, desc: 'different silhouettes among grown trees' },
-    nursery: { lo: 5, hi: 60, desc: 'saplings' },
+    nursery: { lo: 5, hi: 66, desc: 'saplings' },
     deer: { lo: 0.1, hi: 38, desc: 'deer' },
-    litter: { lo: 0.16, hi: 1.28, desc: 'fallen leaves and wood per pace' },
-    soil: { lo: 0.23, hi: 1.95, desc: 'richness of the soil' },
+    litter: { lo: 0.16, hi: 1.22, desc: 'fallen leaves and wood per pace' },
+    soil: { lo: 0.17, hi: 1.95, desc: 'richness of the soil' },
   },
   forces: {
     shade: 'leaves darken what is below them',
@@ -463,10 +464,16 @@ function world(s) {
     return g.map(milli);
   }
 
+  // share of grown trees with this shape; in a thin wood no shape counts as common
+  const like = (f) => { let n = 0, all = 12; for (const p of s.plants) if (!p.dead && p.top > 5) { all++; if (formOf(p.g) === f) n++; } return n / all; };
   function seedFrom(p, x, tries = 1) {
     const c = cellOf(x), g = p.g, big = g[SEED];
     const need = K.need - 0.22 * big - 0.14 * g[SHADE];
     if (!off.blight) for (const q of s.plants) if (q.kind === p.kind && !q.dead && q.top > 5 && gap(q.x, x) < 11 && rng.chance(0.55)) return null;
+    // full sun withers seedlings made for shade, so gaps and burns go to pines and other pioneers first
+    if (rng.chance(K.sear * g[SHADE] * s.floor[c] ** 2)) return null;
+    // mice learn the look of the commonest seed
+    if (rng.chance(K.mice * like(formOf(g)))) return null;
     const ok = s.floor[c] * (1 - 0.35 * s.grass[c] * (1 - big) * (1 - s.nurse[c])) > need * rng.range(0.7, 1.3) && s.litter[c] < 1 + 1.2 * big + rng.next() && !s.burn[c] && s.lava[c] < 0.1 && !sea(c) && !crowd(x, K.crowd);
     if (!ok || rng.next() > 0.18 + 0.82 * big) return null;
     let mate = null;
@@ -503,7 +510,7 @@ function world(s) {
       if (r > rad[i]) rad[i] = fine(Math.min(rad[i] + 0.03, r));
     }
     if (bent) pose(p);
-    const tax = 1 - 0.1 * g[ROOT] - 0.06 * g[BARK] - 0.14 * g[TANNIN] - 0.28 * g[SPROUT] - (g[HOLD] > 0.5 ? 0.1 + 0.2 * (g[HOLD] - 0.5) : 0);
+    const tax = 1 - 0.1 * g[ROOT] - 0.06 * g[BARK] - 0.14 * g[TANNIN] - 0.2 * g[SPROUT] - (g[HOLD] > 0.5 ? 0.1 + 0.2 * (g[HOLD] - 0.5) : 0);
     p.e += inc * on * size * tax * Math.pow(water, 0.6 + 0.8 * g[LEAF]) * (1 - 0.8 * p.sick) - K.upkeep * wood;
 
     // leaves out, leaves down
@@ -734,7 +741,8 @@ function world(s) {
       const k = site[c];
       w += rain * (1 - 0.45 * k) * (1 - w) - evap * (1 + 0.8 * k) * (0.35 + 0.65 * s.floor[c]) * w;
       s.wet[c] = w;
-      const d = s.litter[c] * rot * (0.35 + 0.9 * w) * warm;
+      // the deeper the leaves lie, the faster the fungi work
+      const d = s.litter[c] * rot * (0.35 + 0.9 * w) * warm * Math.min(2.5, 0.4 + 0.7 * s.litter[c]);
       s.litter[c] -= d; s.soil[c] += d;
       const out = 0.0006 * s.soil[c] * s.soil[c] * (0.3 + w) * (1 + 0.7 * k);
       s.soil[c] += K.lean * (1 - 0.6 * k) - out;
@@ -742,14 +750,15 @@ function world(s) {
       if (sea(c)) { s.grass[c] = s.litter[c] = 0; continue; }
       const green = s.floor[c] * s.soil[c] / (s.soil[c] + 0.4) * (0.4 + 0.6 * w);
       s.grass[c] += 0.07 * sun * (s.grass[c] + 0.03) * (green - s.grass[c]) - 0.0012 * s.grass[c];
-      if (s.scorch[c] > 0) s.scorch[c] = Math.max(0, s.scorch[c] - 0.006);
+      if (s.scorch[c] > 0) s.scorch[c] = Math.max(0, s.scorch[c] - 0.0017);
     }
     // soil creeps between neighbours
     if (s.t % 7 === 0) for (let c = 0; c < CELLS; c++) { const n = (c + 1) % CELLS, m = 0.03 * (s.soil[c] - s.soil[n]); s.soil[c] -= m; s.soil[n] += m; }
   }
 
   /* fire */
-  const fuel = (c) => 0.75 * s.litter[c] + 0.55 * s.grass[c];
+  // what grows on a burn stays green and thin for two or three years
+  const fuel = (c) => (0.75 * s.litter[c] + 0.55 * s.grass[c]) * (1 - 0.9 * s.scorch[c]);
   // hollows hold their damp, and so does the still air under crowns
   const dry = (c) => clamp(1.15 - 1.35 * s.wet[c] + 0.5 * Math.min(0, site[c] + 0.25), 0, 1) * (s.snow > 0.05 || s.falling ? 0 : 1);
   function ignite(c, force = false) {
@@ -1118,7 +1127,7 @@ function world(s) {
     // a seed on the wind, from somewhere else
     if (s.t % STAGGER === 0) { bare = 0; for (let c = 0; c < CELLS; c++) bare += s.floor[c] / CELLS; }
     if (rng.chance(K.drift * (0.5 + 4 * bare * bare))) {
-      const f = FOUNDERS[rng.pick(K.seeds)], x = rng.range(0, WORLD);
+      const f = FOUNDERS[stranger()], x = rng.range(0, WORLD);
       if (s.floor[cellOf(x)] > 0.3 && s.lava[cellOf(x)] < 0.1 && !sea(cellOf(x)) && !crowd(x, 1.3)) sprout(f.map((v, i) => (i === CHEM ? milli(rng.next()) : milli(clamp(v + rng.gauss() * 0.08, 0, 1)))), x, 0, 1.5);
     }
     s.herd += (s.deer.length - s.herd) / YEAR;
@@ -1136,6 +1145,14 @@ function world(s) {
       const m = vitals(); for (const k in s.year) s.year[k] += (m[k] - s.year[k]) * 10 / YEAR;
       if (s.t >= 0) { earn(10 * (0.02 + 0.011 * Math.min(9, m.even) * Math.min(1.5, m.height / 22))); }
     }
+  }
+
+  // birds carry in what the wood has least of
+  function stranger() {
+    const here = (i) => like(formOf(FOUNDERS[i]));
+    let best = rng.pick(K.seeds), n = here(best);
+    for (let k = 1; k < 3; k++) { const i = rng.pick(K.seeds), m = here(i); if (m < n) { best = i; n = m; } }
+    return best;
   }
 
   function vitals() {

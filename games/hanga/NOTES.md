@@ -3,9 +3,9 @@
 A strip of ground, wrapped end to end, 240 paces. Trees grow joint by joint from inherited habit; the view prints them.
 
 ## What pushes against what
-- Height wins light, costs wood, catches wind. Shade kills what is below; falls open gaps.
-- Common leaf chemistry breeds its own blight. Seedlings fail near their own kind.
-- Litter feeds soil through rot, and feeds fire. Bark, girth or resprouting survives fire.
+- Height wins light, costs wood, catches wind. Shade kills what is below; falls open gaps, where full sun withers shade-bred seedlings and pines come first.
+- Common leaf chemistry breeds its own blight. Seedlings fail near their own kind. Mice eat the commonest shape's seed; birds bring what is missing.
+- Litter feeds soil through rot, faster the deeper it lies, and feeds fire. A burn carries little fire for two or three years. Bark, girth or resprouting survives fire.
 - Deer eat grass and anything below 3.6; wolves come where deer are many. Fallen trunks keep deer off seedlings.
 - Eras of 8–17 years bias gales, rain, snow and lightning, and so which habits win. The Era seal names the next one.
 
@@ -26,7 +26,7 @@ A strip of ground, wrapped end to end, 240 paces. Trees grow joint by joint from
 - `PLAIN` holds the shared constants; each ground overrides a few.
 - Vitals are one-year averages. `forms` counts silhouettes among grown trees.
 - `grow`: `amax`, `ks`, `resp` set the crossing between sun and shade leaves; `tax` prices bark, tannin, roots, sprouting.
-- `extend`: `19 + 22 * api` is the height a habit can reach. Equal ceilings lose the cedars.
+- `extend`: `24 + 26 * api` is the height a habit can reach. Equal ceilings lose the cedars.
 - `kinds` splits at 0.135 mean gene distance.
 - `RARE` weights the 24 sheets of the Series; each comes once, and the wait between them grows by 1.3 per sheet.
 - Backdrops: four stations per ground in `VIEWS`, blended as you walk.
