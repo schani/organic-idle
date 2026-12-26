@@ -10,7 +10,7 @@ export const meta = {
   id: 'albedo', title: 'Albedo', tagline: 'A small world that keeps itself warm with flowers.',
   ticksPerSecond: TPS, warmup: 1800, botEvery: 5, offlineCap: 8 * 3600, cycle: YEAR,
   vitals: {
-    temperature: { lo: -5, hi: 28.5, desc: 'mean warmth of the air, °C' },
+    temperature: { lo: -6.5, hi: 28.5, desc: 'mean warmth of the air, °C' },
     ice: { lo: 0.018, hi: 0.56, desc: 'share of the globe under ice' },
     carbon: { lo: 0.15, hi: 4, desc: 'carbon in the air, 1 = the first day' },
     bloom: { lo: 0.2, hi: 0.68, desc: 'flower cover on open land' },
