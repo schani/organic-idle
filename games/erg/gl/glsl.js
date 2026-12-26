@@ -50,7 +50,7 @@ float castShadow(vec3 p) {
 }
 vec3 skyLight(vec3 n, vec4 g) { // g: bounce rgb, open sky a
   vec3 up = uSkyUp, side = skyAt(normalize(vec3(n.x, .25, n.z) + vec3(0, .02, 0)));
-  vec3 c = mix(side, up, clamp(n.y * n.y * .75, 0., 1.)); c = mix(c, dot(c, vec3(.25, .55, .2)) * vec3(1.16, .97, .84), .5); // shade as the eye corrects it, not as film would have it
+  vec3 c = mix(side, up, clamp(n.y * n.y * .75, 0., 1.)); c = mix(c, dot(c, vec3(.25, .55, .2)) * vec3(1.02, .99, .95), .34); // shade as the eye corrects it, not as film would have it
   return c * g.a * (.5 + .5 * n.y) + g.rgb;
 }
 `;

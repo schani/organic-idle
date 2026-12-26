@@ -2,8 +2,8 @@
 import { MX } from './valley.js';
 import { RIB, M } from './sim.js';
 import { W } from './river.js';
+import { SEA } from './mouths.js';
 
-export const INK = '#2a2321', BLUE = '#21546f', RED = '#8a4a30', PAPER = 'rgba(244,236,216,';
 const ROMAN = '"Ox Roman"', ITALIC = 'italic', GOTHIC = '"Ox Gothic"';
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
@@ -39,7 +39,7 @@ export function makeLabels(canvas, v) {
   function placeCurve(l, sim) { // along the lake, on whichever stretch and side reads best
     const p = l.src.p, raw = [];
     for (let i = 0; i < p.length; i += 2) raw.push(v.toScreen(p[i], p[i + 1]));
-    const need = measure(l.font, l.text, l.gap), lane = W * 0.5 * v.k * Math.max(1, 0.62 / v.k) + 2 + l.size * 0.36;
+    const need = measure(l.font, l.text, l.gap), lane = (l.src.w ?? W) * 0.5 * v.k * Math.max(1, 0.62 / v.k) + 2 + l.size * 0.36;
     let best = null;
     for (const flip of [false, true]) {
       const pts = smooth(flip ? raw.slice().reverse() : raw, 6);
@@ -53,7 +53,7 @@ export function makeLabels(canvas, v) {
         let bend = 0, tight = false;
         for (let i = 1; i < gl.length; i++) { const d = Math.hypot(gl[i].x - gl[i - 1].x, gl[i].y - gl[i - 1].y), want = (gl[i].w + gl[i - 1].w) / 2 + l.gap; if (d < want * 0.8 || d > want * 1.45) tight = true; bend += Math.abs(Math.sin(gl[i].a - gl[i - 1].a)); }
         if (tight) continue;
-        const c = discs(gl, l.size * 0.5);
+        const c = discs(gl, l.size * (0.5 + (l.room ?? 0)));
         if (!free(c)) continue;
         const wet = gl.reduce((a, q) => { const [x, y] = v.toWorld(q.x, q.y), k = sim.cellAt(x, y); return a + (k >= 0 && sim.f.dist[k] < 12 ? 1 : 0); }, 0) / gl.length;
         const score = upright * 1.4 - bend * 0.5 - wet * 3.2 - (n > 1 ? 0.25 : 0), slot = (flip ? 100 : 0) + f * 4 + n, held = score + (l.slot === slot ? 0.35 : 0);
@@ -89,23 +89,51 @@ export function makeLabels(canvas, v) {
       const line = smooth(pts, 12), gl = along(line, l.font, l.text, l.gap, 0, 0);
       const c = discs(gl, l.size * 0.55);
       if (!free(c)) continue;
-      const wet = gl.reduce((a, q) => { const [x, y] = v.toWorld(q.x, q.y), k = sim.cellAt(x, y); return a + (k >= 0 ? (f.dist[k] < 16 ? 1.6 : 0) + (sim.wet[k] > 1000 ? 0.8 : 0) + 0.7 * (1 - f.veg[k] / M) + (sim.valley.upland[k] ? 3 : 0) : 5); }, 0) / gl.length;
+      const wet = gl.reduce((a, q) => { const [x, y] = v.toWorld(q.x, q.y), k = sim.cellAt(x, y); return a + (k >= 0 ? (f.dist[k] < 16 ? 1.6 : 0) + (sim.wet[k] > 1000 ? 0.8 : 0) + 0.7 * (1 - f.veg[k] / M) + (sim.valley.upland[k] || sim.water.covers(k) ? 3 : 0) : 5); }, 0) / gl.length;
       const score = -wet + (l.slot === f0 * 10 + lane ? 0.12 : 0);
       if (!best || score > best.score) best = { score, glyphs: gl, c, slot: f0 * 10 + lane };
     }
     return best && best.score > -1.1 ? best : null;
   }
 
+  // Names that lie over what is not land: letters set one under another down the ice, or wide across open water.
+  function placeCover(l, sim) {
+    const need = measure(l.font, l.text, l.gap), ice = sim.kind === 'forks', R = l.size * 0.6;
+    let best = null;
+    for (let u = 0; u < 7; u++) for (let q = 0; q < 9; q++) {
+      const pts = [];
+      if (ice) { const x = 34 + u * 11, y0 = 940 - q * 40; for (let y = y0; y > Math.max(40, y0 - (need / v.k) * 1.2); y -= 20) pts.push(v.toScreen(x + 7 * Math.sin(y / 90), y)); }
+      else { const x0 = 780 + u * 90, y0 = 90 + q * 100; for (let x = x0; x < Math.min(MX - 20, x0 + (need / v.k) * 1.2); x += 20) pts.push(v.toScreen(x, y0 + 26 * Math.sin((x - x0) / 150 + q))); }
+      if (pts.length < 5) continue;
+      const gl = along(smooth(pts, 8), l.font, l.text, l.gap, 0, 0), c = discs(gl, R);
+      if (!free(c)) continue;
+      const dry = gl.reduce((a, p) => { const [x, y] = v.toWorld(p.x, p.y); let n = 0; for (const [dx, dy] of [[0, 0], [22, 0], [-14, 0], [0, 26], [0, -26]]) { const k = sim.cellAt(x + dx, y + dy); n += k < 0 || !sim.water.covers(k); } return a + n; }, 0) / gl.length;
+      const slot = u * 10 + q, score = -dry - 0.02 * u + (l.slot === slot ? 0.3 : 0);
+      if (!best || score > best.score) best = { score, glyphs: gl, c, slot };
+    }
+    return best && best.score > -0.5 ? best : null;
+  }
+
+  // Fathoms, where the sea is open.
+  function sound(sim) {
+    for (let j = 0; j < 9; j++) for (let i = 0; i < 15; i++) {
+      const h = Math.sin(i * 127.1 + j * 311.7 + sim.s.seed) * 43758.5453, r = h - Math.floor(h), x = 70 + i * 104 + 60 * (r - 0.5), y = 70 + j * 106 + 54 * (((r * 57) % 1) - 0.5), c = sim.cellAt(x, y);
+      if (c < 0 || [0, 3, -3, 384, -384].some((d) => sim.f.rise[c + d] === undefined || sim.f.rise[c + d] > SEA - 90)) continue;
+      numbers.push({ x, y, text: String(Math.max(1, Math.round((SEA - sim.f.rise[c]) / 95))), a: 0, sea: true });
+    }
+  }
+
   // Stage numbers sit on courses that still show.
   function renumber(sim) {
-    const rs = sim.s.ribbons, river = sim.river;
+    const rs = sim.s.ribbons;
     numbers = [];
+    if (sim.kind === 'mouths') sound(sim);
     for (let r = rs.length - 3; r >= 0; r -= 1) {
       const p = rs[r].p, n = p.length / 2;
       let got = 0;
       for (let t = 0; t < 7 && got < 1; t++) {
         const i = 4 + ((rs[r].k * 37 + t * 53) % Math.max(1, n - 8)), x = RIB(p[i * 2]), y = RIB(p[i * 2 + 1]);
-        if (x < 40 || x > MX - 40 || sim.river.nearest(x, y).d < 16 || numbers.some((q) => Math.hypot(q.x - x, q.y - y) < 95)) continue;
+        if (x < 40 || x > MX - 40 || sim.near(x, y).d < 16 || numbers.some((q) => Math.hypot(q.x - x, q.y - y) < 95)) continue;
         let seen = true;
         for (let k = r + 1; k < rs.length && seen; k++) { const q = rs[k].p; for (let j = 0; j < q.length; j += 2) if (Math.abs(RIB(q[j]) - x) < 9 && Math.abs(RIB(q[j + 1]) - y) < 9) { seen = false; break; } }
         if (!seen) continue;
@@ -118,13 +146,16 @@ export function makeLabels(canvas, v) {
   function plan(sim) {
     const s = sim.s, seen = new Set(), z = clamp(v.zoom ** 0.35, 1, 1.7) * (v.turned ? 0.86 : 1), want = [];
     const add = (key, spec) => { seen.add(key); let l = set.get(key); if (!l) { l = { key, a: 0, n: 0, slot: -1 }; set.set(key, l); } Object.assign(l, spec); want.push(l); };
-    for (const t of s.towns) if (t.known) { const size = Math.round((t.pop > 700 ? 15 : t.pop > 300 ? 13 : t.pop > 90 ? 11.5 : 10.5) * z * 2) / 2; add(t.id, { text: t.pop > 700 ? t.name.toUpperCase() : t.name, size: t.pop > 700 ? size * 0.88 : size, gap: t.pop > 700 ? 1.1 : 0.15, font: `${t.pop > 700 ? 12.5 * z : size}px ${ROMAN}`, ink: INK, src: t, place: placeTown, rank: 1000 + t.pop }); }
-    for (const l of s.lakes) if (l.known && l.fill < 0.8 && l.len > 100) { const size = Math.round((l.len > 420 ? 13 : 11.5) * z * 2) / 2; add(l.id, { text: l.name, size, gap: 0.7, font: `${ITALIC} ${size}px ${ROMAN}`, ink: BLUE, src: l, place: placeCurve, rank: 200 + l.len * (1 - l.fill) }); }
-    for (const q of s.sites.slice(-5)) if (s.t - q.t < 500) add(`x${q.name}${q.t}`, { text: `${q.name} (lost)`, size: 9.5 * z, gap: 0.2, font: `${ITALIC} ${9.5 * z}px ${ROMAN}`, ink: RED, src: { x: q.x, y: q.y, pop: 1 }, place: placeTown, rank: 100 - (s.t - q.t) / 20 });
-    for (const q of s.wrecks) add(`w${q.name}${q.t}`, { text: `wreck of the ${q.name}`, size: 9 * z, gap: 0.2, font: `${ITALIC} ${9 * z}px ${ROMAN}`, ink: INK, src: { x: q.x, y: q.y, pop: 1 }, place: placeTown, rank: 60 });
-    for (const q of s.groves) add(`g${q.t}${q.x}`, { text: q.name, size: 10 * z, gap: 1, font: `${ITALIC} ${10 * z}px ${ROMAN}`, ink: RED, src: { x: q.x, y: q.y + 20, pop: 1 }, place: placeTown, rank: 300 });
-    if (v.zoom < 1.8) add('river', { text: `${s.name} River`.toUpperCase(), size: 25 * z, gap: 17 * z, font: `${ITALIC} ${25 * z}px ${ROMAN}`, ink: BLUE, faint: 0.8, src: null, place: placeRiver, rank: 5000 });
-    taken = [];
+    for (const t of s.towns) if (t.known) { const size = Math.round((t.pop > 700 ? 15 : t.pop > 300 ? 14 : t.pop > 90 ? 13 : 12) * z * 2) / 2; add(t.id, { text: t.pop > 700 ? t.name.toUpperCase() : t.name, size: t.pop > 700 ? size * 0.88 : size, gap: t.pop > 700 ? 1.1 : 0.15, font: `${t.pop > 700 ? 13 * z : size}px ${ROMAN}`, ink: v.pal.ink, src: t, place: placeTown, rank: 1000 + t.pop }); }
+    const room = Math.round(7 * v.zoom ** 1.6), lakes = s.lakes.filter((l) => l.known && l.fill < 0.75 && l.len > 100).sort((a, b) => b.len * (1 - b.fill) - a.len * (1 - a.fill)).slice(0, room); // a full sheet cannot carry every name
+    for (const l of lakes) { const size = Math.round((l.len > 420 ? 14 : 13) * z * 2) / 2; add(l.id, { text: l.name, size, gap: 0.7, room: v.zoom < 1.6 ? 0.5 : 0, font: `${ITALIC} ${size}px ${ROMAN}`, ink: v.pal.blue, src: l, place: placeCurve, rank: 200 + l.len * (1 - l.fill) }); }
+    for (const q of s.sites.slice(-5)) if (s.t - q.t < 500) add(`x${q.name}${q.t}`, { text: `${q.name} (lost)`, size: 12 * z, gap: 0.2, font: `${ITALIC} ${12 * z}px ${ROMAN}`, ink: v.pal.red, src: { x: q.x, y: q.y, pop: 1 }, place: placeTown, rank: 100 - (s.t - q.t) / 20 });
+    for (const q of s.wrecks) add(`w${q.name}${q.t}`, { text: `wreck of the ${q.name}`, size: 12 * z, gap: 0.2, font: `${ITALIC} ${12 * z}px ${ROMAN}`, ink: v.pal.ink, src: { x: q.x, y: q.y, pop: 1 }, place: placeTown, rank: 60 });
+    for (const q of s.groves) add(`g${q.t}${q.x}`, { text: q.name, size: 12.5 * z, gap: 0.8, font: `${ITALIC} ${12.5 * z}px ${ROMAN}`, ink: v.pal.red, src: { x: q.x, y: q.y + 20, pop: 1 }, place: placeTown, rank: 300 });
+    for (const q of sim.water.streams()) if (q.known) { const size = Math.round(13 * z * 2) / 2; add(`s${q.id}`, { text: q.name, size, gap: 0.8, font: `${ITALIC} ${size}px ${ROMAN}`, ink: v.pal.blue, src: q, place: placeCurve, rank: 900 + 2000 * q.q }); }
+    if (sim.kind !== 'valley' && v.zoom < 2.4) { const ice = sim.kind === 'forks', size = (ice ? 22 : 30) * z * (v.turned ? 0.66 : 1); add('cover', { text: ice ? `The ${sim.ground.ices[s.seed % 5]} Ice`.toUpperCase() : `${sim.ground.seas[s.seed % 5]}`.toUpperCase(), size, gap: 0.48 * size, font: `${ITALIC} ${size}px ${ROMAN}`, ink: v.pal.blue, faint: 0.75, src: null, place: placeCover, rank: 6000 }); }
+    if (v.zoom < 1.8) add('river', { text: `${s.name} River`.toUpperCase(), size: 25 * z, gap: 17 * z, font: `${ITALIC} ${25 * z}px ${ROMAN}`, ink: v.pal.blue, faint: 0.8, src: null, place: placeRiver, rank: 5000 });
+    taken = furniture.keep.slice();
     for (const t of s.towns) { const [x, y] = v.toScreen(t.x, t.y); taken.push([x, y, (4 + Math.sqrt(Math.min(80, t.pop / 13)) * 1.2) * v.k]); }
     want.sort((a, b) => b.rank - a.rank);
     for (const l of want) {
@@ -144,7 +175,7 @@ export function makeLabels(canvas, v) {
     for (const pass of [0, 1]) for (let i = 0; i < n; i++) {
       const q = l.glyphs[i], c = Math.cos(q.a), s = Math.sin(q.a);
       g.setTransform(dpr * c, dpr * s, -dpr * s, dpr * c, q.x * dpr, q.y * dpr);
-      if (!pass) { g.strokeStyle = PAPER + 0.72 * a + ')'; g.lineWidth = l.size * 0.24; g.strokeText(q.ch, 0, 0); } else { g.globalAlpha = a; g.fillStyle = l.ink; g.fillText(q.ch, 0, 0); g.globalAlpha = 1; }
+      if (!pass) { g.strokeStyle = `rgba(${v.pal.halo}${0.72 * a})`; g.lineWidth = l.size * 0.24; g.strokeText(q.ch, 0, 0); } else { g.globalAlpha = a; g.fillStyle = l.ink; g.fillText(q.ch, 0, 0); if (dpr < 1.5 && l.size < 16) { g.strokeStyle = l.ink; g.lineWidth = 0.28; g.strokeText(q.ch, 0, 0); } g.globalAlpha = 1; }
     }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
@@ -152,14 +183,14 @@ export function makeLabels(canvas, v) {
   const degrees = (from, q) => { const m = from * 60 - q * 2; return `${Math.floor(m / 60)}°${String(m % 60).padStart(2, '0')}′`; };
   function neatline() {
     const [x, y, fw, fh] = v.frame, small = v.w < 700, t = small ? 3 : 5;
-    g.strokeStyle = INK; g.fillStyle = INK;
+    g.strokeStyle = v.pal.ink; g.fillStyle = v.pal.ink;
     g.lineWidth = 0.7; g.strokeRect(x, y, fw, fh);
     g.strokeRect(x - t, y - t, fw + 2 * t, fh + 2 * t);
     g.lineWidth = small ? 1.2 : 2; g.strokeRect(x - t - 2.5, y - t - 2.5, fw + 2 * t + 5, fh + 2 * t + 5);
     // the zebra border counts map distance; it moves with the sheet
     const a = v.toWorld(x, y), b = v.toWorld(x + fw, y + fh), P = v.zoom > 2.4 ? 25 : 50;
     const bars = (from, to, at) => { const lo = Math.min(from, to), hi = Math.max(from, to); for (let q = Math.floor(lo / P); q * P < hi; q++) at(q, Math.max(lo, q * P), Math.min(hi, (q + 1) * P)); };
-    g.font = `9.5px ${GOTHIC}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = `10.5px ${GOTHIC}`; g.textAlign = 'center'; g.textBaseline = 'middle';
     const X = (u) => (v.turned ? v.toScreen(0, u)[0] : v.toScreen(u, 0)[0]), Y = (u) => (v.turned ? v.toScreen(u, 0)[1] : v.toScreen(0, u)[1]);
     bars(v.turned ? a[1] : a[0], v.turned ? b[1] : b[0], (q, u0, u1) => {
       const p = X(u0), r = X(u1);
@@ -175,22 +206,22 @@ export function makeLabels(canvas, v) {
 
   function arrow(x, y, r) { // north
     g.save(); g.translate(x, y); if (v.turned) g.rotate(Math.PI / 2);
-    g.strokeStyle = g.fillStyle = INK; g.lineWidth = 0.8;
+    g.strokeStyle = g.fillStyle = v.pal.ink; g.lineWidth = 0.8;
     g.beginPath(); g.arc(0, 0, r * 0.52, 0, 7); g.stroke(); g.beginPath(); g.arc(0, 0, r * 0.46, 0, 7); g.stroke();
     for (let i = 0; i < 32; i++) { const a = (i / 32) * 6.2832; g.beginPath(); g.moveTo(Math.cos(a) * r * 0.46, Math.sin(a) * r * 0.46); g.lineTo(Math.cos(a) * r * (i % 4 ? 0.41 : 0.36), Math.sin(a) * r * (i % 4 ? 0.41 : 0.36)); g.stroke(); }
     for (const [n, R, q] of [[4, 0.42, 0.785], [4, 0.72, 0]]) for (let i = 0; i < n; i++) {
       const a = (i / n) * 6.2832 + q - Math.PI / 2, L = i === 0 && !q ? r * 1.0 : r * R, b = r * (q ? 0.09 : 0.12), t = [Math.cos(a) * L, Math.sin(a) * L];
-      for (const s of [-1, 1]) { const c = a + s * 0.785; g.beginPath(); g.moveTo(0, 0); g.lineTo(...t); g.lineTo(Math.cos(c) * b * 1.41, Math.sin(c) * b * 1.41); g.closePath(); if (s > 0) g.fill(); else { g.fillStyle = '#f3ead4'; g.fill(); g.fillStyle = INK; } g.stroke(); }
+      for (const s of [-1, 1]) { const c = a + s * 0.785; g.beginPath(); g.moveTo(0, 0); g.lineTo(...t); g.lineTo(Math.cos(c) * b * 1.41, Math.sin(c) * b * 1.41); g.closePath(); if (s > 0) g.fill(); else { g.fillStyle = v.pal.card; g.fill(); g.fillStyle = v.pal.ink; } g.stroke(); }
     }
     g.font = `${r * 0.36}px ${ROMAN}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.fillText('N', 0, -r * 1.08);
     g.restore();
   }
 
-  return {
-    ghost: null, compass: null, extra: null,
+  const furniture = {
+    ghost: null, compass: null, extra: null, keep: [], // keep: places the pen has spoken for, [x, y, r]
     title(c, sim, box) { // the lettering a proof carries in place of the furniture
       const name = `THE ${sim.s.name.toUpperCase()} RIVER`, year = `Surveyed to the year ${sim.s.t.toLocaleString('en-US')}`;
-      c.fillStyle = c.strokeStyle = INK; c.textBaseline = 'alphabetic';
+      c.fillStyle = c.strokeStyle = v.pal.ink; c.textBaseline = 'alphabetic';
       const put = (font, t, x, y, gap = 0) => { c.font = font; c.letterSpacing = `${gap}px`; c.fillText(t, x + (c.textAlign === 'center' ? gap / 2 : 0), y); c.letterSpacing = '0px'; };
       if (!box) {
         const [x, y, fw, fh] = v.frame;
@@ -200,10 +231,10 @@ export function makeLabels(canvas, v) {
       const [x, y, bw, bh] = box, m = x + bw / 2;
       c.lineWidth = 1; c.strokeRect(x, y, bw, bh); c.lineWidth = 0.6; c.strokeRect(x + 3.5, y + 3.5, bw - 7, bh - 7);
       c.textAlign = 'center';
-      put(`9.5px ${GOTHIC}`, 'SURVEY OF THE ALLUVIAL VALLEY', m, y + 26, 1.2);
+      put(`9.5px ${GOTHIC}`, sim.ground.survey.toUpperCase(), m, y + 26, 1.2);
       c.font = `27px ${ROMAN}`; c.letterSpacing = '1.5px'; const fit = Math.min(1, (bw - 40) / c.measureText(name).width);
       put(`${27 * fit}px ${ROMAN}`, name, m, y + 58, 1.5 * fit);
-      put(`${ITALIC} 14.5px ${ROMAN}`, 'and its ancient courses', m, y + 80);
+      put(`${ITALIC} 14.5px ${ROMAN}`, sim.ground.sub, m, y + 80);
       c.fillRect(m - 27, y + 91, 54, 0.7); c.fillRect(m - 27, y + 94, 54, 0.7);
       put(`13.5px ${ROMAN}`, year, m, y + 115);
       const mile = 30 * v.k, L = 5 * mile * Math.max(1, Math.round(150 / (5 * mile))), n = 5, miles = L / mile; // thirty map units to the mile
@@ -232,8 +263,8 @@ export function makeLabels(canvas, v) {
       g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
       if (v.chrome) neatline();
       g.save(); g.beginPath(); g.rect(...v.frame); g.clip();
-      g.font = `${7.6 * clamp(v.zoom ** 0.5, 1, 1.8)}px ${GOTHIC}`; g.textAlign = 'center'; g.textBaseline = 'middle';
-      if (!v.turned) for (const q of numbers) { const [x, y] = v.toScreen(q.x, q.y); if (!inFrame(x, y, 5) || taken.some(([a, b, r]) => (a - x) ** 2 + (b - y) ** 2 < (r + 5) ** 2)) continue; g.fillStyle = INK; g.globalAlpha = 0.78; g.fillText(q.text, x, y + 0.5); g.globalAlpha = 1; }
+      const small = `${9 * clamp(v.zoom ** 0.5, 1, 1.8)}px ${GOTHIC}`, deep = `${ITALIC} ${13 * clamp(v.zoom ** 0.5, 1, 1.8)}px ${ROMAN}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      if (!v.turned) for (const q of numbers) { const [x, y] = v.toScreen(q.x, q.y); if (!inFrame(x, y, 5) || taken.some(([a, b, r]) => (a - x) ** 2 + (b - y) ** 2 < (r + 5) ** 2)) continue; g.font = q.sea ? deep : small; g.fillStyle = q.sea ? v.pal.blue : v.pal.ink; g.globalAlpha = 0.85; g.fillText(q.text, x, y + 0.5); g.globalAlpha = 1; }
       for (const l of [...set.values()].sort((a, b) => b.rank - a.rank)) if (l.glyphs && l.a > 0.01) text(l);
       if (this.compass && v.chrome) arrow(...this.compass);
       this.extra?.(g);
@@ -241,4 +272,5 @@ export function makeLabels(canvas, v) {
       g.restore();
     },
   };
+  return furniture;
 }

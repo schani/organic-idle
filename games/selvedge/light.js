@@ -10,6 +10,7 @@ export const light = {
   uSun: { value: new THREE.Vector3(-0.7, 0.5, 0.5) },
   uNow: { value: 0 },
   uLeaf: { value: 1 },
+  uOpen: { value: 0 }, // 0 a window, 1 a courtyard under vines
   uNoise: { value: noise },
 };
 
@@ -22,10 +23,15 @@ float fbm(vec2 p) { float a = .5, s = 0.; for (int i = 0; i < 4; i++) { s += a *
 `;
 
 const SUN = /* glsl */`
-uniform vec3 uSun; uniform float uNow, uLeaf;
+uniform vec3 uSun; uniform float uNow, uLeaf, uOpen;
 varying vec3 vWP;
 float slot(float x, float a, float b, float s) { return smoothstep(a - s, a + s, x) * (1. - smoothstep(b - s, b + s, x)); }
 float sunMask(vec3 p) {
+  if (uOpen > .5) {
+    vec2 l = (p.xy + uSun.xy * (3. - p.z) / max(uSun.z, .2)) * 2.1 + vec2(sin(uNow * .37), cos(uNow * .29)) * .07;
+    float v = fbm(l) + .22 * vn(l * 4.3 + uNow * .1) + .10 * vn(l * 11.);
+    return mix(.16, 1., smoothstep(.50, .66, v + .10 * smoothstep(1.6, .2, abs(p.x + .2))));
+  }
   float t = (-3.3 - p.x) / uSun.x;
   if (t < 0.) return 0.;
   vec3 q = p + uSun * t;
@@ -84,10 +90,17 @@ const DAY = [
   [0.93, [19, 24, 1.3, 1.15, 1.1, 0.86, 0.86, 0.92, 0.45]],
   [1.00, [20, 26, 2.9, 2.05, 1.3, 0.90, 0.88, 0.92, 0.25]],
 ];
+/** What each place does to the day: tint of sun and sky, and how much the lamp is needed. */
+export const CLIMATE = {
+  home: { sun: [1, 1, 1], sky: [1, 1, 1], lamp: 0, open: 0, wall: 0xcdbfa6, bounce: 0xb08d66 },
+  ikat: { sun: [1.0, 1.02, 1.0], sky: [0.98, 1.05, 1.12], lamp: 0, open: 1, wall: 0xe6e2d8, bounce: 0xcbb898 },
+  round: { sun: [0.42, 0.52, 0.66], sky: [0.44, 0.54, 0.72], lamp: 0.85, open: 0, wall: 0x26343a, bounce: 0x5a4430 },
+};
 export const DAYLENGTH = 1500; // seconds of loom time from morning to morning
-export function daylight(seconds) {
-  const [el, az, r, g, b, R, G, B, lamp] = ramp(DAY, ((seconds / DAYLENGTH) % 1 + 1) % 1);
-  const e = (el * Math.PI) / 180, a = (az * Math.PI) / 180;
+export function daylight(seconds, world = 'home') {
+  const c = CLIMATE[world], [el, az, r, g, b, R, G, B, lamp] = ramp(DAY, ((seconds / DAYLENGTH) % 1 + 1) % 1);
+  const e = ((c.open ? 30 + el * 0.6 : el) * Math.PI) / 180, a = (az * Math.PI) / 180;
+  light.uOpen.value = c.open;
   light.uSun.value.set(-Math.cos(e) * Math.cos(a), Math.sin(e), Math.cos(e) * Math.sin(a)).normalize();
-  return { sun: [r, g, b], sky: [R, G, B], lamp };
+  return { sun: [r * c.sun[0], g * c.sun[1], b * c.sun[2]], sky: [R * c.sky[0], G * c.sky[1], B * c.sky[2]], lamp: lamp + c.lamp };
 }

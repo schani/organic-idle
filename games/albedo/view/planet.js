@@ -7,6 +7,7 @@ const FIELDS = /* glsl */ `
 in vec3 position, normal, aCell, aWt; in vec2 aInfo;
 vec4 mixA(){ vec4 a = cellA(aCell.x), b = cellA(aCell.y), c = cellA(aCell.z); return a * aWt.x + b * aWt.y + c * aWt.z; }
 vec4 mixB(){ return cellB(aCell.x) * aWt.x + cellB(aCell.y) * aWt.y + cellB(aCell.z) * aWt.z; }
+vec4 mixC(){ return cellC(aCell.x) * aWt.x + cellC(aCell.y) * aWt.y + cellC(aCell.z) * aWt.z; }
 vec3 bloomTint(){ vec3 s = vec3(0.); float t = .001; for (int i = 0; i < 3; i++) { float c = i == 0 ? aCell.x : i == 1 ? aCell.y : aCell.z, w = i == 0 ? aWt.x : i == 1 ? aWt.y : aWt.z; vec4 a = cellA(c); w *= a.x * (1. - clamp(cellB(c).w, 0., 1.)); s += linTex(a.y, 0).rgb * w; t += w; } return s / t; }
 `;
 
@@ -20,16 +21,21 @@ ${COMMON}${NOISE}${LIGHT}
 uniform float uSea; uniform vec4 uSites[9]; uniform float uAmp[9];
 void main(){
   vec3 up = normalize(vPos), n = normalize(vN); float r = length(vPos), alt = r - uSea;
+  if (alt < -.034) { o = vec4(.03, .06, .09, 1.); return; } // too deep to be seen
   float g1 = fbm3(up * 34.), g2 = vnoise(up * 190.), g3 = vnoise(up * 520.);
   // bumps, so the ground has a grain like fired clay
   vec3 q = up * 95.; float b0 = vnoise(q), k = .45; vec3 grad = vec3(vnoise(q + vec3(k,0,0)), vnoise(q + vec3(0,k,0)), vnoise(q + vec3(0,0,k))) - b0;
   n = normalize(n - (grad - up * dot(grad, up)) * .42);
   float slope = 1. - clamp(dot(normalize(vN), up), 0., 1.);
   float T = vB.x, W = vB.y, cover = vA.x;
-  vec3 lush = mix(vec3(.105, .19, .045), vec3(.19, .27, .065), g1), dry = mix(vec3(.62, .42, .20), vec3(.72, .55, .31), g1), tundra = mix(vec3(.30, .27, .17), vec3(.25, .31, .21), g1);
-  vec3 soil = mix(dry, lush, smoothstep(.10, .42, W + (g1 - .5) * .22));
+#if WORLD == 1
+  vec3 lush = mix(vec3(.10, .17, .10), vec3(.18, .24, .13), g1), dry = mix(vec3(.60, .30, .17), vec3(.74, .45, .27), g1), tundra = mix(vec3(.24, .24, .24), vec3(.22, .29, .27), g1);
+#else
+  vec3 lush = mix(vec3(.115, .23, .045), vec3(.22, .33, .07), g1), dry = mix(vec3(.60, .44, .20), vec3(.70, .56, .31), g1), tundra = mix(vec3(.28, .29, .17), vec3(.25, .33, .21), g1);
+#endif
+  vec3 soil = mix(dry, lush, smoothstep(.03, .20, W + (g1 - .5) * .14));
   soil = mix(tundra, soil, smoothstep(-8., 7., T + (g1 - .5) * 6.));
-  soil = mix(soil, lush * .55, cover * .55);
+  soil = mix(soil, lush * mix(.85, .55, uNear), cover * .55);
   soil = mix(soil, vTint * .5, cover * .28);
   // rock: warm strata in cream, terracotta and rose
   float band = r * 230. + g1 * 2.2 + vnoise(up * 9.) * 3.; float bi = floor(band), bf = fract(band);
@@ -44,15 +50,15 @@ void main(){
   float wetSand = smoothstep(.0035, .0, alt); c *= mix(1., .62, wetSand * step(0., alt));
   if (alt < 0.) c = mix(sand * .85, vec3(.30, .42, .36), smoothstep(0., .03, -alt)) * (.8 + .3 * g1);
   // ash and embers on the cones
-  float hot = 0.;
+  float hot = 0., rill = smoothstep(.62, .7, vnoise(up * 60. + vec3(0., 0., uTime * .02)));
   for (int i = 0; i < 9; i++) { float d = distance(up, uSites[i].xyz), a = uAmp[i];
     c = mix(c, mix(vec3(.13, .10, .11), vec3(.30, .20, .17), g2), smoothstep(.13, .05, d + g1 * .04) * smoothstep(.01, .05, a) * .85);
-    float rill = smoothstep(.62, .7, vnoise(up * 60. + vec3(0., 0., uTime * .02)) ) ; hot += uSites[i].w * (smoothstep(.026, .012, d) + rill * smoothstep(.12, .03, d)); }
+    hot += uSites[i].w * (smoothstep(.026, .012, d) + rill * smoothstep(.16, .05, d)); }
   // snow lies on the flats first
   float snow = smoothstep(.015, .10, vA.z + (g2 - .5) * .03) * smoothstep(.55, .25, slope); snow = max(snow, smoothstep(.115, .14, alt + g1 * .02) * smoothstep(.5, .2, slope) * smoothstep(16., 6., T));
   c = mix(c, vec3(.78, .82, .89), snow * step(-.002, alt));
   float cav = clamp(1. + vI.y * .55, .48, 1.12);
-  float open = cav * mix(1., .58, cover * smoothstep(.0, .5, 1. - snow));
+  float open = cav * mix(1., mix(.82, .58, uNear), cover * smoothstep(.0, .5, 1. - snow));
   vec3 col = lit(c * (.75 + .25 * cav), n, up, vPos, open, 0.);
   hot = min(hot, 1.); col = mix(col, mix(vec3(1.5, .20, .02), vec3(2.3, .95, .16), g2 * (.7 + .3 * sin(uTime * 3. + g1 * 20.))), hot);
   // wildfire
@@ -61,42 +67,54 @@ void main(){
 }`;
 
 const SEA_VS = HEAD + COMMON + FIELDS + /* glsl */ `
-uniform float uSea; out vec3 vPos; out vec4 vA, vB; out float vDepth;
-void main(){ vA = mixA(); vB = mixB(); vec3 up = normalize(position); vDepth = uSea - aInfo.x;
+uniform float uSea; out vec3 vPos; out vec4 vA, vB, vC; out float vDepth;
+void main(){ vA = mixA(); vB = mixB(); vC = mixC(); vec3 up = normalize(position); vDepth = uSea - aInfo.x;
   float sw = sin(dot(up, vec3(31., 17., 23.)) + uTime * .9) * .0009 + sin(dot(up, vec3(-19., 41., 13.)) - uTime * .7) * .0007;
   vPos = up * (uSea + sw * smoothstep(0., .02, vDepth)); gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.); }`;
 const SEA_FS = /* glsl */ ` precision highp float; precision highp int;
-in vec3 vPos; in vec4 vA, vB; in float vDepth; out vec4 o;
+in vec3 vPos; in vec4 vA, vB, vC; in float vDepth; out vec4 o;
 ${COMMON}${NOISE}${LIGHT}
 void main(){
   vec3 up = normalize(vPos), v = normalize(uEye - vPos); float d = max(vDepth, 0.);
+#if WORLD == 2
+  float rim = smoothstep(.02, .46, vC.x); d = mix(d, .0004, rim * rim * rim); // water lies pale under and around the turf
+#endif
   float t = uTime;
   vec3 q = up * 46. + vec3(t * .22, t * .13, -t * .17), q2 = up * 120. - vec3(t * .3, -t * .24, t * .2);
   float k = .3, a0 = vnoise(q), b0 = vnoise(q2);
   vec3 g = (vec3(vnoise(q + vec3(k,0,0)), vnoise(q + vec3(0,k,0)), vnoise(q + vec3(0,0,k))) - a0) * .34 + (vec3(vnoise(q2 + vec3(k,0,0)), vnoise(q2 + vec3(0,k,0)), vnoise(q2 + vec3(0,0,k))) - b0) * .22;
   vec3 n = normalize(up - (g - up * dot(g, up)) * .55);
-  float e = dot(up, uSun), day = smoothstep(-.12, .22, e);
+  float e = height(up), day = smoothstep(-.12, .22, e);
+#if WORLD == 1
+  vec3 shallow = vec3(.42, .40, .38), mid = vec3(.13, .20, .28), deep = vec3(.045, .070, .15);
+#elif WORLD == 2
+  vec3 shallow = vec3(.30, .66, .44), mid = vec3(.035, .33, .27), deep = vec3(.012, .150, .150);
+#else
   vec3 shallow = vec3(.19, .55, .50), mid = vec3(.030, .245, .32), deep = vec3(.010, .088, .165);
+#endif
   vec3 c = mix(shallow, mid, smoothstep(.0015, .012, d)); c = mix(c, deep, smoothstep(.010, .036, d));
   c *= .9 + .2 * fbm3(up * 7. + a0 * .3);
+#if WORLD == 2
+  { float s = fbm3(up * 3.2 + vec3(vnoise(up * 6. + t * .006)) * 1.6); c = mix(c * .72, c * 1.35 + vec3(.0, .02, .015), smoothstep(.30, .68, s)); } // slow currents, light over dark
+#endif
   // plankton: milky, combed into swirls by the current
   float pk = smoothstep(.06, .55, vA.x);
-  vec3 w = up * 11. + vec3(fbm3(up * 6. + t * .01), fbm3(up * 6. + 9.), fbm3(up * 6. + 17.)) * 5.;
+  vec3 w = up * 11. + vec3(vnoise(up * 7. + t * .01), vnoise(up * 7. + 9.), vnoise(up * 7. + 17.)) * 5.;
   float swirl = smoothstep(.25, .8, fbm3(w * vec3(1., 2.2, 1.)));
   c = mix(c, mix(vec3(.16, .60, .47), vec3(.62, .86, .66), swirl), pk * (.28 + .62 * swirl));
   float sh = sunShadow(vPos, up);
-  vec3 col = c * (sunTint(e) * 1.6 * smoothstep(-.08, .25, e) * (.35 + .65 * max(dot(n, uSun), 0.)) * mix(.3, 1., sh) + mix(NIGHT * .9, vec3(.40, .50, .62), day));
+  vec3 col = c * (sunTint(e) * 1.6 * smoothstep(-.08, .25, e) * (.35 + .65 * max(dot(n, uSun), 0.)) * mix(.3, 1., sh) + mix(NIGHT * .9, NOONSKY * 1.1, day));
   float fr = .02 + .98 * pow(1. - max(dot(n, v), 0.), 5.);
   col = mix(col, skyTint(up) * mix(.35, 1., day), fr * .62);
   vec3 h = normalize(v + uSun); float nh = max(dot(n, h), 0.);
   float glint = pow(nh, 700.) * 5. * smoothstep(.3, .7, b0) + pow(nh, 90.) * .3 * smoothstep(.25, .75, a0);
   col += sunTint(e) * glint * sh * smoothstep(-.02, .2, e);
   // foam: a lace edge and two swells coming in
-  float fn = vnoise(up * 210. + t * .12), wave = d * 560. + t * .55 + fbm3(up * 26.) * 5.;
+  float fn = vnoise(up * 210. + t * .12), wave = d * 560. + t * .55 + vnoise(up * 30.) * 5.;
   float lace = smoothstep(.0052, .0006, d + (fn - .5) * .0042);
   float roll = smoothstep(.86, .98, sin(wave)) * smoothstep(.018, .002, d) * smoothstep(.3, .62, fn);
   float foam = clamp(lace + roll * .85, 0., 1.);
-  col = mix(col, vec3(.88, .87, .83) * (sunTint(e) * .95 * smoothstep(-.06, .2, e) * mix(.4, 1., sh) + mix(NIGHT, vec3(.42, .5, .6), day)), foam * .9);
+  col = mix(col, vec3(.88, .87, .83) * (sunTint(e) * .95 * smoothstep(-.06, .2, e) * mix(.4, 1., sh) + mix(NIGHT, NOONSKY * 1.1, day)), foam * .9);
   // the bloom glows where the night sea is stirred
   float night = 1. - smoothstep(-.25, .02, e);
   col += night * pk * vec3(.06, .75, .85) * (.25 + 1.5 * smoothstep(.55, .85, b0) * swirl + 1.6 * foam);
@@ -128,8 +146,8 @@ void main(){ vec4 A = mixA(); vB = mixB(); vec3 up = normalize(position); float 
 const ICE_FS = /* glsl */ ` precision highp float; precision highp int;
 in vec3 vPos, vN; in float vI, vH, vLand; in vec4 vB; out vec4 o;
 ${COMMON}${NOISE}${LIGHT}
-vec2 crack(vec3 x){ vec3 p = floor(x), f = fract(x); float a = 9., b = 9.;
-  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec3 g = vec3(i, j, k); vec3 r = g + h33(p + g) - f; float d = dot(r, r); if (d < a) { b = a; a = d; } else if (d < b) b = d; }
+vec2 crack(vec3 x){ vec3 p = floor(x - .5), f = x - p; float a = 9., b = 9.;
+  for (int k = 0; k < 2; k++) for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) { vec3 g = vec3(i, j, k); vec3 r = g + h33(p + g) - f; float d = dot(r, r); if (d < a) { b = a; a = d; } else if (d < b) b = d; }
   return vec2(sqrt(a), sqrt(b)); }
 void main(){
   if (vH < .0004) discard;
@@ -143,6 +161,9 @@ void main(){
   col = mix(col, vec3(.70, .86, .92), smoothstep(.34, .16, vI) * .5);
   vec3 L = lit(col, n, up, vPos, 1., .7);
   L += blue * wall * .22 * dayAt(up);
+#if WORLD == 1
+  { float a = height(up); L += vec3(.10, .55, .42) * smoothstep(-.25, -.6, a) * smoothstep(.45, .8, fbm3(up * vec3(5., 2., 5.) + vec3(uTime * .03, 0., uTime * .02))) * .28; } // aurora on the ice
+#endif
   vec3 h = normalize(normalize(uEye - vPos) + uSun); vec3 sp = normalize(up + (h33(floor(up * 900.)) - .5) * .9);
   L += vec3(1., .97, .9) * pow(max(dot(sp, h), 0.), 260.) * 5. * sunShadow(vPos, n) * dayAt(up);
   o = vec4(air(L, vPos), 1.);
@@ -154,13 +175,47 @@ in vec3 vPos; out vec4 o; ${COMMON}${NOISE}${LIGHT}
 void main(){ // light gathered along the ray through a thin shell
   vec3 d = normalize(vPos - uEye); float b = dot(uEye, d), m = sqrt(max(dot(uEye, uEye) - b * b, 0.));
   vec3 up = normalize(uEye - b * d); float h = m - 1.;
-  float a = exp(-max(h, 0.) * 21.) * smoothstep(.2, .05, h);
-  vec3 c = skyTint(normalize(up + uSun * .1)); float e = dot(up, uSun);
-  c = mix(c, vec3(1.08, 1.02, .93), smoothstep(.1, .9, e) * .6);
-  o = vec4(c, a * mix(.42, .78, smoothstep(-.3, .4, e)) * (1. - uNear));
+  float a = exp(-max(h, 0.) * 19.) * smoothstep(.2, .04, h), e = height(up);
+  vec3 c = mix(skyTint(normalize(up + uSun * .1)), texture(uBack, gl_FragCoord.xy * uPixel).rgb, .25);
+  c = mix(c, sunTint(1.) * .86, smoothstep(.1, .9, e) * .5);
+  o = vec4(c, a * mix(.62, .80, smoothstep(-.3, .4, e)) * (1. - uNear));
 }`;
 
-export function makePlanet({ ground, scene, shadowScene, uniforms }) {
+// Turf afloat: a mat with a crumbling edge and roots hanging in the water.
+const TURF_VS = HEAD + COMMON + FIELDS + NOISE + /* glsl */ `
+uniform float uSea; out vec3 vPos, vN, vTint; out vec4 vA, vB; out float vM;
+#ifdef DEPTH
+uniform mat4 uShadowM;
+#endif
+float turf(float m){ return uSea - .004 + .021 * smoothstep(.4, .62, m) + .006 * smoothstep(.6, 1.05, m); }
+void main(){ vA = mixA(); vB = mixB(); vTint = bloomTint(); vec3 up = normalize(position);
+  float m = mixC().x + (vnoise(up * 24.) - .5) * .30 + (vnoise(up * 62.) - .5) * .20; vM = m;
+  float r = m > .3 ? turf(m) + (vnoise(up * 70.) - .5) * .003 * smoothstep(.55, .8, m) : .93;
+  vPos = up * r; vN = up;
+#ifdef DEPTH
+  gl_Position = uShadowM * vec4(vPos, 1.);
+#else
+  gl_Position = projectionMatrix * viewMatrix * vec4(vPos, 1.);
+#endif
+}`;
+const TURF_FS = /* glsl */ ` precision highp float; precision highp int;
+in vec3 vPos, vN, vTint; in vec4 vA, vB; in float vM; out vec4 o; uniform float uSea;
+${COMMON}${NOISE}${LIGHT}
+void main(){
+  if (vM < .36) discard;
+  vec3 up = normalize(vPos), fn = normalize(cross(dFdx(vPos), dFdy(vPos))); if (dot(fn, uEye - vPos) < 0.) fn = -fn;
+  float side = smoothstep(.86, .5, dot(fn, up)), alt = length(vPos) - uSea, g1 = fbm3(up * 34.), g2 = vnoise(up * 190.);
+  vec3 q = up * 95.; float b0 = vnoise(q), k = .45; vec3 grad = vec3(vnoise(q + vec3(k,0,0)), vnoise(q + vec3(0,k,0)), vnoise(q + vec3(0,0,k))) - b0;
+  vec3 n = normalize(mix(up, fn, .35 + .5 * side) - (grad - up * dot(grad, up)) * .4);
+  vec3 moss = mix(vec3(.14, .30, .07), vec3(.33, .43, .11), g1), wet = mix(vec3(.20, .22, .09), vec3(.30, .30, .13), g2), peat = mix(vec3(.13, .085, .05), vec3(.26, .17, .09), vnoise(vec3(up * 90.) + alt * 300.));
+  vec3 c = mix(wet, moss, smoothstep(.50, .66, vM + (g1 - .5) * .1)); c = mix(c, vTint * .5, vA.x * .25); c = mix(c, vec3(.30, .30, .20), smoothstep(6., -6., vB.x) * .7);
+  c = mix(c * (.8 + .4 * g2), peat, side); c = mix(c, vec3(.80, .85, .90), smoothstep(.03, .16, vA.z) * (1. - side));
+  vec3 col = lit(c, n, up, vPos, mix(1., .8, vA.x), 0.);
+  float f = clamp(vB.z, 0., 1.); col = mix(col * (1. - .55 * f), vec3(1.9, .42, .04), f * smoothstep(.42, .75, vnoise(up * 110. + vec3(0., uTime * 1.6, 0.))));
+  o = vec4(air(col, vPos), 1.);
+}`;
+
+export function makePlanet({ ground, scene, shadowScene, uniforms, defines }) {
   const geo = new THREE.BufferGeometry();
   const attr = (a, n, dyn) => { const b = new THREE.BufferAttribute(a, n); if (dyn) b.setUsage(THREE.DynamicDrawUsage); return b; };
   geo.setAttribute('position', attr(ground.position, 3, true)); geo.setAttribute('normal', attr(ground.normal, 3, true));
@@ -173,11 +228,12 @@ export function makePlanet({ ground, scene, shadowScene, uniforms }) {
   seaGeo.setIndex(new THREE.BufferAttribute(Uint32Array.from(wet), 1));
 
   const sites = Array.from({ length: 9 }, () => new THREE.Vector4());
-  const mat = (vs, fs, extra = {}) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: vs, fragmentShader: fs, uniforms, ...extra });
+  const mat = (vs, fs, extra = {}) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, defines, vertexShader: vs, fragmentShader: fs, uniforms, ...extra });
   const add = (g, m, order, s = scene) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.renderOrder = order; s.add(o); return o; };
-  const landMat = mat(LAND_VS, LAND_FS, { uniforms: { ...uniforms, uSites: { value: sites }, uAmp: { value: ground.amp } } });
-  add(geo, landMat, 3);
-  add(geo, mat(ICE_VS, ICE_FS), 4);
+  const landMat = mat(LAND_VS, LAND_FS, { uniforms: { ...uniforms, uSites: { value: sites }, uAmp: { value: ground.raft ? new Float32Array(9) : ground.amp } } });
+  add(geo, landMat, 4);
+  add(geo, mat(ICE_VS, ICE_FS), 3); // before the land it hides
+  if (ground.raft) { add(geo, mat(TURF_VS, TURF_FS), 2); add(geo, mat(TURF_VS, DEPTH_FS, { defines: { ...defines, DEPTH: 1 } }), 0, shadowScene); }
   add(seaGeo, mat(SEA_VS, SEA_FS, { transparent: true, depthWrite: true }), 5);
   add(new THREE.IcosahedronGeometry(1, 5), mat(AIR_VS, AIR_FS, { transparent: true, side: THREE.BackSide, depthWrite: false }), 6);
   const landD = mat(`precision highp float; in vec3 position; uniform mat4 uShadowM; void main(){ gl_Position = uShadowM * vec4(position, 1.); }`, DEPTH_FS, { side: THREE.DoubleSide });

@@ -4,11 +4,14 @@ import { makeRng } from '../../shared/rng.js';
 export const W = 18, D = 13;          // pond box; act() takes 0..1 of it
 export const NIGHT = 360;             // one dusk-to-dusk
 export const MOON = 29;               // nights per moon
+export const YEAR = 12;               // nights per year: each is a month
 const TPS = 4, DT = 1 / TPS;
 const MAX = 256, SP = 14, PADS = 44;
 const GX = 6, GY = 4, CELLS = GX * GY;
 const LEAVES = 21;                    // pages in the songbook
 const RING = 2.1;                     // m/s, speed of a pebble's ring
+const ALARM = 7;                      // m/s, speed of a fright
+const CLOSE = 3.6;                    // m, nearer than this even those who answer sing along
 const STONE = 11;                     // m, how far it carries
 
 export const TOOLS = [
@@ -23,21 +26,33 @@ export const TOOLS = [
   { id: 'owl', label: 'Owl post', learn: 6000, use: 120 },
   { id: 'rain', label: 'Rain charm', learn: 8200, use: 150 },
   { id: 'spawn', label: 'Far spawn', learn: 10500, use: 260 },
+  { id: 'boat', label: 'Paper boat', learn: 14000 },
 ];
+export const RECALL = 900, VOYAGE = 4000;   // dew: singing a leaf back; founding a new water
 const TOOL = Object.fromEntries(TOOLS.map((t) => [t.id, t]));
 
 export const meta = {
   id: 'nocturne', title: 'Nocturne', tagline: 'A pond at night that writes its own music.',
   ticksPerSecond: TPS, warmup: 1800, botEvery: 5, offlineCap: 12 * 3600, cycle: NIGHT,
   vitals: {
-    frogs: { lo: 25, hi: 235, desc: 'frogs in the pond' },
-    voices: { lo: 0.95, hi: 13, desc: 'effective number of kinds singing' },
-    insects: { lo: 0.09, hi: 1.8, desc: 'food in the air' },
-    bats: { lo: 0.1, hi: 9, desc: 'bats hunting' },
-    unison: { lo: -0.7, hi: 0.95, desc: 'how much neighbours of a kind call together' },
-    clarity: { lo: 0.2, hi: 0.98, desc: 'how much of a call is not masked' },
-    tadpoles: { lo: 0, hi: 1100, desc: 'tadpoles in the water' },
-    fat: { lo: 0.25, hi: 0.78, desc: 'mean energy reserve' },
+    frogs: { lo: 18, hi: 195, desc: 'frogs in the water' },
+    kinds: { lo: 1.6, hi: 13.8, desc: 'effective number of kinds living here' },
+    rests: { lo: 0.025, hi: 0.95, desc: 'share of the dark with five voices or fewer, over the last nights' },
+    insects: { lo: 0.1, hi: 1.7, desc: 'food in the air' },
+    bats: { lo: 0.25, hi: 9, desc: 'hunters' },
+    accord: { lo: 0.12, hi: 0.8, desc: 'how far the leading choir is from chance: in step, in turns or in waves' },
+    clarity: { lo: 0.36, hi: 0.975, desc: 'how much of a call is not masked' },
+    tadpoles: { lo: 35, hi: 480, desc: 'tadpoles in the water, over the last night' },
+  },
+  worlds: {
+    tarn: {
+      title: 'The tarn', desc: 'A lake under a glacier. Ice comes and goes with the seasons, floes carry the singers about, the northern lights silence everyone.',
+      vitals: { frogs: { lo: 12, hi: 125 }, kinds: { lo: 1.4, hi: 13.5 }, rests: { lo: 0.1, hi: 0.96 }, bats: { lo: 0.2, hi: 5.5, desc: 'hunters: one white owl' }, accord: { lo: 0.1, hi: 0.92 }, clarity: { lo: 0.26, hi: 0.96 }, tadpoles: { lo: 20, hi: 400 } },
+    },
+    cave: {
+      title: 'The cave', desc: 'No moon and no weather. The far wall repeats everything after two seconds, bats feed the pool once a day, blind hunters listen.',
+      vitals: { frogs: { lo: 28, hi: 200 }, rests: { lo: 0.015, hi: 0.75 }, insects: { lo: 0.15, hi: 1.4 }, bats: { lo: 0.6, hi: 8, desc: 'hunters: olms under the water' }, accord: { lo: 0.05, hi: 0.75 }, clarity: { lo: 0.26, hi: 0.93 }, tadpoles: { lo: 60, hi: 620 } },
+    },
   },
   forces: {
     listening: 'frogs shift their beat to the voices they hear',
@@ -47,7 +62,7 @@ export const meta = {
     choice: 'females pick the loud, clear and distinct',
     crowding: 'tadpoles starve each other',
     mould: 'a common kind sickens',
-    weather: 'warm nights run fast, cold ones slow',
+    weather: 'warmth sets the pace and who sings, rain brings the females to the water',
   },
   shocks: {
     frost: 'a hard frost kills half the frogs and nearly all insects',
@@ -57,20 +72,52 @@ export const meta = {
 };
 
 const fr = Math.fround;
+// Angles here are in turns.
+const SINE = Float64Array.from({ length: 4096 }, (_, i) => Math.sin((i + 0.5) / 4096 * 2 * Math.PI));
+const sin1 = (u) => SINE[Math.floor(u * 4096) & 4095], cos1 = (u) => SINE[Math.floor(u * 4096 + 1024) & 4095];
 const PAD = ['id', 'x', 'y', 'full', 'r', 'age', 'life', 'turn', 'bud'];
 const froze = (o) => { for (const k in o) o[k] = fr(o[k]); return o; };
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+const mix = (a, b, t) => a + (b - a) * t;
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 // Signed distance to the bank, roughly in metres; positive over water. Wider at the far side, like the view.
-export function shore(x, y) {
+const oval = (u, v, p) => Math.pow(Math.pow(Math.abs(u), p) + Math.pow(Math.abs(v), p), 1 / p);
+function pondShore(x, y) {
   const v = (y - 6.3) / 6.1;
   const half = 7.1 + 1.55 * v + 0.55 * Math.sin(y * 0.9 + 1) ;
   const u = (x - 9 - 0.5 * Math.sin(y * 0.55)) / half;
-  const r = Math.pow(Math.pow(Math.abs(u), 2.6) + Math.pow(Math.abs(v), 2.6), 1 / 2.6);
-  const near = Math.min(half, 6.1);
-  return (1 - r) * near + 0.22 * Math.sin(x * 1.7 + y * 0.6) + 0.12 * Math.sin(x * 3.1 - y * 2.3);
+  return (1 - oval(u, v, 2.6)) * Math.min(half, 6.1) + 0.22 * Math.sin(x * 1.7 + y * 0.6) + 0.12 * Math.sin(x * 3.1 - y * 2.3);
 }
+function tarnShore(x, y) {
+  const v = (y - 6.4) / 6.3, half = 7.6 + 1.2 * v + 0.3 * Math.sin(y * 1.3 + 2), u = (x - 9.2 + 0.4 * Math.sin(y * 0.7)) / half;
+  return (1 - oval(u, v, 2.1)) * 6.2 + 0.24 * Math.sin(x * 1.1 - y * 0.9) + 0.15 * Math.sin(x * 2.7 + y * 1.9);
+}
+export const PILLARS = [[4.6, 8.7, 0.62], [13.4, 7.3, 0.72], [8.3, 11.3, 0.5]];
+function caveShore(x, y) {
+  const v = (y - 6.4) / 6.4, half = 6.9 + 1.3 * v + 0.7 * Math.sin(y * 0.8 + 0.4), u = (x - 9 + 0.7 * Math.sin(y * 0.6 + 1)) / half;
+  let d = (1 - oval(u, v, 2.3)) * 6.2 + 0.3 * Math.sin(x * 0.9 + y * 1.1) + 0.14 * Math.sin(x * 2.9 - y * 1.7);
+  for (const [cx, cy, r] of PILLARS) d = Math.min(d, Math.hypot(x - cx, y - cy) - r);
+  return d;
+}
+
+// The same law under other conditions.
+// temp: mean, weather, year and night swing; like: the warmth a kind may prefer; bug: where insects thrive
+const LANDS = {
+  home: {
+    shore: pondShore, temp: 17.5, warm: 2.6, year: 3, swing: 5, like: [10.5, 13], bug: [7, 23], carry: 1, life: 1, algae: 1.15,
+    pitch: [0.15, 2.85], troop: [11, 6], come: 0.05, sick: 34, seed: [[36, 0.55], [30, 1.45], [24, 2.35]], root: 3.3, pads: 26, heron: 1, prey: 0.0041,
+  },
+  tarn: {
+    shore: tarnShore, temp: 5, warm: 1.8, year: 2.2, swing: 6.5, like: [-1, 10], bug: [-6, 14], carry: 1.9, life: 1.9, algae: 0.8,
+    pitch: [0.02, 1.35], troop: [8, 4], come: 0.036, sick: 38, seed: [[16, 0.2], [13, 0.7], [11, 1.2]], root: 9, pads: 13, floes: 1, ice: 3.0, prey: 0.0036,
+  },
+  cave: {
+    shore: caveShore, temp: 12, warm: 0.7, year: 0, swing: 1, like: [9.5, 5], bug: [0, 13], carry: 1.25, life: 1.3, algae: 0.95,
+    pitch: [0.5, 2.85], troop: [9, 5], come: 0.025, sick: 56, seed: [[22, 0.8], [18, 1.6], [16, 2.4]], root: 9, pads: 0, stones: 13, echo: 1.9, prey: 0.0036,
+  },
+};
+export const shoreOf = (world) => (LANDS[world] ?? LANDS.home).shore;
 
 // Hour of the cycle, 0..1: dusk, night, blue dawn, morning.
 export const DUSK = 0.1, DAWN = 0.76, DAY = 0.88;
@@ -79,13 +126,13 @@ export function darkness(tau) {
 }
 
 const FIELDS = ['x', 'y', 'sex', 'sp', 'pad', 'phase', 'fat', 'tire', 'age', 'life', 'hush', 'on', 'pitch', 'rate', 'listen', 'loud', 'notes', 'timb', 'pref', 'warm',
-  'clar', 'cover', 'mask', 'cov', 'near', 'usual', 'kin', 'last', 'busy', 'goal', 'hab', 'uid'];
+  'clar', 'cover', 'mask', 'cov', 'near', 'usual', 'kin', 'last', 'busy', 'goal', 'hab', 'uid', 'over'];
 const GENES = ['pitch', 'rate', 'listen', 'loud', 'notes', 'timb', 'pref', 'warm'];
-const MUT = { pitch: 0.05, rate: 0.03, listen: 0.2, loud: 0.05, notes: 0.28, timb: 0.05, pref: 0.05, warm: 0.05 };
+const MUT = { pitch: 0.05, rate: 0.03, listen: 0.07, loud: 0.05, notes: 0.28, timb: 0.05, pref: 0.05, warm: 0.05 };
 const LIM = { pitch: [0, 3], rate: [0.35, 1.15], listen: [-1, 1], loud: [0.1, 1], notes: [1, 6], timb: [0, 1], pref: [0, 3], warm: [0, 1] };
 const NF = FIELDS.length;
 const MALE = FIELDS.filter((k) => !['sex', 'busy', 'goal'].includes(k));
-const FEMALE = FIELDS.filter((k) => !['sex', 'phase', 'tire', 'on', 'clar', 'cover', 'mask', 'cov', 'near', 'usual', 'kin', 'last'].includes(k));
+const FEMALE = FIELDS.filter((k) => !['sex', 'phase', 'tire', 'on', 'clar', 'cover', 'mask', 'cov', 'near', 'usual', 'kin', 'last', 'over'].includes(k));
 
 // Floats as 15 bits per character: local storage counts characters, and none of these need escaping.
 function pack(arr) {
@@ -114,7 +161,7 @@ const slotsIn = (str) => Array.from(str, (c) => c.charCodeAt(0) - 0x800);
 
 // Lists of like objects, without repeating their keys.
 const ROWS = {
-  kinds: ['id', 'name', 'hue', 'shape', 'born', 'from', 'mould', 'peak'],
+  kinds: ['id', 'name', 'hue', 'shape', 'born', 'from', 'mould', 'peak', 'pitch'],
   reeds: ['x', 'y', 'r', 'g', 'age', 'life'],
   book: ['n', 'f', 't', 'q', 'x', 'by', 's', 'w', 'kept'],
 };
@@ -138,28 +185,27 @@ export const readScore = (str) => {
 
 export const FORMS = ['unison', 'antiphon', 'wave', 'chimera', 'duet', 'thicket'];
 
-export function createSim({ seed = 1, ablate = [] } = {}) {
-  const rng = makeRng(seed);
-  const s = {
-    v: 1, seed, ablate, tick: Math.round(0.115 * NIGHT * TPS), uid: 1, past: 0,
-    warm: 0.3, season: rng.gauss() * 0.4, wet: -0.2, wind: -0.6, raining: 0, moon0: 12,
-    food: Array.from({ length: CELLS }, () => 0.7), algae: 0.42, bats: 2, heronMem: 0.4, heron: null,
-    kinds: Array(SP).fill(null), clutches: [], pads: [], reeds: [], lanterns: [], bamboo: null, crickets: null, koi: [], owl: null, rings: [],
-    dew: 0, score: 0, owned: [], learned: {}, book: [], found: 0, seen: '', notes: [], form: '', formT: 0, formDone: 0,
-    uni: 0.2, sung: 2.5, clr: 0.75, busyEma: 0, rnow: 0, callers: 0, lastSplit: 0,
-  };
-  const f = new Float32Array(MAX * NF);
-  const api = build(s, f, rng);
-  api._seedPond();
+const fresh = (seed, ablate, world, rng) => ({
+  v: 2, seed, ablate, world, tick: Math.round(0.115 * NIGHT * TPS), uid: 1, past: 0, year0: 0.6,
+  warm: 0.3, wet: -0.2, wind: -0.6, blow: rng.next() * 6.283, raining: 0, moon0: 12, ice: 0.25, charge: 0.6, storm: 0, glow: 0, guano: 0.6, worms: 0.5, echo: [],
+  food: Array.from({ length: CELLS }, () => 0.7), algae: 0.42, bats: 1.6, heronMem: 0.4, heron: null,
+  kinds: Array(SP).fill(null), clutches: [], pads: [], reeds: [], lanterns: [], bamboo: null, crickets: null, koi: [], owl: null, rings: [],
+  dew: 0, score: 0, owned: [], learned: {}, book: [], found: 0, seen: '', notes: [], form: '', formT: 0, formDone: 0,
+  uni: 0.2, acc: 0.4, rest: 0.35, sung: 2.5, clr: 0.75, busyEma: 0, rnow: 0, callers: 0, lastSplit: 0, young: 220,
+});
+const POSSESSIONS = ['dew', 'score', 'owned', 'learned', 'book', 'found', 'seen'];
+
+function found(seed, ablate, world, leaf) {
+  const rng = makeRng(seed), s = fresh(seed, ablate, world, rng), api = build(s, new Float32Array(MAX * NF), rng);
+  api._seedPond(leaf);
   return api;
 }
-
-export function loadSim(str) {
-  const o = JSON.parse(str);
-  const f = new Float32Array(MAX * NF);
+function wake(str) {
+  const o = JSON.parse(str), f = new Float32Array(MAX * NF);
+  // Later columns are appended, so an older, shorter row still fits.
   [[slotsIn(o.m), MALE, o.mf], [slotsIn(o.w), FEMALE, o.wf]].forEach(([slots, keys, str]) => {
-    const q = unpack(str);
-    slots.forEach((slot, k) => keys.forEach((key, j) => { f[slot * NF + FIELDS.indexOf(key)] = q[k * keys.length + j]; }));
+    const q = unpack(str), cols = slots.length ? Math.min(keys.length, Math.round(q.length / slots.length)) : 0;
+    slots.forEach((slot, k) => { for (let j = 0; j < cols; j++) f[slot * NF + FIELDS.indexOf(keys[j])] = q[k * cols + j]; });
     slots.forEach((slot) => { if (keys === MALE) f[slot * NF + FIELDS.indexOf('goal')] = -1; else f[slot * NF + FIELDS.indexOf('sex')] = 1; });
   });
   const food = Array.from(unpack(o.s.food));
@@ -168,40 +214,79 @@ export function loadSim(str) {
   for (let i = 0; i < c.length; i += n) clutches.push(c.slice(i, i + n));
   const pads = [], q = unpack(o.s.pads);
   for (let i = 0; i < q.length; i += PAD.length) pads.push(Object.fromEntries(PAD.map((k, j) => [k, q[i + j]])));
-  return build({ ...o.s, ...rowsIn(o.s), food, clutches, pads, notes: Array.from(unpack(o.s.notes)) }, f, makeRng(o.rng));
+  const base = o.s.v === 2 ? {} : fresh(o.s.seed, o.s.ablate, 'home', makeRng(1));
+  return build({ ...base, ...o.s, ...rowsIn(o.s), v: 2, food, clutches, pads, notes: Array.from(unpack(o.s.notes)) }, f, makeRng(o.rng));
+}
+
+// One water is awake at a time; the others wait as they were left.
+export function createSim({ seed = 1, ablate = [], world = 'home' } = {}) {
+  return shell(found(seed, ablate, LANDS[world] ? world : 'home'), {});
+}
+export function loadSim(str) {
+  const o = JSON.parse(str);
+  return o.here ? shell(wake(o.here), o.rest) : shell(wake(str), {});
+}
+function shell(first, rest) {
+  let cur = first;
+  function travel(to, n, anew) {
+    const was = cur.s, leaf = was.book.find((b) => b.n === n), known = rest[to] && !anew;
+    if (!LANDS[to] || (to === was.world && !anew) || !was.owned.includes('boat') || (!known && was.dew < VOYAGE)) return false;
+    if (!known) was.dew -= VOYAGE;
+    const night = cur.env.night + 1, voyage = (was.voyage ?? 0) + 1;
+    if (to !== was.world) rest[was.world] = cur.save();
+    cur = known ? wake(rest[to]) : found((was.seed * 31 + voyage * 7919) % 2147483647, was.ablate, to, leaf);
+    delete rest[to];
+    for (const k of POSSESSIONS) cur.s[k] = was[k];
+    cur.s.voyage = voyage;
+    cur._arrive(night);
+    return true;
+  }
+  const api = {
+    W, D,
+    get f() { return cur.f; }, get env() { return cur.env; }, get s() { return cur.s; }, get food() { return cur.food; }, get land() { return cur.land; },
+    shore: (x, y) => cur.shore(x, y), get waters() { return [cur.s.world, ...Object.keys(rest)]; },
+    act(id, args) { return id === 'travel' ? travel(args?.world, args?.leaf, args?.anew) : cur.act(id, args); },
+    save: () => JSON.stringify({ here: cur.save(), rest }),
+  };
+  for (const k of ['tick', 'metrics', 'drainEvents', 'actions', 'shock', 'room', 'hears', 'progress', 'hold']) api[k] = (...a) => cur[k](...a);
+  return api;
 }
 
 function build(s, f, rng) {
   const A = {};                       // column views, one per field
+  const LAND = LANDS[s.world], shore = LAND.shore;
   FIELDS.forEach((k) => { A[k] = new Float32Array(MAX); });
   for (let i = 0; i < MAX; i++) FIELDS.forEach((k, j) => { A[k][i] = f[i * NF + j]; });
-  const { x, y, sex, sp, pad, phase, fat, tire, age, life, hush, on, pitch, rate, listen, loud, notes, timb, pref, warm, clar, cover, mask, cov, near, usual, kin, last, busy, goal, hab, uid } = A;
+  const { x, y, sex, sp, pad, phase, fat, tire, age, life, hush, on, pitch, rate, listen, loud, notes, timb, pref, warm, clar, cover, mask, cov, near, usual, kin, last, busy, goal, hab, uid, over } = A;
   const off = (k) => s.ablate.includes(k);
   const noListen = off('listening'), noMask = off('masking'), noBats = off('bats'), noHunger = off('hunger'), noChoice = off('choice'), noCrowd = off('crowding'), noMould = off('mould'), noWeather = off('weather');
   let events = [];
   const emit = (type, o = {}) => { events.push({ type, ...o }); if (events.length > 400) events.splice(0, 200); };
   const callers = new Int16Array(MAX), males = new Int16Array(MAX);
   let nc = 0, nm = 0;
-  const count = new Int32Array(SP);
+  const count = new Int32Array(SP), slow = new Float32Array(SP);
+  const paces = () => s.kinds.forEach((q, k) => { slow[k] = q ? 0.02 + 0.055 * ((q.shape * 7.3) % 1) : 0; });      // some kinds answer at once, some a breath late
   const now = () => s.tick * DT;
   const food = Float32Array.from(s.food);
   const kernel = (dp) => { const q = dp * 2.9; return 1 / (1 + q * q * q * q); };
-  const reach = (p) => 4.4 - 0.65 * p;
+  const reach = (p) => LAND.carry * (4.4 - 0.65 * p);
   const voice = (i) => loud[i] * (pad[i] >= 0 ? 1.1 : 0.68);        // a pad is a stage
 
-  const env = { tau: 0, dark: 0, temp: 17, tempo: 1, night: 0, moon: 0, moonlight: 0, humid: 0, wind: 0, hear: 1 };
+  const env = { tau: 0, dark: 0, temp: 17, tempo: 1, night: 0, year: 0, moon: 0, moonlight: 0, humid: 0, wind: 0, hear: 1 };
   function readEnv() {
     const t = Math.floor(now());
     env.tau = (t % NIGHT) / NIGHT;
     env.night = Math.floor(t / NIGHT) + s.past;
-    env.dark = darkness(env.tau);
+    env.dark = LAND.echo ? 1 - 0.35 * (1 - darkness(env.tau)) : darkness(env.tau);
+    env.year = ((env.night + env.tau + s.year0) % YEAR) / YEAR;               // 0 early summer, 0.5 late autumn
     env.moon = ((env.night + s.moon0) % MOON) / MOON;           // 0 new, 0.5 full
     env.moonlight = (0.5 - 0.5 * Math.cos(env.moon * 2 * Math.PI)) * env.dark * (s.raining ? 0.25 : 1);
-    env.temp = 17 + (noWeather ? 0 : 3.6 * s.warm + 1.6 * s.season) + 1.5 - 3 * smooth(DUSK, DAWN, env.tau);
+    env.temp = LAND.temp + (noWeather ? 0 : LAND.warm * s.warm) + LAND.year * Math.cos(6.2831853 * (env.year - 0.08)) + LAND.swing * (0.5 - smooth(DUSK, DAWN, env.tau));
     env.tempo = Math.exp(0.045 * (env.temp - 17));
-    env.wind = noWeather ? 0.35 : smooth(-0.5, 0.9, s.wind);
-    env.hear = 1.35 - 1.35 * env.wind - (s.raining ? 0.35 : 0);          // wind and rain drown the beat
-    env.humid = noWeather ? 0 : clamp(0.5 + 0.35 * s.wet, 0, 1.3);
+    env.wind = noWeather ? 0.35 : smooth(-0.3, 1.6, s.wind) * (LAND.echo ? 0.15 : 1);
+    // Wind and rain drown the beat, and a chorus long in step grows deaf to itself.
+    env.hear = (1.35 - 1.35 * env.wind - (s.raining && !LAND.echo ? 0.35 : 0)) * (1.65 - 1.6 * s.acc);
+    env.humid = noWeather ? 0 : Math.min(1.3, 0.5 * Math.exp(0.55 * s.wet));
   }
 
   const cellOf = (px, py) => clamp((px / W * GX) | 0, 0, GX - 1) + GX * clamp((py / D * GY) | 0, 0, GY - 1);
@@ -216,31 +301,35 @@ function build(s, f, rng) {
     return Math.min(1, k);
   };
 
+  const rim = () => (LAND.ice ? LAND.ice * s.ice : 0);                        // ice grows out from the bank
+
   // ---- frogs
   function freeSlot() { for (let i = 0; i < MAX; i++) if (!uid[i]) return i; return -1; }
+  const about = new Int16Array(MAX);
   function perch(i, tx, ty, spread) {
     // Look at a few places to sit: company is good, a crowd is not, reeds are safe.
     let best = -1e9, bx = x[i], by = y[i], bp = -1;
-    const night = env.dark > 0.3;
+    const night = env.dark > 0.3, far = (spread * 2.2 + 3.5) ** 2;
+    let m = 0;
+    for (let j = 0; j < MAX; j++) if (uid[j] && j !== i && (x[j] - tx) ** 2 + (y[j] - ty) ** 2 < far) about[m++] = j;
     for (let k = 0; k < 8; k++) {
       let px, py, p = -1;
-      if (s.pads.length && rng.chance(night ? 0.7 : 0.15)) {
+      if (s.pads.length && rng.chance(sex[i] ? 0.06 : night ? 0.72 : 0.15)) {
         p = rng.int(s.pads.length);
         const q = s.pads[p], a = rng.next() * 6.283, r = q.r * 0.75 * Math.sqrt(rng.next());
         px = q.x + Math.cos(a) * r; py = q.y + Math.sin(a) * r;
         if (Math.hypot(px - tx, py - ty) > spread * 2.2) continue;
       } else {
         px = tx + rng.gauss() * spread; py = ty + rng.gauss() * spread;
-        const d = shore(px, py);
-        if (d < 0.1 || (d > 1.5 && rng.chance(0.8))) continue;
+        const d = shore(px, py) - rim();
+        if (d < 0.1 || (d > (sex[i] ? 1.1 : 1.7) && rng.chance(sex[i] ? 0.97 : 0.8))) continue;
       }
       let u = -0.08 * Math.hypot(px - x[i], py - y[i]) + 0.5 * rng.next() + (night ? 0.35 : 1.6) * shelterAt(px, py) + (fat[i] < 0.5 ? 0.8 : 0.2) * food[cellOf(px, py)];
-      for (let j = 0; j < MAX; j++) {
-        if (!uid[j] || j === i) continue;
-        const d2 = (x[j] - px) ** 2 + (y[j] - py) ** 2;
-        if (d2 < 0.36) u -= 2.5;
-        else if (d2 < 1.4) u -= 0.35;
-        else if (d2 < 12 && sp[j] === sp[i]) u += 0.05;
+      for (let q = 0; q < m; q++) {
+        const j = about[q], d2 = (x[j] - px) ** 2 + (y[j] - py) ** 2;
+        if (d2 < 0.5) u -= 3;
+        else if (d2 < 1.6) u -= 0.5;
+        else if (d2 < 12 && sp[j] === sp[i]) u += 0.07;
       }
       if (u > best) { best = u; bx = px; by = py; bp = p; }
     }
@@ -255,26 +344,35 @@ function build(s, f, rng) {
     x[i] = px; y[i] = py; pad[i] = -1; goal[i] = -1;
     GENES.forEach((g, k) => { A[g][i] = genes[k]; });
     phase[i] = rng.next(); fat[i] = opts.fat ?? 0.6; age[i] = opts.age ?? 0;
-    life[i] = 2.4 + 2.6 * rng.next();
+    life[i] = LAND.life * (2.4 + 2.6 * rng.next());
     if (sex[i]) phase[i] = 0; else { clar[i] = 0.75; cover[i] = 0.3; last[i] = -99; }
     perch(i, px, py, opts.spread ?? 2);
     return i;
   }
   function kill(i) { uid[i] = 0; on[i] = 0; }
-  function newKind(rngv, parent, name) {
+  function newKind(rngv, parent, name, look) {
     const k = s.kinds.findIndex((q) => !q);
     if (k < 0) return -1;
     let hue = 0, far = -1;                                      // a colour unlike the neighbours'
     for (let i = 0; i < 5; i++) { const h = Math.round(rngv.next() * 100) / 100, d = Math.min(1, ...s.kinds.map((q) => (q ? Math.min(Math.abs(q.hue - h), 1 - Math.abs(q.hue - h)) : 1))); if (d > far) { far = d; hue = h; } }
-    s.kinds[k] = { id: s.uid++, name: name ?? nameKind(rngv), hue, shape: Math.round(rngv.next() * 100) / 100, born: env.night, from: parent, mould: 0, peak: 0 };
+    s.kinds[k] = { id: s.uid++, name: name ?? nameKind(rngv), hue: look?.hue ?? hue, shape: Math.round((look?.shape ?? rngv.next()) * 100) / 100, born: env.night, from: parent, mould: 0, peak: 0, pitch: look?.pitch ?? 1.5 };
     return k;
+  }
+  // Of a few throws, the one least like the kinds already here.
+  function unlike(of) {
+    let best = 0, far = -1;
+    for (let i = 0; i < 4; i++) { const v = rng.next(), d = Math.min(1, ...s.kinds.map((q) => (q ? Math.abs(of(q) - v) : 1))); if (d > far) { far = d; best = v; } }
+    return best;
   }
   const child = (g, h) => GENES.map((k, j) => clamp((rng.chance(0.5) ? g[j] : h[j]) * 0.7 + (g[j] + h[j]) * 0.15 + rng.gauss() * MUT[k], LIM[k][0], LIM[k][1]));
   const genesOf = (i) => GENES.map((g) => A[g][i]);
-  function troop(n, p, edge) {
-    const k = newKind(rng, null);
+  // A kind arrives; `song` is what a leaf remembers of it.
+  function troop(n, p, edge, song) {
+    const family = song?.shape ?? unlike((q) => q.shape);
+    const k = newKind(rng, null, song?.name, { shape: family, hue: song?.hue, pitch: Math.round(p * 100) / 100 });
     if (k < 0) return -1;
-    const g = [p, 0.55 + 0.4 * rng.next(), -0.5 + 1.35 * rng.next(), 0.65 + 0.25 * rng.next(), 1.6 + 3.8 * rng.next(), rng.next(), p, 0.15 + 0.7 * rng.next()];
+    const g = [p, 0.5 + 0.4 * rng.next(), rng.chance(0.62) ? 0.45 + 0.5 * rng.next() : -0.9 + 0.7 * rng.next(), 0.65 + 0.25 * rng.next(), 1.6 + 3.8 * rng.next(), family, p, 0.15 + 0.7 * rng.next()];
+    if (song) { g[1] = song.rate; g[2] = song.listen; }
     const a = rng.next() * 6.283;
     for (let i = 0; i < n; i++) {
       const px = edge ? 9 + 7 * Math.cos(a) + rng.gauss() : rng.range(2, W - 2), py = edge ? 6.3 + 5 * Math.sin(a) + rng.gauss() : rng.range(1, D - 1);
@@ -295,8 +393,8 @@ function build(s, f, rng) {
       const dx = x[j] - xi, dy = y[j] - yi, d2 = dx * dx + dy * dy;
       if (d2 > 90) continue;
       const L = li / (1 + d2 * ri2);
-      const same = kernel(pitch[j] - pi);
-      near[j] += L * (0.2 + 0.8 * same);
+      const dp = pitch[j] - pi, same = kernel(dp);
+      if (sp[j] === sp[i]) near[j] += L; else { near[j] += 0.2 * L * same; if (!noMask) over[j] += L / (1 + 1.6 * dp * dp); }
       if (!on[j]) continue;
       const gap = tc - last[j];
       if (gap < 0.45) {
@@ -308,15 +406,17 @@ function build(s, f, rng) {
         }
       }
       if (!noListen) {
-        const hear = L * (0.12 + 0.88 * same);
-        kin[j] += 0.06 * (4 * hear);
-        const th = 6.2831853 * (phase[j] + rate[j] * env.tempo * Math.sqrt(d2) * 0.025), k = listen[j] * 4 * Math.max(0.05, env.hear) * hear / (0.6 + kin[j]);
-        phase[j] -= k > 0 ? k * Math.sin(th) : k * (0.45 * Math.sin(th) - 0.8 * Math.sin(2 * th));   // follow, or answer in the gap
+        const lead = voice(i) / (0.3 + voice(j)), hear = L * (0.08 + 0.92 * same) * Math.min(2, lead * lead);       // the loud are followed more than they follow
+        kin[j] += 0.24 * hear;
+        const th = phase[j] + rate[j] * env.tempo * Math.sqrt(d2) * (listen[j] < 0 ? 0.01 : slow[sp[j]]);
+        const k = listen[j] * 2.2 * Math.max(0.05, env.hear) * hear / (0.6 + kin[j]);
+        phase[j] -= (k < 0 && d2 < CLOSE * CLOSE ? -k : k) * sin1(th);   // follow; or sing with those close by and answer the far ones
       }
     }
     last[i] = tc;
-    if (!noHunger) fat[i] -= 0.0021 * (0.3 + 2.4 * push * push * push) * (0.7 + 0.12 * notes[i]);
-    tire[i] += 0.03 * (0.5 + push) * (0.75 + 0.08 * notes[i]);
+    if (LAND.echo) { const slot = s.tick % 16, e = s.echo; e.push(slot, sp[i], li, Math.round((tc - Math.floor(tc)) * 1000) / 1000, pi); }
+    if (!noHunger) fat[i] -= 0.0026 * (0.3 + 2.4 * push * push * push) * (0.7 + 0.12 * notes[i]);
+    tire[i] += 0.024 * (0.5 + push) * (0.75 + 0.08 * notes[i]);
     if (nc < 9 || uid[i] % (nc < 20 ? 2 : 4) === 0) {            // the scribe follows a few voices, not all
       s.notes.push(fr(tc), pi, fr(xi / W), sp[i]);
       if (s.notes.length > 224) s.notes.splice(0, 72);
@@ -325,9 +425,9 @@ function build(s, f, rng) {
   }
   let calls = 0;
 
-  function startle(i, secs) {
-    if (rng.next() < hab[i]) return false;
-    hab[i] = Math.min(0.95, hab[i] + 0.22);
+  function startle(i, secs, used = 0.22, bold = 1) {
+    if (rng.next() < hab[i] * bold) return false;
+    hab[i] = Math.min(0.95, hab[i] + used);
     hush[i] = Math.max(hush[i], now() + secs); on[i] = 0;
     return true;
   }
@@ -335,27 +435,29 @@ function build(s, f, rng) {
   function frogSecond(i) {
     const t = now(), dark = env.dark;
     const size = 1.3 - 0.2 * pitch[i];
-    age[i] += 1 / NIGHT;
+    age[i] += (1 + 0.35 * s.kinds[sp[i]].mould) / NIGHT;
     hab[i] *= 0.9965;
     if (!sex[i]) tire[i] *= 0.97;
     const c = cellOf(x[i], y[i]);
     if (!noHunger) {
       const eat = 0.0042 * (on[i] ? 0.25 : dark > 0.3 ? 1 : 0.45) * (1 - fat[i]) * food[c] / (food[c] + 0.45) * 1.6;
-      fat[i] += eat - 0.00088 * size * env.tempo;
-      food[c] -= eat * 0.34 * size;
+      fat[i] += eat - 0.00115 * size * env.tempo;
+      food[c] -= eat * 0.65 * size;
     } else fat[i] += 0.0042 * (1 - fat[i]) * food[c];
     if (fat[i] <= 0 || age[i] > life[i]) { kill(i); return; }
-    if (!sex[i]) { usual[i] += (near[i] - usual[i]) * 0.06; near[i] *= 0.75; kin[i] *= 0.94; }
+    if (!sex[i]) { usual[i] += (near[i] - usual[i]) * 0.06; near[i] *= 0.75; over[i] *= 0.75; kin[i] *= 0.94; }
     const quiet = t < hush[i];
 
     if (!sex[i]) {
       if (on[i]) {
         const lost = usual[i] > 0.8 && near[i] < 0.35 * usual[i];
-        const stop = (dark < 0.35 ? 0.3 : 0) + (tire[i] > 0.6 ? (tire[i] - 0.6) * 0.9 : 0) + (fat[i] < 0.26 ? 0.4 : 0) + (lost ? 0.22 : 0);
+        const drown = over[i] > 1.5 * near[i] + 2 ? 0.06 : 0;       // outnumbered in his own register, he gives way
+        const stop = (dark < 0.35 ? 0.3 : 0) + (tire[i] > 0.6 ? (tire[i] - 0.6) * 0.9 : 0) + (fat[i] < 0.26 ? 0.4 : 0) + (lost ? 0.22 : 0) + drown + 0.3 * smooth(0.45, 0.9, s.glow);
         if (quiet || rng.next() < stop) on[i] = 0;
-      } else if (!quiet && dark > 0.4 && age[i] > 0.25 && fat[i] > 0.42 && tire[i] < 0.34) {
+      } else if (!quiet && dark > 0.4 && age[i] > 0.25 && fat[i] > 0.42 && tire[i] < 0.4) {
         const n2 = near[i] * near[i];
-        const go = (0.008 + 0.13 * n2 / (9 + n2)) * (1.2 - tire[i] * 3) * (0.7 + 0.5 * env.humid) * (0.07 + 1.15 * Math.exp(-(((env.temp - 10.5 - 13 * warm[i]) / 3.3) ** 2)));      // each kind has its weather
+        const go = (0.013 + 0.25 * n2 / (4 + n2)) * (1.2 - tire[i] * 2.5) * (0.7 + 0.5 * env.humid) * (0.10 + 1.22 * Math.exp(-(((env.temp - LAND.like[0] - LAND.like[1] * warm[i]) / 2.7) ** 2)))      // each kind has its weather
+          / (1 + (over[i] / 4) ** 2) * (1 - 0.97 * smooth(0.25, 0.7, s.glow));                                                  // and waits for a gap in his register
         if (rng.next() < go) { on[i] = 1; phase[i] = rng.next(); }
       }
       const roam = on[i] ? 0.0015 : dark > 0.3 ? 0.012 : 0.02;
@@ -375,7 +477,7 @@ function build(s, f, rng) {
       if (!wrong || rng.chance(0.06)) s.clutches.push(Float32Array.of(sp[i], 26 * (0.6 + 0.6 * fat[i]), 0, x[i], y[i], ...g));
       return;
     }
-    if (dark > 0.6 && fat[i] > 0.55 && age[i] > 0.4 && t > busy[i] && !quiet && rng.next() < 0.05) choose(i);
+    if (dark > 0.6 && fat[i] > 0.55 && age[i] > 0.4 && t > busy[i] && !quiet && rng.next() < 0.002 + 0.066 * env.humid) choose(i);      // rain brings them down to the water
     else if (rng.next() < (dark > 0.3 ? 0.012 : 0.02)) perch(i, x[i], y[i], 2);
   }
 
@@ -392,7 +494,7 @@ function build(s, f, rng) {
       if (dp * dp < 2.5) suitors++;
       if (v > best) { best = v; pick = j; }
     }
-    if (rng.next() * (suitors * suitors + 9) > suitors * suitors) { pick = -1; busy[i] = now() + 70; }      // with few to compare she waits
+    if (rng.next() * (suitors + 1.5) > suitors) { pick = -1; busy[i] = now() + 70; }      // with few to compare she waits
     goal[i] = pick;
   }
 
@@ -401,16 +503,19 @@ function build(s, f, rng) {
     const t = now(), { dark, temp, moonlight, humid, tau } = env;
     if (!noWeather) {
       s.warm += -s.warm / 380 + rng.gauss() * Math.sqrt(2 / 380);
-      s.season += -s.season / 1500 + rng.gauss() * Math.sqrt(2 / 1500) * 0.6;
       s.wet += -s.wet / 700 + rng.gauss() * Math.sqrt(2 / 700);
       s.wind += -s.wind / 600 + rng.gauss() * Math.sqrt(2 / 600);
       const was = s.raining;
       s.raining = s.raining ? +(s.wet > 0.55) : +(s.wet > 1.25);
       if (s.raining && !was) emit('rain');
+      s.blow += rng.gauss() * 0.03;
     }
 
+    if (LAND.ice) iceAndSky();
+    if (LAND.echo) caveStep();
+
     // insects
-    const K = Math.max(0.12, 0.2 + 0.95 * smooth(7, 23, temp) + 0.5 * humid);
+    const K = Math.max(0.12, 0.2 + 0.95 * smooth(LAND.bug[0], LAND.bug[1], temp) + 0.5 * humid) * (LAND.echo ? 0.3 + 0.8 * s.guano : LAND.ice ? 1 - 0.5 * s.ice : 1);
     let mean = 0, lamp = 0;
     for (const l of s.lanterns) { l.left--; lamp += Math.min(1, l.left / 60); }
     if (s.lanterns.some((l) => l.left <= 0)) s.lanterns = s.lanterns.filter((l) => l.left > 0);
@@ -420,21 +525,22 @@ function build(s, f, rng) {
     if (lamp) { share = 0; for (let c = 0; c < CELLS; c++) share += (1 + 2.5 * lampAt(((c % GX) + 0.5) * W / GX, (((c / GX) | 0) + 0.5) * D / GY)) / CELLS; }
     for (let c = 0; c < CELLS; c++) {
       const pull = lamp ? lampAt(((c % GX) + 0.5) * W / GX, (((c / GX) | 0) + 0.5) * D / GY) : 0;
-      food[c] += food[c] * 0.021 * (1 - food[c] / K) - 0.0011 * s.bats * dark * food[c] + (mean * (1 + 2.5 * pull) / share - food[c]) * (lamp ? 0.03 : 0.012) + 0.0002;
+      food[c] += food[c] * 0.021 * (1 - food[c] / K) - (0.0011 * s.bats * dark + (LAND.echo ? 0.004 * s.worms : 0)) * food[c] + (mean * (1 + 2.5 * pull) / share - food[c]) * (lamp ? 0.03 : 0.012) + (LAND.echo ? 0.001 : 0.0002);
       if (food[c] < 0.001) food[c] = 0.001;
     }
 
     // tadpoles
     let tad = 0;
-    for (const c of s.clutches) tad += c[1] * (0.3 + c[2]);
+    for (const c of s.clutches) { tad += c[1] * (0.3 + c[2]); s.young += c[1] / NIGHT; }
+    s.young -= s.young / NIGHT;
     const shade = s.pads.length * 0.005;
-    s.algae += s.algae * 0.012 * (1.15 - shade - s.algae) - (noCrowd ? 0 : 0.000034 * tad * s.algae) + 0.00005;
+    s.algae += s.algae * 0.012 * (LAND.algae - (LAND === LANDS.home ? shade : 0) + (LAND.echo && s.raining ? 0.3 : 0) - s.algae) - (noCrowd ? 0 : 0.000034 * tad * s.algae) + 0.00005;
     let total = 0;
     count.fill(0);
     for (let i = 0; i < MAX; i++) if (uid[i]) { count[sp[i]]++; total++; }
     if (!noMould) for (let k = 0; k < SP; k++) {
       const q = s.kinds[k];
-      if (q) q.mould = Math.round(1e5 * (q.mould + ((count[k] / 38) ** 2 - q.mould) / 1700)) / 1e5;
+      if (q) q.mould = Math.round(1e5 * (q.mould + ((count[k] / LAND.sick) ** 2 - q.mould) / 1700)) / 1e5;
     }
     const born = [];
     for (let k = s.clutches.length - 1; k >= 0; k--) {
@@ -443,20 +549,21 @@ function build(s, f, rng) {
       const hungry = noCrowd ? 0 : (1 - s.algae) ** 2 * 0.013 * (1.15 - c[2]) ** 2;   // the big ones eat first
       let die = 0.0012 + hungry + 0.0028 * q.mould;
       // Koi cannot reach the shallows or the reeds, and leave when there is little to eat.
-      for (const o of s.koi) if ((o.x - c[3]) ** 2 + (o.y - c[4]) ** 2 < 2.5 && shore(c[3], c[4]) > 1.1 && shelterAt(c[3], c[4]) < 0.3) { const bite = 0.012 * c[1] / (c[1] + 6); die += bite; o.fed += bite * c[1]; }
+      for (const o of s.koi) if ((o.x - c[3]) ** 2 + (o.y - c[4]) ** 2 < 2.5 && shore(c[3], c[4]) > 1.1 && shelterAt(c[3], c[4]) < 0.3) { const bite = 0.012 * c[1] * c[1] / (c[1] * c[1] + 120); die += bite; o.fed += bite * c[1]; }
       c[1] -= c[1] * die;
       c[2] += 0.0028 * (0.5 + 0.5 * (noCrowd ? 1 : s.algae)) * Math.exp(0.05 * (temp - 17));
       if (c[1] < 0.5) s.clutches.splice(k, 1);
       else if (c[2] >= 1 && (tau > 0.93 || tau < 0.3)) { s.clutches.splice(k, 1); born.push(c); }
     }
     for (const c of born) {
-      const n = Math.floor(c[1] * 0.42 + rng.next());
+      const n = Math.floor(c[1] * 0.34 + rng.next());
       const g = Array.from(c.subarray(5));
       for (let j = 0; j < n; j++) spawn(c[0], child(g, g), c[3], c[4], { spread: 2.4 });
     }
 
     hunt();
-    dawnHeron(total);
+    if (LAND.heron) dawnHeron(total);
+    drySun();
     if (s.owl) owlStep();
     if (s.koi.length) koiStep();
     padStep();
@@ -465,29 +572,61 @@ function build(s, f, rng) {
     compact();
   }
 
+  // Bats at home, an owl that hunts by the northern lights, blind salamanders in the cave.
   function hunt() {
     const { dark, moonlight } = env;
-    let mean = 0;
+    let mean = 0, tad = 0;
     for (let c = 0; c < CELLS; c++) mean += food[c];
     mean /= CELLS;
-    s.bats += s.bats * (0.0052 * mean - 0.0049 - 0.00045 * s.bats) + 0.0006;
+    if (LAND.echo) for (const c of s.clutches) tad += c[1];
+    const prey = LAND.echo ? Math.min(1.2, tad / 220) : LAND.ice ? 0.75 : mean;
+    s.bats += s.bats * (LAND.prey * prey - 0.0049 - 0.00035 * s.bats) + (LAND.echo ? 0.0026 : 0.0008);
     if (noBats) return;
-    const rateB = s.bats * 0.048 * dark * (1 - 0.55 * moonlight) * (s.raining ? 0.4 : 1) * Math.min(1, nc / 14);
+    const light = LAND.ice ? 0.3 + 1.5 * s.glow : LAND.echo ? 0.24 : 1 - 0.55 * moonlight;
+    const rateB = s.bats * 0.016 * dark * light * (s.raining ? 0.4 : 1) * Math.min(2.5, nc / 7);
     if (rng.next() >= rateB) return;
     let sum = 0;
-    const w = (i) => voice(i) * (1.03 - cover[i]) ** 3 * (1 - 0.75 * shelterAt(x[i], y[i])) * (1 + 1.5 * lampAt(x[i], y[i]));
+    const w = (i) => voice(i) * (1.03 - cover[i]) ** 3 * (1 - 0.75 * shelterAt(x[i], y[i])) * (1 + 1.5 * lampAt(x[i], y[i])) * (LAND.echo && pad[i] >= 0 ? 0.12 : 1);
     for (let k = 0; k < nc; k++) sum += w(callers[k]);
     let r = rng.next() * sum, i = -1;
     for (let k = 0; k < nc && r > 0; k++) { i = callers[k]; r -= w(i); }
     if (i < 0) return;
-    const hit = rng.next() < 1.35 * (1.04 - cover[i]) * (1 - 0.6 * shelterAt(x[i], y[i]));
-    for (let j = 0; j < MAX; j++) if (uid[j]) {
-      const d2 = (x[j] - x[i]) ** 2 + (y[j] - y[i]) ** 2;
-      if (d2 < 10) startle(j, 4 + 8 * rng.next());
-    }
+    const hit = rng.next() < 1.5 * (1.04 - cover[i]) * (1 - 0.6 * shelterAt(x[i], y[i]));
+    s.rings.push({ x: x[i], y: y[i], t: now(), far: LAND.echo ? 40 : 15, k: hit ? 1 : 0.8, v: ALARM, alarm: 1 });      // fright runs outward from the strike
+    if (s.rings.length > 6) s.rings.shift();
     emit('bat', { x: x[i] / W, y: y[i] / D, hit, kind: s.kinds[sp[i]].name, slot: i });
-    if (hit) { s.bats += 0.12; kill(i); }
+    if (hit) { s.bats += 0.4; kill(i); }
   }
+
+  function iceAndSky() {
+    const cold = 3.4 - env.temp;
+    // Thick ice keeps its own water warm: growth slows as it spreads.
+    s.ice = clamp(s.ice + 0.0004 * clamp(cold, -6, 6) * (cold > 0 ? 0.16 / (0.12 + s.ice * s.ice * 2) : 1), 0, 1);
+    if (cold < 0 && s.ice > 0.06 && s.pads.length < LAND.pads && rng.chance(0.03)) {          // the edge breaks up into floes
+      const a = rng.next() * 6.283, c = Math.cos(a), q = Math.sin(a);
+      for (let d = 7.5; d > 1; d -= 0.4) { const px = 9 + c * d * 1.2, py = 6.3 + q * d; if (shore(px, py) > rim() + 0.5) { addPad(px, py, 1.2); break; } }
+    }
+    // The sky loads slowly and lets go at once.
+    if (env.dark > 0.5) s.charge += (0.4 + 1.2 * rng.next()) / 150;
+    if (!s.storm && s.charge > 1 && env.dark > 0.8 && rng.chance(0.05)) { s.storm = 1; emit('aurora'); }
+    if (s.storm) { s.charge -= 1 / 38; if (s.charge <= 0 || env.dark < 0.4) { s.storm = 0; s.charge = Math.max(0, s.charge); } }
+    s.glow += ((s.storm ? 1 : 0.12 * Math.min(1, s.charge)) * env.dark - s.glow) * (s.storm ? 0.14 : 0.07);
+  }
+  function caveStep() {
+    // Bats sleep here. What falls from them at dawn feeds everyone until the next.
+    s.guano += -s.guano / 620;
+    if (env.tau >= DAWN && env.tau < DAWN + 1.5 / NIGHT) { const n = 0.32 + 0.3 * rng.next(); s.guano = Math.min(1.5, s.guano + n * smooth(-2.4, 0.6, s.warm)); emit('roost', { n }); }
+    let mean = 0;
+    for (let c = 0; c < CELLS; c++) mean += food[c] / CELLS;
+    s.worms += s.worms * (0.0034 * mean - 0.0009 - 0.0009 * s.worms) + 0.00005;
+  }
+  // By morning the sun takes back part of what the leaves cannot hold.
+  function drySun() {
+    if (env.tau < 0.92 || env.tau >= 0.92 + 1.5 / NIGHT) return;
+    const most = hold(), lost = (s.dew - most) * 0.5;
+    if (lost > 1) { s.dew -= lost; emit('dried', { n: Math.round(lost) }); }
+  }
+  const hold = () => { const next = TOOLS.find((q) => q.learn && !s.owned.includes(q.id)); return Math.max(150, 1.6 * (next?.learn ?? 12500)); };
 
   function dawnHeron(total) {
     const { tau } = env, h = s.heron;
@@ -515,7 +654,7 @@ function build(s, f, rng) {
     h.face = x[pick] > h.x ? 1 : -1;
     if (d > 0.9) { const st = Math.min(d - 0.5, 1.3); h.x += (x[pick] - h.x) / d * st; h.y += (y[pick] - h.y) / d * st; h.wait = 2; return; }
     h.wait = 4; h.struck = now();
-    if (rng.next() < 0.35 + 0.4 * Math.min(1, total / 160)) { h.got++; kill(pick); emit('taken', { x: h.x / W, y: h.y / D }); }
+    if (rng.next() < 0.06 + 0.66 * Math.min(1, total / 150)) { h.got++; kill(pick); emit('taken', { x: h.x / W, y: h.y / D }); }
     for (let j = 0; j < MAX; j++) if (uid[j] && (x[j] - h.x) ** 2 + (y[j] - h.y) ** 2 < 5 && rng.chance(0.6)) perch(j, x[j], y[j], 2.5);
   }
 
@@ -545,19 +684,33 @@ function build(s, f, rng) {
     for (let k = s.pads.length - 1; k >= 0; k--) {
       const p = s.pads[k];
       p.age = fr(p.age + 1 / NIGHT);
-      if (p.age > p.life) { s.pads.splice(k, 1); continue; }
+      if (p.age > p.life || (LAND.ice && p.full < 0.42)) { s.pads.splice(k, 1); continue; }
+      if (LAND.stones) continue;
+      if (LAND.ice) drift(p);
       p.r = fr(p.full * smooth(-0.1, 1.2, p.age) * (1 - 0.6 * smooth(p.life - 2, p.life, p.age)));
     }
     for (const r of s.reeds) if (r.life) { r.age += 1 / NIGHT; r.g = smooth(0, 1.5, r.age) * (1 - smooth(r.life - 3, r.life, r.age)); }
     if (s.reeds.some((r) => r.life && r.age > r.life)) s.reeds = s.reeds.filter((r) => !r.life || r.age <= r.life);
-    if (rng.next() < 0.007 * Math.max(0, 1 - s.pads.length / 26)) {
+    if (LAND.heron && rng.next() < 0.007 * Math.max(0, 1 - s.pads.length / LAND.pads)) {
       const from = s.pads.length ? rng.pick(s.pads) : { x: 9, y: 6 };
       addPad(from.x + rng.gauss() * 2.2, from.y + rng.gauss() * 2);
     }
   }
+  // A floe goes where the wind and the slow turn of the water take it, with whoever sits on it.
+  function drift(p) {
+    p.full = fr(clamp(p.full + 0.0012 * (3.4 - env.temp) * (env.temp > 3.4 ? 0.6 : 0.25), 0, 0.95));
+    const k = 0.012 + 0.05 * env.wind;
+    let dx = Math.cos(s.blow) * k - (p.y - 6.4) * 0.004, dy = Math.sin(s.blow) * k * 0.7 + (p.x - 9) * 0.003;
+    for (const o of s.pads) if (o !== p) { const ex = p.x - o.x, ey = p.y - o.y, d = Math.hypot(ex, ey) || 1, over = o.r + p.r + 0.06 - d; if (over > 0) { dx += ex / d * Math.min(0.06, over * 0.3); dy += ey / d * Math.min(0.06, over * 0.3); } }
+    const nx = p.x + dx, ny = p.y + dy, at = shore(nx, ny) - rim() - 0.8 * p.r;
+    if (at < 0) { dx = (9 - p.x) * 0.012; dy = (6.4 - p.y) * 0.012; }
+    p.x = fr(p.x + dx); p.y = fr(p.y + dy);
+    for (let i = 0; i < MAX; i++) if (uid[i] && pad[i] === p.id) { x[i] += dx; y[i] += dy; }
+  }
   // How wide a pad could grow here; 0 if none can.
   function room(px, py) {
-    if (s.pads.length >= PADS || shore(px, py) < 0.45) return 0;
+    const deep = shore(px, py) - rim();
+    if (s.pads.length >= (LAND.stones ? LAND.stones + 6 : PADS) || deep < 0.45 || deep > LAND.root) return 0;
     let r = 0.92;
     for (const p of s.pads) r = Math.min(r, Math.hypot(p.x - px, p.y - py) / 0.92 - p.full);
     return r < 0.5 ? 0 : r;
@@ -567,7 +720,7 @@ function build(s, f, rng) {
     let full = 0.5 + 0.42 * rng.next();
     if (trim) full = Math.min(full, most);
     if (!most || full > most) return false;
-    s.pads.push(froze({ id: s.uid++, x: px, y: py, full, r: full * smooth(-0.1, 1.2, grown), age: grown, life: 18 + 22 * rng.next(), turn: rng.next() * 6.283, bud: rng.chance(0.22) ? 1 : 0 }));
+    s.pads.push(froze({ id: s.uid++, x: px, y: py, full, r: full * smooth(-0.1, 1.2, grown), age: grown, life: LAND.stones ? 1e7 : LAND.ice ? 60 : 18 + 22 * rng.next(), turn: rng.next() * 6.283, bud: LAND.heron && rng.chance(0.22) ? 1 : 0 }));
     return true;
   }
 
@@ -597,20 +750,21 @@ function build(s, f, rng) {
         const cut = v[at][0], upper = at * 2 > v.length;
         for (let j = 0; j < v.length; j++) if ((v[j][0] >= cut) === upper) sp[v[j][1]] = n;
         for (const c of s.clutches) if (c[0] === k && ((c[5] + c[11]) / 2 >= cut) === upper) c[0] = n;
-        Object.assign(s.kinds[n], { hue: Math.round(100 * (q.hue + 0.12 + 0.2 * rng.next())) % 100 / 100, shape: Math.round(100 * clamp(q.shape + rng.gauss() * 0.25, 0, 1)) / 100, mould: q.mould * 0.5 });
+        Object.assign(s.kinds[n], { pitch: Math.round(100 * cut) / 100, hue: Math.round(100 * (q.hue + 0.12 + 0.2 * rng.next())) % 100 / 100, shape: Math.round(100 * clamp(q.shape + rng.gauss() * 0.25, 0, 1)) / 100, mould: q.mould * 0.5 });
         emit('split', { kind: s.kinds[n].name, from: q.name });
       }
     }
-    if (env.dark > 0.5 && rng.chance(0.15)) stranger();
+    if (env.dark > 0.5 && rng.chance(LAND.come * (0.6 + (55 / (10 + count.reduce((a, b) => a + b, 0))) ** 1.5))) stranger();      // room draws them
   }
-  function stranger(px) {
-    const k = troop(11 + rng.int(6), rng.range(0.15, 2.85), true);
+  function stranger() {
+    const k = troop(LAND.troop[0] + rng.int(LAND.troop[1]), mix(LAND.pitch[0], LAND.pitch[1], unlike((q) => (q.pitch - LAND.pitch[0]) / (LAND.pitch[1] - LAND.pitch[0]))), true);
     if (k >= 0) emit('stranger', { kind: s.kinds[k].name });
     return k >= 0;
   }
 
   // ---- hearing the whole: form, songs, dew
-  const KX = [0.5, 0.5, 0.5, 0, 0.9, 0.9, 0.9, 0], KY = [0, 0.5, -0.5, 0.6, 0, 0.8, -0.8, 1];
+  const KX = [], KY = [];             // waves he might be part of: two lengths, eight ways
+  for (const k of [0.38, 0.7]) for (let a = 0; a < 8; a++) { KX.push(k / 6.2831853 * Math.cos(a * 0.7854)); KY.push(k / 6.2831853 * Math.sin(a * 0.7854)); }
   const R = new Float32Array(SP);
   function listenIn() {
     const n = new Int32Array(SP);
@@ -620,7 +774,7 @@ function build(s, f, rng) {
     for (let k = 0; k < SP; k++) {
       if (n[k] < 4) { R[k] = 0; continue; }
       let a = 0, b = 0;
-      for (let q = 0; q < nc; q++) { const i = callers[q]; if (sp[i] === k) { a += Math.cos(6.2831853 * phase[i]); b += Math.sin(6.2831853 * phase[i]); } }
+      for (let q = 0; q < nc; q++) { const i = callers[q]; if (sp[i] === k) { a += cos1(phase[i]); b += sin1(phase[i]); } }
       R[k] = Math.hypot(a, b) / n[k];
       rsum += R[k] * n[k]; wsum += n[k];
       if (n[k] >= 5) { if (R[k] > 0.72) locked++; else if (R[k] < 0.42) loose++; }
@@ -634,42 +788,43 @@ function build(s, f, rng) {
       for (let q = 0; q < nc; q++) {
         const j = callers[q];
         if (i === j || sp[i] !== sp[j] || (x[i] - x[j]) ** 2 + (y[i] - y[j]) ** 2 > 20) continue;
-        c += Math.cos(6.2831853 * (phase[i] - phase[j])); m++;
+        c += cos1(phase[i] - phase[j]); m++;
       }
       if (m) { co += c / m; cn++; }
     }
     if (cn > 3) s.uni += (co / cn - s.uni) * 0.04;
     if (nc >= 4) s.clr += (clr / nc - s.clr) * 0.03;
+    if (env.dark > 0.8) s.rest += ((nc <= 5 ? 1 : 0) - s.rest) * 0.0014;
     s.rnow = wsum ? rsum / wsum : 0;
     if (loudest >= 5) {
       let a = 0, b = 0;
       r1 = R[top];
-      const wa = new Float32Array(8), wb = new Float32Array(8);
+      const wa = new Float32Array(16), wb = new Float32Array(16);
       for (let q = 0; q < nc; q++) {
         const i = callers[q];
         if (sp[i] !== top) continue;
-        const th = 6.2831853 * phase[i];
-        a += Math.cos(2 * th); b += Math.sin(2 * th);
-        for (let m = 0; m < 8; m++) { const e = KX[m] * x[i] + KY[m] * y[i]; wa[m] += Math.cos(th - e) ; wb[m] += Math.sin(th - e); }
+        const th = phase[i];
+        a += cos1(2 * th); b += sin1(2 * th);
+        for (let m = 0; m < 16; m++) { const e = th - KX[m] * x[i] - KY[m] * y[i]; wa[m] += cos1(e); wb[m] += sin1(e); }
       }
       r2 = Math.hypot(a, b) / loudest;
-      for (let m = 0; m < 8; m++) wave = Math.max(wave, Math.hypot(wa[m], wb[m]) / loudest);
-      for (let m = 0; m < 8; m++) { let c = 0, d = 0; for (let q = 0; q < nc; q++) { const i = callers[q]; if (sp[i] === top) { const e = KX[m] * x[i] + KY[m] * y[i], th = 6.2831853 * phase[i]; c += Math.cos(th + e); d += Math.sin(th + e); } } wave = Math.max(wave, Math.hypot(c, d) / loudest); }
+      for (let m = 0; m < 16; m++) wave = Math.max(wave, Math.hypot(wa[m], wb[m]) / loudest);
     }
-    const lone = 0.44 + 0.55 / Math.sqrt(loudest || 1);      // chance alignment shrinks with numbers
-    const form = nc >= 2 && nc <= 4 ? 'duet' : nc < 8 ? '' : locked && loose ? 'chimera' : r1 > 0.72 ? 'unison' : r2 > lone && r1 < 0.45 ? 'antiphon' : wave > lone + 0.05 && r1 < 0.58 ? 'wave' : 'thicket';
+    const lone = 0.5 + 0.55 / Math.sqrt(loudest || 1);      // chance alignment shrinks with numbers
+    if (loudest >= 5) s.acc += (clamp((Math.max(r1, r2, wave) - lone + 0.06) / (1.06 - lone), 0, 1) - s.acc) * 0.003;
+    const form = nc >= 2 && nc <= 4 ? 'duet' : nc < 6 ? '' : r1 > 0.72 ? (locked && loose ? 'chimera' : 'unison') : r2 > lone && r1 < 0.45 ? 'antiphon' : wave > lone && r1 < 0.62 ? 'wave' : 'thicket';
     if (form === s.form) s.formT++; else { s.formT = Math.max(0, s.formT - 3); if (!s.formT) { s.form = form; s.formDone = 0; } }
 
     // sudden silence
-    s.busyEma += (nc - s.busyEma) * 0.08;
-    if (s.busyEma > 14 && nc < 0.2 * s.busyEma && env.dark > 0.8) { emit('hush'); s.busyEma = nc; }
+    s.busyEma += (nc - s.busyEma) * 0.05;
+    if (s.busyEma > 7 && nc < 0.3 * s.busyEma && env.dark > 0.8) { emit('hush'); s.busyEma = nc; }
 
     let H = 0;
     for (let k = 0; k < SP; k++) if (n[k]) { const p = n[k] / nc; H -= p * Math.log(p); }
     if (nc >= 3) s.sung += (Math.exp(H) - s.sung) * 0.05;
     let vol = 0;
     for (let k = 0; k < nc; k++) vol += voice(callers[k]);
-    const band = 0.55 * ((s.bamboo ? 1 : 0) + (s.crickets ? 1 : 0) + (s.owl ? 1 : 0) + (s.raining ? 1 : 0));
+    const band = 0.8 * ((s.bamboo ? 1 : 0) + (s.crickets ? 1 : 0) + (s.owl ? 1 : 0) + (s.raining ? 1 : 0));
     const music = nc ? Math.sqrt(1.6 * vol) * (Math.exp(H) + band) * s.clr * (1 + (s.form && s.form !== 'thicket' ? 0.8 : 0)) * 0.11 : 0;
     s.dew += music; s.score += music;
 
@@ -703,7 +858,7 @@ function build(s, f, rng) {
     }
     s.found++;
     const worth = parts.length * 1.2 + { unison: 1.5, antiphon: 2.4, wave: 3, chimera: 3, duet: 1.2, thicket: 0 }[s.form] + extra.length * 0.5;
-    const leaf = { n: s.found, f: FORMS.indexOf(s.form), t: env.night, q: quarter, x: extra, by: parts.map((p) => [s.kinds[p[1]].name, Math.round(s.kinds[p[1]].hue * 99), timbreOf(p[1])]), s: score, w: Math.round(worth * 10) / 10 };
+    const leaf = { n: s.found, f: FORMS.indexOf(s.form), t: env.night, q: quarter, x: extra, by: parts.map((p) => [s.kinds[p[1]].name, Math.round(s.kinds[p[1]].hue * 99), Math.round(35 * s.kinds[p[1]].shape)]), s: score, w: Math.round(worth * 10) / 10 };
     s.book.push(leaf);
     if (s.book.length > LEAVES) {
       let low = -1;
@@ -713,26 +868,50 @@ function build(s, f, rng) {
     s.dew += 6 + 6 * worth; s.score += 6 + 6 * worth;
     emit('song', { n: s.found });
   }
-  function timbreOf(k) { let a = 0, c = 0; for (let i = 0; i < MAX; i++) if (uid[i] && sp[i] === k) { a += timb[i]; c++; } return Math.round(35 * a / (c || 1)); }
-
   function compact() {
+    paces();
     nc = nm = 0;
     for (let i = 0; i < MAX; i++) if (uid[i] && !sex[i]) { males[nm++] = i; if (on[i]) callers[nc++] = i; }
     s.callers = nc;
+  }
+
+  // The far wall answers everyone, a little late.
+  const back = new Float32Array(SP * 3);
+  function echoStep() {
+    const e = s.echo, due = ((s.tick - Math.round(LAND.echo * TPS)) % 16 + 16) % 16;
+    if (!e.length || e[0] !== due) return;
+    back.fill(0);
+    let n = 0;
+    while (n < e.length && e[n] === due) { const k = e[n + 1]; back[k * 3] += e[n + 2]; back[k * 3 + 1] += e[n + 2] * e[n + 3]; back[k * 3 + 2] = e[n + 4]; n += 5; }
+    e.splice(0, n);
+    const t = now();
+    for (let k = 0; k < nc; k++) {
+      const j = callers[k], b = back[sp[j] * 3];
+      if (!b) continue;
+      const hear = Math.min(1.4, 0.3 * b), frac = back[sp[j] * 3 + 1] / b, whole = Math.floor(t - LAND.echo + 0.13), late = t - (whole + frac + LAND.echo);
+      const th = 6.2831853 * (phase[j] - rate[j] * env.tempo * clamp(late, -0.3, 0.5));
+      if (!noListen) {
+        kin[j] += 0.24 * hear;
+        const q = listen[j] * 4 * env.hear * hear / (0.6 + kin[j]);
+        phase[j] -= q * Math.sin(th);
+      }
+      if (!noMask && t - last[j] < 0.4) mask[j] += 0.35 * hear;
+    }
   }
 
   // Rings on the water that carry a beat outward.
   function ringStep() {
     const t = now();
     for (let q = s.rings.length - 1; q >= 0; q--) {
-      const r = s.rings[q], a = (t - DT - r.t) * RING, b = (t - r.t) * RING;
+      const r = s.rings[q], v = r.v ?? RING, a = (t - DT - r.t) * v, b = (t - r.t) * v;
       if (a > r.far) { s.rings.splice(q, 1); continue; }
       for (let i = 0; i < MAX; i++) {
         if (!uid[i] || sex[i]) continue;
         const d = Math.hypot(x[i] - r.x, y[i] - r.y);
         if (d < a || d >= b || t < hush[i]) continue;
+        if (r.alarm) { if (rng.next() < r.k * (1 - 0.6 * d / r.far)) startle(i, 5 + 0.5 * d + 6 * rng.next(), 0.05, 0.4); continue; }
         if (rng.next() > r.k * (1 - 0.7 * d / r.far) * (1 - hab[i])) continue;
-        if (r.far === STONE) hab[i] = Math.min(0.95, hab[i] + 0.15);      // stone after stone, they stop minding
+        hab[i] = Math.min(0.95, hab[i] + (r.far === STONE ? 0.15 : 0.07));      // stone after stone, they stop minding
         if (on[i]) phase[i] = 0.96;
         else if (env.dark > 0.5 && fat[i] > 0.36 && tire[i] < 0.5 && age[i] > 0.25) { on[i] = 1; phase[i] = 0.96; }
       }
@@ -756,16 +935,19 @@ function build(s, f, rng) {
   }
 
   const sim = {
-    f: A, W, D, env, reeds: () => s.reeds,
+    f: A, W, D, env, shore, hold, land: LAND, reeds: () => s.reeds,
     get s() { return s; },
     get food() { return food; },
-    _seedPond() {
-      s.reeds = [[2.2, 9.6, 1.5], [15.6, 9.9, 1.6], [12.2, 11.7, 1.2], [5.6, 11.5, 1.3], [3.0, 4.2, 1.3], [14.9, 4.6, 1.3], [9.4, 12.0, 1]].map(([px, py, r]) => ({ x: px, y: py, r, g: 1, age: 9, life: 0 }));
-      for (let k = 0; k < 400 && s.pads.length < 19; k++) {
-        const c = [[5.5, 4.6], [11.8, 6.8], [7.6, 9], [13, 3.4]][k % 4];
-        addPad(c[0] + rng.gauss() * 1.7, c[1] + rng.gauss() * 1.3, 2 + rng.next() * 16);
+    _seedPond(leaf) {
+      const spots = LAND.echo ? [] : LAND.ice ? [[2.6, 9.2, 1], [15.9, 8.6, 1.1], [12.6, 12, 0.9]] : [[2.2, 9.6, 1.5], [15.6, 9.9, 1.6], [12.2, 11.7, 1.2], [5.6, 11.5, 1.3], [3.0, 4.2, 1.3], [14.9, 4.6, 1.3], [9.4, 12.0, 1]];
+      s.reeds = spots.map(([px, py, r]) => ({ x: px, y: py, r, g: 1, age: 9, life: 0 }));
+      const want = LAND.stones || Math.min(19, LAND.pads);
+      for (let k = 0; k < 900 && s.pads.length < want; k++) {
+        if (LAND.heron) { const c = [[4.6, 4.2], [13.2, 6.6], [5.2, 9.2], [12.6, 3.2], [9.6, 10.4]][k % 5]; addPad(c[0] + rng.gauss() * 1.7, c[1] + rng.gauss() * 1.3, 2 + rng.next() * 16); } else addPad(rng.range(1.5, W - 1.5), rng.range(1, D - 1), LAND.stones ? 3 : 1 + rng.next() * 4, LAND.stones);
       }
-      troop(44, 0.55); troop(34, 1.45); troop(26, 2.35);
+      const songs = leaf ? voicesOf(leaf) : [];
+      LAND.seed.forEach(([n, p], q) => { const g = songs[q]; troop(n, g ? clamp(g.pitch, ...LIM.pitch) : p, false, g); });
+      const newest = s.uid;
       for (let i = 0; i < MAX; i++) if (uid[i]) {
         age[i] = rng.next() * life[i] * 0.9; tire[i] = rng.next() * 0.4;
         if (!sex[i] && rng.chance(0.35)) on[i] = 1;
@@ -773,10 +955,12 @@ function build(s, f, rng) {
       // Eggs already in the water, so the first nights have children.
       for (let k = 0; k < 44; k++) {
         const i = rng.int(100), g = rng.next();
-        if (uid[i]) s.clutches.push(Float32Array.of(sp[i], 17 * (1 - 0.7 * g), g, x[i], y[i], ...genesOf(i)));
+        if (uid[i] && uid[i] < newest) s.clutches.push(Float32Array.of(sp[i], 17 * (1 - 0.7 * g), g, x[i], y[i], ...genesOf(i)));
       }
       compact();
     },
+    // Nights are counted by the traveller, not by the water.
+    _arrive(night) { const by = night - env.night; s.past += by; for (const q of s.kinds) if (q) q.born += by; readEnv(); },
     tick() {
       s.tick++;
       const t = now(), tempo = env.tempo;
@@ -791,6 +975,7 @@ function build(s, f, rng) {
           call(i, t - late);
         } else if (phase[i] < 0) phase[i] += 1;
       }
+      if (LAND.echo) echoStep();
       if (s.rings.length) { ringStep(); compact(); }
       if (s.bamboo && t >= s.bamboo.next) {
         const b = s.bamboo;
@@ -817,17 +1002,21 @@ function build(s, f, rng) {
       }
     },
     metrics() {
-      let n = 0, e = 0, tad = 0, mean = 0;
-      for (let i = 0; i < MAX; i++) if (uid[i]) { n++; e += fat[i]; }
-      for (const c of s.clutches) tad += c[1];
+      let n = 0, mean = 0;
+      for (let i = 0; i < MAX; i++) if (uid[i]) n++;
       for (let c = 0; c < CELLS; c++) mean += food[c] / CELLS;
-      return { frogs: n, voices: s.sung, insects: mean, bats: s.bats, unison: s.uni, clarity: s.clr, tadpoles: tad, fat: n ? e / n : 0 };
+      count.fill(0);
+      for (let i = 0; i < MAX; i++) if (uid[i]) count[sp[i]]++;
+      let H = 0;
+      for (let k = 0; k < SP; k++) if (count[k]) { const p = count[k] / n; H -= p * Math.log(p); }
+      return { frogs: n, kinds: n ? Math.exp(H) : 0, rests: s.rest, insects: mean, bats: s.bats, accord: s.acc, clarity: s.clr, tadpoles: s.young };
     },
     drainEvents() { const e = events; events = []; return e; },
     actions() {
       const out = [];
-      for (const q of TOOLS) if (!q.learn || s.owned.includes(q.id)) out.push({ id: q.id, label: q.label, cost: q.use, ready: s.dew >= q.use && ready(q.id) });
+      for (const q of TOOLS) if (use[q.id] && (!q.learn || s.owned.includes(q.id))) out.push({ id: q.id, label: q.label, cost: q.use, ready: s.dew >= q.use && ready(q.id) });
       out.push({ id: 'drag', label: 'Move a pad', cost: 0, ready: s.pads.length > 0 });
+      if (s.owned.includes('spawn')) out.push({ id: 'recall', label: 'Sing a leaf back', cost: RECALL, ready: s.dew >= RECALL && s.book.length > 0 && s.kinds.some((k) => !k) });
       const next = TOOLS.find((q) => q.learn && !s.owned.includes(q.id));
       if (next) out.push({ id: 'learn:' + next.id, label: next.label, cost: next.learn, ready: s.dew >= next.learn });
       return out;
@@ -846,29 +1035,38 @@ function build(s, f, rng) {
       }
       if (id === 'drag') return drag(px, py, qx, qy);
       if (id === 'keep') { const leaf = s.book.find((b) => b.n === +a.n); if (!leaf) return false; if (leaf.kept) delete leaf.kept; else leaf.kept = 1; return true; }
+      if (id === 'recall') {
+        const leaf = s.book.find((b) => b.n === +a.n) ?? s.book[Math.floor(g('x', 0.5) * (s.book.length - 1))];
+        if (!s.owned.includes('spawn') || s.dew < RECALL || !leaf) return false;
+        const back_ = voicesOf(leaf).find((v) => !s.kinds.some((k) => k?.name === v.name));
+        if (!back_ || troop(LAND.troop[0] + 4, back_.pitch, true, back_) < 0) return false;
+        compact(); s.dew -= RECALL;
+        emit('recall', { kind: back_.name });
+        return true;
+      }
       const q = TOOL[id];
-      if (!q || (q.learn && !s.owned.includes(id)) || s.dew < q.use || !ready(id)) return false;
+      if (!q || !use[id] || (q.learn && !s.owned.includes(id)) || s.dew < q.use || !ready(id)) return false;
       if (!use[id](px, py, qx, qy, g)) return false;
       compact();
       s.dew -= q.use;
       return true;
     },
     shock(name) {
-      if (name === 'frost') { for (let i = 0; i < MAX; i++) if (uid[i] && rng.chance(0.55)) kill(i); for (let c = 0; c < CELLS; c++) food[c] *= 0.08; s.warm = -2.2; }
-      if (name === 'herons') for (let i = 0; i < MAX; i++) if (uid[i] && rng.chance(0.96 - 0.45 * shelterAt(x[i], y[i]))) kill(i);
+      if (name === 'frost') { for (let i = 0; i < MAX; i++) if (uid[i] && rng.chance(0.62)) kill(i); for (let c = 0; c < CELLS; c++) food[c] *= 0.05; s.warm = -2.2; }
+      if (name === 'herons') for (let i = 0; i < MAX; i++) if (uid[i] && rng.chance(0.985 - 0.3 * shelterAt(x[i], y[i]))) kill(i);
       if (name === 'blight') {
         let top = 0;
         count.fill(0);
         for (let i = 0; i < MAX; i++) if (uid[i]) count[sp[i]]++;
         for (let k = 0; k < SP; k++) if (count[k] > count[top]) top = k;
-        for (let i = 0; i < MAX; i++) if (uid[i] && rng.chance(sp[i] === top ? 0.95 : 0.7)) kill(i);
+        for (let i = 0; i < MAX; i++) if (uid[i] && rng.chance(sp[i] === top ? 0.98 : 0.93)) kill(i);
         s.clutches = s.clutches.filter(() => rng.chance(0.15));
       }
       emit('shock', { name });
       compact();
     },
-    // Whom frog i hears, strongest first: k how strongly, pull +1 follows / -1 answers, mask true if that one hides it.
     room,
+    // Whom frog i hears, strongest first: k how strongly, pull +1 follows / -1 answers, mask true if that one hides it.
     hears(i) {
       const out = [], Ri = reach(pitch[i]);
       if (!uid[i] || sex[i]) return out;
@@ -877,7 +1075,7 @@ function build(s, f, rng) {
         if (j === i || d2 > 90) continue;
         const Rj = reach(pitch[j]), L = voice(j) / (1 + d2 / (Rj * Rj)), same = kernel(pitch[j] - pitch[i]), gap = Math.abs(last[j] - last[i]);
         const hide = gap > 0.07 && gap < 0.45 ? L * same / (voice(i) / (1 + d2 / (Ri * Ri)) + 0.2) : 0;
-        out.push({ i: j, uid: uid[j], k: Math.min(1, 1.6 * L * (0.12 + 0.88 * same)), pull: listen[i] * same, mask: hide > 0.6 });
+        out.push({ i: j, uid: uid[j], k: Math.min(1, 1.6 * L * (0.12 + 0.88 * same)), pull: (listen[i] < 0 && d2 < CLOSE * CLOSE ? -listen[i] : listen[i]) * same, mask: hide > 0.6 });
       }
       return out.sort((a, b) => b.k - a.k).slice(0, 9);
     },
@@ -890,6 +1088,16 @@ function build(s, f, rng) {
       return JSON.stringify({ s: { ...rest, ...rowsOut(s), food: pack(food), notes: pack(Float32Array.from(m)), pads: pack(Float32Array.from(pads.flatMap((p) => PAD.map((k) => p[k])))) }, m: slotsOut(slots[0]), mf: rows(slots[0], MALE), w: slotsOut(slots[1]), wf: rows(slots[1], FEMALE), c: pack(Float32Array.from(clutches.flatMap((q) => [...q]))), rng: rng.state() });
     },
   };
+
+  // What a leaf remembers of its singers: name, colour, pitch, pace, and how they listened.
+  function voicesOf(leaf) {
+    const notes = readScore(leaf.s), form = FORMS[leaf.f];
+    return leaf.by.map(([name, hue, shape], who) => {
+      const own = notes.filter((m) => m.who === who), mean = own.reduce((a, m) => a + m.pitch, 0) / (own.length || 1);
+      const starts = own.map((m) => m.t).filter((t, i, a) => !i || t - a[i - 1] > 0.5), beat = starts.length > 2 ? (starts.at(-1) - starts[0]) / (starts.length - 1) : 1.5;
+      return { name, hue: hue / 99, shape: shape / 35.01, pitch: own.length ? mean : 1.5, rate: clamp(1 / beat, 0.45, 0.95), listen: { unison: 0.9, wave: 0.8, antiphon: -0.8, chimera: 0.6, duet: -0.5, thicket: 0.1 }[form] };
+    });
+  }
 
   function ready(id) {
     if (id === 'pad') return s.pads.length < PADS;
@@ -932,6 +1140,7 @@ function build(s, f, rng) {
     // A phrase near them: singers bend towards it, tadpoles grow up preferring it.
     whistle(px, py, qx, qy, g) {
       const p = 3 * g('y2', 0.5), tempo = 0.4 + 0.7 * g('x2', 0.5), t = now();
+      if (s.rings.some((r) => r.t === t)) return false;
       let n = 0;
       for (let i = 0; i < MAX; i++) if (uid[i]) {
         const d2 = (x[i] - px) ** 2 + (y[i] - py) ** 2, own = sex[i] ? pref[i] : pitch[i];
@@ -948,7 +1157,7 @@ function build(s, f, rng) {
     },
     reed(px, py) {
       const d = shore(px, py);
-      if (d < -0.6 || s.reeds.some((r) => (r.x - px) ** 2 + (r.y - py) ** 2 < 2)) return false;
+      if (d < -0.6 || d > 1.7 || s.reeds.some((r) => (r.x - px) ** 2 + (r.y - py) ** 2 < 2)) return false;
       s.reeds.push({ x: px, y: py, r: 1.15, g: 0, age: 0, life: 40 + 30 * rng.next() });
       return true;
     },

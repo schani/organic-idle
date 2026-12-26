@@ -4,7 +4,7 @@ import { program, FULL, target, mesh } from './gl.js';
 export const POOL = { x: -1, z: -1.2, w: 20, d: 15 };
 const NX = 640, NZ = 480, STEP = 1 / 120, SPEED = 2.1, DROPS = 512;
 
-export function makeWater(gl, shore) {
+export function makeWater(gl) {
   const sim = () => target(gl, NX, NZ, { format: gl.RG32F, linear: false });
   let a = sim(), b = sim();
   const push = target(gl, NX, NZ);                 // forces added this step
@@ -49,8 +49,8 @@ void main() { float r = dot(v, v) * 6.25; o = vec4(a * (1.0 - r * 0.5) * exp(-r 
 
   return {
     grad, bed, spec: { NX, NZ },
-    // reeds: [{x, y, r, g}]
-    setBed(reeds) {
+    // reeds: [{x, y, r, g}]; shore(x, z): metres from the bank
+    setBed(reeds, shore) {
       for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
         const x = POOL.x + (i + 0.5) * dx, z = POOL.z + (j + 0.5) * dx, d = shore(x, z), o = (j * NX + i) * 4;
         let g = d < 0.35 ? 0.1 : 0;

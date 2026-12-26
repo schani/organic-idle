@@ -1,10 +1,12 @@
 import { NR, ROUT } from './sim.js';
+import { SJ, SI } from './bodies.js';
 
 const HEAD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 const float TAU = 6.28318530718, ROUT = ${ROUT.toFixed(2)}, R0 = 3.5, PR = ${(ROUT * 1.08).toFixed(3)};
 const int NR = ${NR};
-float om(float c) { return 2. / sqrt(c * c + 25.); }
+uniform vec2 uSpin;
+float om(float c) { return uSpin.x / sqrt(c * c + uSpin.y * uSpin.y); }
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 `;
 const QUAD = `${HEAD}
@@ -67,7 +69,7 @@ vec4 tap(vec2 q, float f, vec2 off) { return textureLod(uNoise, q * f + off, max
 const MAP = `${HEAD}${FLOW}
 const vec3 RED_ = vec3(.55, .95, 1.5);
 in vec2 vUv; out vec4 o;
-uniform sampler2D uPolar; uniform vec4 uWin; uniform vec4 uBand; uniform float uDust;
+uniform sampler2D uPolar; uniform vec4 uWin; uniform vec4 uBand, uLook; uniform float uDust, uFine;
 vec4 polar(vec2 p, float lod) { return textureLod(uPolar, vec2(atan(p.y, p.x) / TAU, length(p) * ROUT / PR), lod); }
 // Noise carried round by the galaxy. Two copies fade in and out so shear never winds them up;
 // small eddies are renewed sooner than large ones.
@@ -88,6 +90,7 @@ void main() {
   vec4 n3 = carried(p + w1 * .055 + w2 * .022, 17., 20., 5.7);
   vec2 w3 = vec2(n3.x, n3.w) - .5;
   vec4 n4 = uTexel < 9e-4 ? carried(p + w1 * .055 + w2 * .022 + w3 * .006, 71., 14., 8.3) : vec4(.5, .30, .5, .5);
+  vec4 n5 = uTexel < 2.4e-4 ? carried(p + w1 * .055 + w2 * .022 + w3 * .006 + (vec2(n4.x, n4.w) - .5) * .0016, 290., 11., 2.7) : vec4(.5, .30, .5, .5);
   vec2 wob = w1 * .05 + w2 * .028 + w3 * .010;
   vec4 s = polar(p + wob, 0.), wide = polar(p + wob * .6, 3.);
   vec2 dir = p / max(r, 1e-3);
@@ -97,20 +100,24 @@ void main() {
   float ridge = clamp(n2.y * 1.25 - .12, 0., 1.4), fine = clamp(n3.y * 1.25 - .1, 0., 1.4), big = clamp(n1.y * 1.3 - .1, 0., 1.4);
   // Dust: shocked gas just inside the young arms, combed into filaments, with feathers across the arms.
   float fil = .10 + 2.3 * pow(ridge, 2.6) * (.3 + big) + 1.1 * pow(fine, 2.4) * (.2 + ridge);
-  fil *= .55 + 1.5 * n4.y;
+  fil *= (.55 + 1.5 * n4.y) * (.55 + 1.5 * n5.y);
   float shock = lane * lane / (.12 + lane * lane);
   float dust = s.r * (.10 + 2.2 * shock) * fil * mix(.45, 1., hole);
   dust += (.9 * min(s.b, 1.5) + .35 * s.r) * pow(ridge * (.45 + big), 3.) * (.3 + fine);
-  dust *= edge;
+  float cloud = smoothstep(.8, 2.4, s.r + (n2.x - .5) * 1.6 + (n3.x - .5) * 1.1) * smoothstep(1.6, .2, s.g + s.b); // gas that has not caught yet is a dark cloud
+  dust += cloud * (.35 + 2.6 * ridge * ridge + 1.6 * fine * fine) * (.6 + 1.2 * n4.y);
+  dust *= edge * uLook.y;
 
   // Unresolved starlight: smooth and wide, with associations of young stars standing out of it.
   float star = .30 + 1.1 * n2.x * n2.x + .9 * n3.x * n3.x * (.4 + 1.3 * n4.x);
   float clump = pow(clamp(1.18 - n2.z, 0., 1.3), 2.6) * (.25 + 1.5 * n3.x) * (.5 + n4.x);
   float fresh = clamp(s.g / (s.b + .05), 0., 1.), haze = .62 * wide.b + .38 * s.b;
-  vec3 blue = mix(vec3(1., .86, .72), vec3(.42, .65, 1.), smoothstep(-.25, .75, fresh)) * haze * star * .40;
+  vec3 blue = mix(vec3(1., .86, .72), vec3(.42, .65, 1.), smoothstep(-.25, .75, fresh)) * haze * star * .40 * (1. - .62 * uFine) * mix(1., .35 + 1.3 * n4.x * (.6 + .8 * n5.x), uFine);
   vec3 ob = vec3(.60, .80, 1.) * (s.g * 1.35 + s.b * .40) * clump;
   vec3 gas = vec3(1., .12, .22) * s.a * (.10 + 1.3 * ridge * ridge * fine) * .30;
-  vec3 light = (blue + ob + gas) * edge * exp(-RED_ * dust * uDust * .55);
+  float skin = smoothstep(.15, .75, dust) * smoothstep(2.6, .9, dust) * clamp(wide.a * 2.2, 0., 1.6) * (.25 + 1.5 * n4.y) * (.4 + 1.4 * n5.y); // young stars light the skin of the dust
+  gas += vec3(1., .16, .24) * skin * (.10 + .55 * uFine);
+  vec3 light = (blue + ob * (1. - .3 * uFine) + gas) * edge * exp(-RED_ * dust * uDust * .55);
 
   if (uBand.y + uBand.z + uBand.w > .001) {
     vec3 warm = vec3(1., .42, .13) * dust * (1.1 + 2.4 * shock) * .55 + vec3(1., .75, .5) * s.a * clump * .6 + vec3(.25, .4, .6) * s.b * .12;
@@ -180,7 +187,7 @@ vec4 plate(vec2 p, float lod) { vec2 u = (p - uWin.xy) / (uWin.zw - uWin.xy); ve
 // March through old stars, bulge, thin disc and dust, front to back.
 const VOLUME = `${HEAD}${CAM}${PLATE}
 in vec2 vUv; out vec4 o;
-uniform sampler2D uNoise, uRing; uniform vec4 uBar, uBand, uCore; uniform float uFrame, uSteps; uniform vec3 uHalo;
+uniform sampler2D uNoise, uRing; uniform vec4 uBar, uBand, uCore, uLook; uniform float uFrame, uSteps, uFine; uniform vec3 uHalo;
 vec2 box(float o_, float d, float h) { float a = (-h - o_) / d, b = (h - o_) / d; return vec2(min(a, b), max(a, b)); }
 void main() {
   vec3 d = rayDir(vUv * 2. - 1.), e = uEye;
@@ -215,10 +222,10 @@ void main() {
       float oldR = texelFetch(uRing, ivec2(int(clamp(R * ROUT - R0, 0., float(NR - 1))), 0), 0).z;
       float fade = smoothstep(1.12, .8, R) * smoothstep(ZM, ZM * .5, az);
       float hz = .034 + .02 * R;
-      float od = oldR * fade * (.15 * exp(-R * .9) + .70 * exp(-R * 4.)), h2 = .0095 * uThin; vec3 tone = mix(vec3(1., .80, .56), vec3(.80, .86, 1.), smoothstep(.12, .75, R) * .8);
-      vec3 old = od * (tone * .68 * exp(-az / h2) / (2. * h2) + tone * vec3(1., .93, .84) * .32 * exp(-az / hz) / (2. * hz));
+      float od = oldR * mix(uLook.x, 1., .5) * fade * (.15 * exp(-R * .9) + .70 * exp(-R * 4.)), h2 = .0095 * uThin; vec3 tone = mix(vec3(1., .80, .56), vec3(.80, .86, 1.), smoothstep(.12, .75, R) * .8);
+      vec3 old = od * (1. - .55 * uFine) * (tone * .68 * exp(-az / h2) / (2. * h2) + tone * vec3(1., .93, .84) * .32 * exp(-az / hz) / (2. * hz));
       float q2 = R * R + p.z * p.z * 1.9 + .00012;
-      vec3 bulge = mix(vec3(1., .90, .74), vec3(1., .78, .52), smoothstep(.0, .012, q2)) * .0060 / (pow(q2, 1.33)) * smoothstep(.55, .03, sqrt(q2)) * smoothstep(ZM, ZM * .5, az);
+      vec3 bulge = mix(vec3(1., .90, .74), vec3(1., .78, .52), smoothstep(.0, .012, q2)) * .0060 * uLook.x / (pow(q2, 1.33)) * smoothstep(.55, .03, sqrt(q2)) * smoothstep(ZM, ZM * .5, az);
       float lane = 0.;
       if (uBar.x > .01) {
         float bx = dot(p, barX), by = dot(p, vec3(-barX.y, barX.x, 0.));
@@ -248,7 +255,7 @@ void main() {
         float a = atan(p.y, p.x), reach = smoothstep(uCore.y, uCore.y * .55, len) * smoothstep(.0, .05, az);
         vec4 nz = textureLod(uNoise, vec2(a * .47746 + sign(p.z) * .3, len * 1.1 - uCore.z * .02), 1.5);
         float f = pow(nz.y, 3.2) * 5. * (.4 + textureLod(uNoise, vec2(a * 1.43239, len * 3.1 - uCore.z * .03), 1.).y);
-        acc += uCore.x * reach * (vec3(1., .23, .30) * wall * f * .9 + vec3(.35, .62, 1.) * fill * (.25 + .5 * mix(.6, f, smoothstep(.1, .7, R / half_)))) * exp(-len * 3.4) * dt * 9.;
+        acc += uCore.x * reach * (vec3(1., .30, .30) * wall * f * .42 + vec3(.30, .55, 1.) * fill * .45 * (.25 + .5 * mix(.6, f, smoothstep(.1, .7, R / half_)))) * exp(-len * 3.4) * dt * 9.;
         float edge_ = max(0., 1. - len * len / 1.2);
         acc += uBand.w * mix(uHalo, vec3(1., .82, .95), exp(-len * 9.) * .7) * (.35 + 2.2 * nz.y * nz.y + .5 * f) * edge_ * edge_ / pow(1. + 60. * len * len, 1.25) * dt * 2.4;
       }
@@ -274,7 +281,7 @@ const STAR_F = `${HEAD}
 in vec3 vC; in vec2 vP; out vec4 o;
 void main() {
   vec2 q = (gl_PointCoord - .5) * vP.x; float r2 = dot(q, q);
-  float core = exp(-r2 / (2. * vP.y * vP.y)) ;
+  float core = exp(-r2 / (2. * vP.y * vP.y)) * smoothstep(vP.x * .5, vP.x * .36, sqrt(r2));
   float wing = .02 / (1. + r2 * r2 * .02) * smoothstep(vP.x * .5, vP.x * .2, sqrt(r2));
   o = vec4(vC * (core + wing), 0.);
 }`;
@@ -302,12 +309,12 @@ void main() {
 // Old field, bulge and dwarf stars.
 const FIELD_V = `${HEAD}${DISCPOS}${CAM}${PLATE}${EXTINCT}
 layout(location=0) in vec4 aA; layout(location=1) in vec4 aB;
-uniform float uPx, uGain; uniform vec4 uBand; out vec3 vC; out vec2 vP;
+uniform float uPx, uGain; uniform vec4 uBand, uLook; out vec3 vC; out vec2 vP;
 void main() {
   gl_Position = vec4(2., 2., 2., 1.); gl_PointSize = 1.; vC = vec3(0.); vP = vec2(1.);
   vec3 w; float lum = aB.y;
   if (aB.w < .5) { w = vec3(onDisc(aA.x, aA.y, aA.zw, 0.), aB.x); lum *= .35 + texelFetch(uRing, ivec2(int(aA.x), 0), 0).z * .5; }
-  else w = aA.xyz;
+  else { w = aA.xyz; if (aB.w < 1.5) lum *= uLook.x; }
   vec4 c = toClip(w); if (c.w < .02 || abs(c.x) > c.w * 1.05 || abs(c.y) > c.w * 1.05) return;
   vec3 col = blackbody(aB.z) * lum * uGain * seenThrough(w) * (uBand.x + .4 * uBand.y);
   float f = max(col.r, max(col.g, col.b)); if (f < .002) return;
@@ -317,11 +324,11 @@ void main() {
 // Visiting galaxies: a clump of stars, the loosest trailing back along the path already travelled.
 const DWARF_V = `${HEAD}${CAM}${PLATE}${EXTINCT}
 layout(location=0) in vec4 aA; layout(location=1) in vec4 aB;
-uniform vec4 uTrail[24]; uniform float uSize, uPx, uGain, uSpin; uniform vec4 uBand; out vec3 vC; out vec2 vP;
+uniform vec4 uTrail[24]; uniform float uSize, uPx, uGain, uTurn; uniform vec4 uBand; out vec3 vC; out vec2 vP;
 void main() {
   gl_Position = vec4(2., 2., 2., 1.); gl_PointSize = 1.; vC = vec3(0.); vP = vec2(1.);
   float u = aB.w * uTrail[0].w; int i = int(u); vec3 base = mix(uTrail[min(i, 23)].xyz, uTrail[min(i + 1, 23)].xyz, fract(u));
-  float cs = cos(uSpin), sn = sin(uSpin); vec3 l = vec3(cs * aA.x - sn * aA.y, sn * aA.x + cs * aA.y, aA.z);
+  float cs = cos(uTurn), sn = sin(uTurn); vec3 l = vec3(cs * aA.x - sn * aA.y, sn * aA.x + cs * aA.y, aA.z);
   vec3 w = base + l * uSize * (1. + .35 * aB.w);
   vec4 c = toClip(w); if (c.w < .02 || abs(c.x) > c.w * 1.05 || abs(c.y) > c.w * 1.05) return;
   vec3 col = blackbody(aB.z) * aB.y * uGain * seenThrough(w) * (uBand.x + .4 * uBand.y);
@@ -340,12 +347,24 @@ void main() {
   if (c.w < .02) { gl_Position = vec4(2., 2., 2., 1.); return; }
   if (aB.w < 1.5) vB.rgb *= seenThrough(aA.xyz);
   vec2 s = aA.w > 0. ? aA.w / uTan : -aA.w * 2. / uView * c.w;
+  if (aB.w > 3.5) { // drawn out from aA towards aC
+    vec4 e = toClip(aC.xyz); if (e.w < .02) { gl_Position = vec4(2., 2., 2., 1.); return; }
+    vec2 asp = vec2(uTan.x / uTan.y, 1.), a = c.xy / c.w * asp, b = e.xy / e.w * asp, d = b - a, t = d / max(length(d), 1e-4), n = vec2(-t.y, t.x); float w = aA.w / uTan.y / c.w;
+    vec2 p = mix(a - t * w * .5, b + t * w * .5, q.x * .5 + .5) + n * q.y * w; gl_Position = vec4(p / asp * c.w, 0., c.w); return;
+  }
   gl_Position = c + vec4(q * s, 0., 0.);
 }`;
 const SPRITE_F = `${HEAD}
 in vec2 vQ; in vec4 vB; in vec4 vC; out vec4 o; uniform sampler2D uNoise;
 void main() {
-  float r = length(vQ), kind = vB.w; vec3 c = vB.rgb; if (r > 1. && kind != 1.) discard;
+  float r = length(vQ), kind = vB.w; vec3 c = vB.rgb;
+  if (kind > 3.5) { // a thread of gas, thinning towards its tail
+    float x = vQ.x * .5 + .5; vec2 h = vec2(vC.w, vC.w * 7.3); vec4 a = texture(uNoise, vec2(x * .35, vQ.y * .10) + h), b = texture(uNoise, vec2(x * 1.3, vQ.y * .3) + h.yx);
+    float y = vQ.y + (a.x - .5) * 1.5 + (b.x - .5) * .5, w = .22 + .6 * x;
+    float f = exp(-y * y / (w * w * .5)) * (.12 + 2. * pow(b.y, 2.2)) * smoothstep(0., .12, x) * pow(1. - x, .8) * smoothstep(1., .75, abs(vQ.y));
+    o = vec4(c * f, 0.); return;
+  }
+  if (r > 1. && kind != 1.) discard;
   if (kind < .5) { o = vec4(c * exp(-r * r * 5.) * smoothstep(1., .6, r), 0.); return; } // glow
   if (kind < 1.5) { // flash with diffraction spikes
     vec2 q = abs(mat2(.9848, .1736, -.1736, .9848) * vQ); float g = .5 / (1. + r * r * 900.) + exp(-r * r * 60.) * .25;
@@ -355,22 +374,100 @@ void main() {
   vec2 h = vC.xy;
   vec4 a = texture(uNoise, vQ * .16 + h), b = texture(uNoise, vQ * .5 + h.yx);
   if (kind < 2.5) { // remnant shell: oxygen inside, hydrogen outside
-    float d = r + (a.x - .5) * .42 + (b.x - .5) * .16, f = pow(b.y, 2.2) * 2.6 + pow(a.y, 2.) * .8;
-    float outer = exp(-pow((d - .72) / .05, 2.)), inner = exp(-pow((d - .58) / .11, 2.)), fill = smoothstep(.75, .2, d) * .10;
+    float worn = vC.z, an = vC.w * 6.283, tone = fract(vC.w * 5.3); // old ones are torn and lopsided, each in its own way
+    vec2 q = mat2(cos(an), sin(an), -sin(an), cos(an)) * vQ; q.y *= 1. + .7 * worn * fract(vC.w * 7.1);
+    float d = length(q) + (a.x - .5) * (.42 + 1.0 * worn) + (b.x - .5) * (.16 + .5 * worn), f = (pow(b.y, 2.2) * 2.6 + pow(a.y, 2.) * .8) * mix(1., .25 + 2.2 * smoothstep(.4, .7, a.y), worn);
+    float outer = exp(-pow((d - .72) / .05, 2.)) * (1. - .6 * worn * tone), inner = exp(-pow((d - .58) / (.11 + .1 * worn), 2.)) * (1. - .7 * worn * (1. - tone)), fill = smoothstep(.75, .2, d) * (.10 + .25 * worn * tone);
     o = vec4((vec3(1., .25, .22) * outer * 1.2 + vec3(.22, .85, .80) * inner + vec3(.3, .5, .9) * fill) * f * c * smoothstep(1., .85, r), 0.); return;
   }
   float d = r + (a.x - .5) * .8 + (b.x - .5) * .3; // cloud
-  o = vec4(c * smoothstep(.85, .05, d) * (.15 + 1.6 * b.y * b.y) * (.4 + a.y), 0.);
+  o = vec4(c * smoothstep(.85, .05, d) * (.15 + 1.6 * b.y * b.y) * (.4 + a.y) * smoothstep(1., .6, r), 0.);
+}`;
+
+// Loose outer stars: each ring of the sheet is a closed ribbon, however far the tide has pulled it.
+const SHEET_V = `${HEAD}${CAM}${PLATE}${EXTINCT}
+layout(location=0) in vec4 aA; layout(location=1) in vec4 aB;
+uniform sampler2D uSheetA, uSheetB; uniform float uMix, uPx, uGain, uSoft, uFall; uniform vec4 uBand, uSheet, uWave; uniform vec3 uHub; out vec3 vC; out vec2 vP;
+float lit(int j) { return texelFetch(uSheetB, ivec2(0, int(uSheet.x) + j), 0).w; }
+vec3 at(int j, int i) { ivec2 c = ivec2((i + ${SI}) % ${SI}, int(uSheet.x) + j); return mix(texelFetch(uSheetA, c, 0).xyz, texelFetch(uSheetB, c, 0).xyz, uMix); }
+void main() {
+  gl_Position = vec4(2., 2., 2., 1.); gl_PointSize = 1.; vC = vec3(0.); vP = vec2(1.);
+  int j = int(aA.x), i = int(aA.y); float u = fract(aA.y);
+  vec3 a = at(j, i - 1), b = at(j, i), c = at(j, i + 1), d = at(j, i + 2);
+  float seg = length(c - b); if (seg > .75) return;
+  vec3 p = .5 * (2. * b + (c - a) * u + (2. * a - 5. * b + 4. * c - d) * u * u + (3. * b - a - 3. * c + d) * u * u * u);
+  vec3 t = normalize(c - a + 1e-5), rad = p - uHub, n = normalize(rad - t * dot(rad, t) + 1e-5), m = cross(t, n);
+  vec3 w = p + n * aA.z * uSheet.w + m * aA.w * uSheet.w * .35 + t * aB.w * .01;
+  vec4 q = toClip(w); if (q.w < .02 || abs(q.x) > q.w * 1.1 || abs(q.y) > q.w * 1.1) return;
+  float pull = clamp(seg / (TAU * length(rad) / ${SI}.) - 1., 0., 2.);
+  vec3 tone = blackbody(mix(aB.z, 11000., clamp(uSheet.z + pull * .35, 0., 1.) * step(.55, fract(aB.z * .137))));
+  float arm = 1.;
+  if (uWave.w != 0.) { // the neighbour's own two arms
+    float l = length(rad) + 1e-4, cn = cos(uWave.x), sn = sin(uWave.x), ci = cos(uWave.y), a = atan(-sn * ci * rad.x + cn * ci * rad.y + sin(uWave.y) * rad.z, cn * rad.x + sn * rad.y);
+    arm = mix(.22 + 2.6 * pow(.5 + .5 * cos(2. * a - uWave.w * 5. * log(l * 12.) - uWave.z), 2.5), 1., max(clamp(pull, 0., 1.), smoothstep(.2, .06, l))); tone = mix(tone, vec3(.62, .80, 1.15), clamp(arm - 1., 0., .8) * .8);
+  }
+  vec3 col = arm * tone * (uSoft > .01 ? .05 : aB.y * .5) * lit(j) * uSheet.y * exp(-uFall * aA.x * max(0., 1. - pull * .7)) * (1. + pull * .9) * smoothstep(.75, .3, seg) * (uBand.x + .4 * uBand.y);
+  if (uBand.z > .01) col += vec3(.25, .7, .9) * .04 * uSheet.y * uBand.z * .9;
+  if (uSoft > .01) { float wide = 1.4 + 1.3 * pull; col /= wide * wide; float s = min(190., uPx * 36. * uSoft * wide); vP = vec2(s, s * .21); vC = col * .060 * uGain * seenThrough(w); gl_PointSize = s; gl_Position = q; return; }
+  col *= uGain * seenThrough(w); float f = max(col.r, max(col.g, col.b)); if (f < .002) return;
+  float sig = .6 * uPx, size = clamp(sig * (4.5 + 2. * log2(1. + f)), 3., 24.);
+  vP = vec2(size, sig); vC = col; gl_PointSize = size; gl_Position = q;
+}`;
+// Close up, starlight comes apart into stars. They are drawn from a hash of their own orbit, so they
+// keep their places as they turn; three sizes of grid and two overlapping generations trade places unseen.
+const MICRO_V = `${HEAD}${CAM}${PLATE}${EXTINCT}
+uniform sampler2D uPolar, uRing; uniform vec4 uGrid, uGen; uniform float uPx, uGain, uFine, uLevel; uniform vec2 uMN; uniform vec4 uBand, uLook; out vec3 vC; out vec2 vP;
+void main() {
+  gl_Position = vec4(2., 2., 2., 1.); gl_PointSize = 1.; vC = vec3(0.); vP = vec2(1.);
+  int M = int(uMN.x), N = int(uMN.y), id = gl_VertexID, pop = id / (M * N); id -= pop * M * N;
+  int oct = pop % 3, gen = pop / 3; float h = uGrid.z * exp2(float(oct)), age = gen == 0 ? uGen.x : uGen.y;
+  float amount = (oct == 0 ? uGrid.w : oct == 2 ? 1. - uGrid.w : 1.) * (gen == 0 ? uGen.z : uGen.w); if (amount < .01) return;
+  float ir = floor(uGrid.x / h) + float(id % M - M / 2), r0 = (ir + .5) * h; if (r0 < h || r0 > ROUT * 1.05) return;
+  float n = floor(TAU * r0 / h), ia = mod(floor((uGrid.y - om(r0) * age) / TAU * n) + float(id / M - N / 2), n);
+  vec2 s = vec2(ir, ia) + float(gen) * 17.3 + (uLevel - float(oct)) * 5.71;
+  float a1 = hash(s), a2 = hash(s + 31.7), a3 = hash(s + 57.1), a4 = hash(s * 1.37 + 9.1);
+  float r = r0 + (a1 - .5) * h * 1.3, a = TAU * (ia + a2) / n + om(r) * age;
+  vec2 xy = vec2(cos(a), sin(a)) * r / ROUT; vec3 w = vec3(xy, (a4 - .5) * .010);
+  vec4 c = toClip(w); if (c.w < .02 || abs(c.x) > c.w * 1.03 || abs(c.y) > c.w * 1.03) return;
+  vec4 m = textureLod(uPolar, vec2(a / TAU, r / ROUT * ROUT / PR), 1.);
+  float old = texelFetch(uRing, ivec2(int(clamp(r - R0, 0., float(NR - 1))), 0), 0).z, young = m.g * 1.4 + m.b * .9;
+  float dens = .16 + .5 * old + young, blue = step(a3, .8 * young / dens);
+  if (hash(s + 77.7) > dens * 1.5) return;
+  float L = pow(max(hash(s + 5.5), .004), -.85) * .05 * (.45 + .5 * blue);
+  vec3 tone = blackbody(blue > .5 ? 8000. + 14000. * a4 * a4 : 3500. + 2600. * a3);
+  vec3 col = tone * L * amount * uFine * uGain * seenThrough(w) * (uBand.x + .5 * uBand.y);
+  float f = max(col.r, max(col.g, col.b)); if (f < .004) return;
+  float sig = .56 * uPx * (1. + .3 * smoothstep(.4, 6., f)), size = clamp(sig * (4.5 + 2.6 * log2(1. + f)), 3., 30.);
+  vP = vec2(size, sig); vC = col; gl_PointSize = size; gl_Position = c;
+}`;
+// The core's jets: two thin beams, knotted, billowing where they run into the halo.
+const BEAM_V = `${HEAD}${CAM}
+uniform vec4 uBeam; out vec2 vQ;
+void main() {
+  vec2 q = vec2((gl_VertexID & 1), (gl_VertexID >> 1) * 2 - 1); vec4 a = toClip(vec3(0., 0., 0.)), b = toClip(vec3(0., 0., uBeam.x));
+  vec2 asp = vec2(uTan.x / uTan.y, 1.), A = a.xy / a.w * asp, B = b.xy / b.w * asp, d = B - A, t = d / max(length(d), 1e-4), n = vec2(-t.y, t.x); float w = .16 / uTan.y / a.w;
+  vQ = vec2(q.x * 1.12, q.y); gl_Position = vec4((mix(A, B, q.x * 1.12) + n * q.y * w) / asp, 0., 1.);
+}`;
+const BEAM_F = `${HEAD}
+in vec2 vQ; out vec4 o; uniform sampler2D uNoise; uniform vec4 uBeam, uBand;
+void main() {
+  float x = vQ.x, y = vQ.y, T = uBeam.z * .05, side = sign(uBeam.x);
+  vec4 n = texture(uNoise, vec2(x * .55 - T, y * .16 + side * .2)), k = texture(uNoise, vec2(x * 1.6 - T * 1.7, .3 + side * .1));
+  float w = .025 + .05 * x, c = y + (n.x - .5) * .10 * x, core = exp(-c * c / (w * w)), sheath = exp(-c * c / (w * w * 14.));
+  float knots = .35 + 2.6 * pow(k.y, 3.), fade = smoothstep(.0, .04, x) * (1.15 - x) * smoothstep(1.05, .55, x);
+  float l = length(vec2((x - .93) * 2.6, y * 1.25 + (n.w - .5) * .7)), lobe = smoothstep(.62, .1, l) * (.15 + 1.7 * pow(n.y, 2.4));
+  vec3 vis = (vec3(.80, .90, 1.15) * core * knots * 1.3 + vec3(.26, .40, .85) * sheath * (.10 + n.y * .30)) * fade + vec3(.40, .36, .80) * lobe * .20;
+  o = vec4(vis * uBeam.y * (uBand.x + uBand.w + .5 * uBand.y + 1.5 * uBand.z), 0.);
 }`;
 
 const SKYCAM = `${CAM}
 bool sky(vec3 dir, out vec2 ndc) { float z = dot(dir, uFwd); ndc = vec2(dot(dir, uRight) / uTan.x, dot(dir, uUp) / uTan.y) / max(z, 1e-4); return z > .1 && abs(ndc.x) < 1.2 && abs(ndc.y) < 1.2; }`;
 const SKY = `${HEAD}${CAM}
-in vec2 vUv; out vec4 o; uniform sampler2D uNoise;
+in vec2 vUv; out vec4 o; uniform sampler2D uNoise; uniform vec3 uSkyA, uSkyB;
 void main() {
   vec3 d = rayDir(vUv * 2. - 1.); vec2 u = vec2(atan(d.y, d.x) / TAU * 2., d.z);
   float n = texture(uNoise, u * .8).x * .6 + texture(uNoise, u * 2.7).x * .4;
-  o = vec4(mix(vec3(.0036, .0042, .0066), vec3(.0092, .0076, .0072), smoothstep(.3, .75, n)), 1.);
+  o = vec4(mix(uSkyA, uSkyB, smoothstep(.3, .75, n)), 1.);
 }`;
 // Tiny far galaxies.
 const FAR_V = `${HEAD}${SKYCAM}
@@ -390,6 +487,26 @@ void main() {
   if (k > .5) { float a = atan(q.y, q.x); disc *= .55 + .9 * pow(.5 + .5 * cos(2. * a + vC.z * log(r + .04) * 5. + vC.w * 6.), 2.); }
   vec3 col = mix(vB.rgb, vec3(1., .72, .45), exp(-r * 6.) * .7);
   o = vec4(col * (core + disc) * smoothstep(1., .55, r), 1.);
+}`;
+// The other galaxies of this story, far off: a spiral, a ragged patch, an old lens with a torn hem, a pair.
+const SMUDGE_V = `${HEAD}${SKYCAM}
+uniform vec4 uDir; uniform vec2 uView; out vec2 vQ;
+void main() {
+  vec2 q = vec2((gl_VertexID & 1) * 2 - 1, (gl_VertexID >> 1) * 2 - 1), n; vQ = q;
+  if (!sky(uDir.xyz, n)) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  gl_Position = vec4(n + q * uDir.w * 2. / uView, 0., 1.);
+}`;
+const SMUDGE_F = `${HEAD}
+in vec2 vQ; out vec4 o; uniform sampler2D uNoise; uniform vec4 uKind, uTone;
+float el(vec2 p, float a, float q) { float c = cos(a), s = sin(a); p = vec2(c * p.x - s * p.y, (s * p.x + c * p.y) / q); return length(p); }
+void main() {
+  vec2 q = vQ * 1.15; float k = uKind.x, cut = smoothstep(1., .5, length(vQ)); vec4 n = texture(uNoise, q * .16 + uKind.y), m = texture(uNoise, q * .45 + uKind.y);
+  vec3 c = vec3(0.), blue = vec3(.50, .70, 1.), gold = vec3(1., .74, .46);
+  if (k < .5) { float r = el(q, .7, .62), a = atan(q.y * .85 + q.x * .5, q.x * .85 - q.y * .5); c = gold * exp(-r * 13.) * 1.5 + mix(gold, blue, uTone.x) * exp(-r * 4.) * (.35 + 1.3 * pow(.5 + .5 * cos(2. * a + 4.5 * log(r + .05)), 2.)) * (.4 + m.y); }
+  else if (k < 1.5) c = blue * smoothstep(.75, .0, length(q * vec2(1., 1.35)) + (n.x - .5) * 1.5) * (.25 + 1.3 * m.y * m.y) + vec3(1., .3, .4) * pow(m.z, 6.) * .3 * smoothstep(.5, .1, length(q));
+  else if (k < 2.5) { float r = el(q - vec2(-.22, .2), -.5, .42); c = gold * (exp(-r * 9.) * 1.6 + exp(-r * 4.) * .4) + blue * exp(-pow((q.x * .7 + q.y * .7 + (n.x - .5) * .5) / .16, 2.)) * smoothstep(-.1, .2, q.x * .7 - q.y * .7) * m.y * m.y * .7; }
+  else { float r = el(q - vec2(-.28, .12), .4, .6), s = el(q - vec2(.34, -.16), -.8, .5), arc = length(q - vec2(.05, .28)); c = gold * (exp(-r * 12.) + exp(-s * 13.)) * 1.5 + blue * (exp(-r * 5.) + exp(-s * 5.)) * (.3 + m.y) * .8 + blue * .30 * exp(-pow((arc - .46 + (n.x - .5) * .1) / .05, 2.)) * smoothstep(-.35, .3, -q.y + .05); }
+  o = vec4(c * uTone.y * cut, 0.);
 }`;
 // Foreground stars of our own galaxy, with the telescope's spikes on the brightest.
 const NEAR_V = `${HEAD}${SKYCAM}
@@ -459,5 +576,6 @@ export const PROGRAMS = {
   noise: [QUAD, NOISE], unwrap: [QUAD, UNWRAP], map: [QUAD, MAP], hii: [HII_V, HII_F], volume: [QUAD, VOLUME],
   cluster: [CLUSTER_V, STAR_F], field: [FIELD_V, STAR_F], dwarf: [DWARF_V, STAR_F], sprite: [SPRITE_V, SPRITE_F],
   sky: [QUAD, SKY], far: [FAR_V, FAR_F], near: [NEAR_V, NEAR_F],
+  sheet: [SHEET_V, STAR_F], micro: [MICRO_V, STAR_F], beam: [BEAM_V, BEAM_F], smudge: [SMUDGE_V, SMUDGE_F],
   down: [QUAD, DOWN], up: [QUAD, UP], copy: [QUAD, COPY], develop: [QUAD, DEVELOP],
 };

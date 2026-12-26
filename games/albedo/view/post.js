@@ -32,7 +32,7 @@ export function makePost(renderer) {
   const pass = (src, dst, x, y) => { blur.uniforms.uMap.value = src.texture; blur.uniforms.uStep.value.set(x, y); mesh.material = blur; renderer.setRenderTarget(dst); renderer.render(scene, cam); };
   return {
     main, u: fin.uniforms,
-    size(w, h) { main.setSize(w, h); const hw = w >> 1, hh = h >> 1; a.setSize(hw, hh); b.setSize(hw, hh); c.setSize(w >> 3, h >> 3); d.setSize(w >> 3, h >> 3); fin.uniforms.uAspect.value.set(w / Math.min(w, h), h / Math.min(w, h)); fin.uniforms.uPx.value.set(1 / w, 1 / h); },
+    size(w, h, dense) { if (main.samples !== (dense ? 2 : 4)) { main.dispose(); main.samples = dense ? 2 : 4; } main.setSize(w, h); const hw = w >> 1, hh = h >> 1; a.setSize(hw, hh); b.setSize(hw, hh); c.setSize(w >> 3, h >> 3); d.setSize(w >> 3, h >> 3); fin.uniforms.uAspect.value.set(w / Math.min(w, h), h / Math.min(w, h)); fin.uniforms.uPx.value.set(1 / w, 1 / h); },
     run() {
       const w = a.width, h = a.height, k = h / 450;
       pass(main, b, (k * 0.9) / w, 0); pass(b, a, 0, (k * 0.9) / h);

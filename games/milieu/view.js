@@ -1,14 +1,20 @@
 import { makeRng } from '../../shared/rng.js';
-import { W, H, KINDS, MACRO, NEUTRO, BCELL, TREG, SENTRY, KILLER, PHAGE } from './sim.js';
+import { W, H, KINDS, MASK, MACRO, NEUTRO, BCELL, TREG, SENTRY, KILLER, PHAGE } from './sim.js';
 import { makeGL } from './gl.js';
 import { paintAtlas, SPRITE, SIZE, LAYERS } from './atlas.js';
 import { anatomy, RAYS } from './anatomy.js';
-import { FAM, PAL } from './palette.js';
+import { FAM, palOf } from './palette.js';
 import * as SH from './shaders.js';
 
 const MAXW = 420;       // rows for bodies that move
 const lerp = (a, b, t) => a + (b - a) * t;
 const TAU = Math.PI * 2;
+// How alarm stains each body, and the shade that falls where breath (in a leaf, light) runs short.
+const MOOD = {
+  home: { hot: [1.06, .74, .64, 1], shade: [.55, .5, .55], dim: [.3, .1, .4] },
+  leaf: { hot: [1.32, 1.02, .42, 2.6], shade: [.16, .3, .36], dim: [.62, .16, .62] },
+  gill: { hot: [1.08, .72, .62, 1], shade: [.42, .4, .56], dim: [.62, .25, .5] },
+};
 
 const BODY = {
   [MACRO]: { r: 1.28, fam: 'macro', nuc: .4, core: 'core', dots: 74, hw: .06 },
@@ -60,8 +66,9 @@ export function createView(canvas) {
   }
 
   let A = null, world = null, seenT = -1, tickAt = 0;
-  let nc, ROWS, BASEW, rad, state, texR, texS, setGround, setCells, setNuclei, setOrg, setField, setLining, setRot, setRope, mats, reds, strips;
-  const crit = G.instances(12, 3200), bodyMols = G.instances(8, 24000), nucMols = G.instances(8, 6000);
+  let PALET, host, tone, plastids = [], sea = [], nudge = null, nc, ROWS, BASEW, rad, state, texR, texS, setGround, setCells, setNuclei, setOrg, setField, setLining, setRot, setRope, mats, reds, strips;
+  const plast = G.instances(8, 2600), foam = G.instances(8, 700);
+  const crit = G.instances(12, 4200), bodyMols = G.instances(8, 24000), nucMols = G.instances(8, 6000);
   let shown;            // per cell: smoothed size, health, infection
   let bodies = new Map(), bugs = new Map(), ghosts = [], freeRows = [];
   const rng = makeRng(4242);
@@ -77,7 +84,8 @@ export function createView(canvas) {
   const pickOf = (list, r) => { let k = r.next() * list.reduce((s, q) => s + q[1], 0); for (const q of list) if ((k -= q[1]) <= 0) return q; return list[0]; };
 
   function build(sim) {
-    world = sim.world; A = anatomy(world); nc = world.nc;
+    world = sim.world; A = anatomy(world); nc = world.nc; host = world.host; PALET = palOf(host); tone = MOOD[host]; nudge = new Float32Array(nc * 2);
+    const leaf = !!world.P.cells, water = !!world.P.water;
     const r = makeRng(world.seed ^ 0x9a11);
     ROWS = 2 * nc + 2 * MAXW; BASEW = 2 * nc;
     rad = new Float32Array(RAYS * ROWS * 2); state = new Float32Array(4 * ROWS * 4);
@@ -91,26 +99,27 @@ export function createView(canvas) {
       const used = [0, 0, 0];
       for (const k of world.near[i]) if (A.cells[k].fam !== undefined) used[A.cells[k].fam]++;
       const w = used.map((u, k) => u * 1.1 + r.next() * 1.4 + (k === 1 ? .15 : 0));
-      c.fam = w.indexOf(Math.min(...w));
+      c.fam = w.indexOf(Math.min(...w)); const skinCell = leaf && c.row === 0;
       setRays(i, c.r); setRays(nc + i, c.nuc);
-      put(i, c.x, c.y, 1, 0, fams[c.fam], c.tone, 1, 1, 0, perimeter(i, 1), c.hue, 1);
+      put(i, c.x, c.y, 1, 0, skinCell ? FAM.nucleus : fams[c.fam], c.tone, 1, 1, 0, perimeter(i, 1), c.hue, 1);
       put(nc + i, c.x + c.nx, c.y + c.ny, 1, 0, FAM.nucleus, c.hue, 1, 1, 0, perimeter(nc + i, 1), c.tone, .85);
     });
     texR.set(rad);
     shown = A.cells.map((_, i) => ({ s: sim.state.c.size[i] > 0 ? 1 : 0, h: 1, v: 0, rot: 0 }));
 
     // ---- static molecules ----
+    plastids = [];
     const ground = [], cells = [], nuclei = [], field = [], rot = [];
     const sp = .235;
     for (let y = -2, j = 0; y < H + 2; y += sp * .866, j++) for (let x = -2 + (j & 1) * sp / 2; x < W + 2; x += sp) {
       const px = x + r.range(-.055, .055), py = y + r.range(-.055, .055), [v, k] = A.wall(px, py);
-      if (v < -.12) { const q = pickOf(PACK.plasma, r); ground.push(px, py, q[2] * Z * r.range(.85, 1.2), r.next() * TAU, spr(q[0], r), q[0] === 'why' ? (r.chance(.5) ? FAM.teal : FAM.plasma) : r.chance(.08) ? FAM.honey : FAM.plasma, r.next(), -1); }
-      else if (k < -.55) { const q = pickOf(PACK.mucus, r); if (r.chance(.8)) ground.push(px, py, q[2] * Z * r.range(.85, 1.2), r.next() * TAU, spr(q[0], r), r.chance(.14) ? FAM.honey : FAM.mucus, r.next(), -1); }
+      if (v < -.12) { const q = pickOf(leaf ? PACK.mucus : PACK.plasma, r); ground.push(px, py, q[2] * Z * r.range(.85, 1.2), r.next() * TAU, spr(q[0], r), q[0] === 'why' ? (r.chance(.5) ? FAM.teal : FAM.plasma) : r.chance(.08) ? FAM.honey : FAM.plasma, r.next(), -1); }
+      else if (k < (leaf ? -.12 : -.55)) { const q = pickOf(PACK.mucus, r); if (r.chance(leaf ? .1 : water ? .035 : .8)) ground.push(px, py, q[2] * Z * r.range(.85, 1.2), r.next() * TAU, spr(q[0], r), r.chance(.14) ? FAM.honey : FAM.mucus, r.next(), -1); }
       else if (v > .2 && k > .2) { const q = pickOf(PACK.matrix, r); ground.push(px, py, q[2] * Z * r.range(.85, 1.25), r.next() * TAU, spr(q[0], r), r.chance(.16) ? FAM.ochre : r.chance(.06) ? FAM.umber : r.chance(.08) ? FAM.honey : FAM.matrix, r.next(), -1); }
     }
     const lining = [];
     for (let y = -2, j = 0; y < H + 2; y += .2, j++) for (let x = -2 + (j & 1) * .1; x < W + 2; x += .2) {
-      const px = x + r.range(-.05, .05), py = y + r.range(-.05, .05), [v, k] = A.wall(px, py), onV = Math.abs(v) < .2, onK = k > -.05 && k < .36;
+      const px = x + r.range(-.05, .05), py = y + r.range(-.05, .05), [v, k] = A.wall(px, py), onV = Math.abs(v) < .2, onK = !leaf && k > -.05 && k < .36;
       if ((onV || onK) && r.chance(.72)) { const q = pickOf(PACK.cell, r); lining.push(px, py, q[2] * 1.05 * r.range(.8, 1.15), r.next() * TAU, spr(q[0], r), onV ? FAM.wall : FAM.salmon, r.next(), -1); }
     }
     // collagen: ropes laid end to end in loose bundles
@@ -126,15 +135,21 @@ export function createView(canvas) {
       const inNuc = (x, y, m) => { const dx = x - c.nx, dy = y - c.ny, a = Math.atan2(dy, dx), k = (((a / TAU + 1) % 1) * RAYS) | 0; return Math.hypot(dx, dy) < c.nuc[k] + m; };
       const own = fams[c.fam], alt = fams[(c.fam + 1 + r.int(2)) % 3], R = 3;
       const mitos = [];
-      for (let t = 0; t < 60 && mitos.length < 3; t++) { const a = r.next() * TAU, d = r.range(.5, .8) * c.mean, x = Math.cos(a) * d, y = Math.sin(a) * d; if (at(x, y) < .74 && !inNuc(x, y, .3) && mitos.every((m) => Math.hypot(m[0] - x, m[1] - y) > .75)) { mitos.push([x, y, a + Math.PI / 2 + r.range(-.5, .5)]); org.push(x, y, .37 * r.range(.9, 1.15), mitos[mitos.length - 1][2], spr('mito', r), FAM.mito, r.next(), i); } }
+      if (leaf) {
+        const n = c.row ? Math.round(rad.per[i] / (c.row === 1 ? .66 : .84)) : 0;
+        for (let k = 0; k < n; k++) plastids.push({ i, a: (k + r.range(-.25, .25)) / n, z: r.range(.27, .35), sp: spr('mito', r), rnd: r.next(), v: r.range(.6, 1.2) * (i % 2 ? 1 : -1) });
+        for (let k = 0; k < 6; k++) { const R = lerp(c.r[(c.na / TAU * RAYS) | 0], 0, .27); org.push(Math.cos(c.na) * R + r.range(-.16, .16), Math.sin(c.na) * R + r.range(-.16, .16), .2, r.next() * TAU, spr('nucleosome', r), FAM.umber, r.next(), i); }
+      }
+      for (let t = 0; t < 60 && mitos.length < 3 && !leaf; t++) { const a = r.next() * TAU, d = r.range(.5, .8) * c.mean, x = Math.cos(a) * d, y = Math.sin(a) * d; if (at(x, y) < .74 && !inNuc(x, y, .3) && mitos.every((m) => Math.hypot(m[0] - x, m[1] - y) > .75)) { mitos.push([x, y, a + Math.PI / 2 + r.range(-.5, .5)]); org.push(x, y, .37 * r.range(.9, 1.15), mitos[mitos.length - 1][2], spr('mito', r), FAM.mito, r.next(), i); } }
       const inMito = (x, y) => mitos.some((m) => { const dx = x - m[0], dy = y - m[1], u = dx * Math.cos(m[2]) + dy * Math.sin(m[2]), w = -dx * Math.sin(m[2]) + dy * Math.cos(m[2]); return Math.abs(u) < .38 && Math.abs(w) < .19; });
       for (let y = -R, j = 0; y < R; y += sp * .866, j++) for (let x = -R + (j & 1) * sp / 2; x < R; x += sp) {
         const px = x + r.range(-.05, .05), py = y + r.range(-.05, .05), f = at(px, py);
         if (f > .95) continue;
+        if (leaf && inNuc(px, py, -.05)) { if (r.chance(.26)) { const q = pickOf(PACK.mucus, r); nuclei.push(px, py, q[2] * 1.2, r.next() * TAU, spr(q[0], r), FAM.chromatin, r.next(), i); } continue; }
         if (inNuc(px, py, -.05)) { const n = r.chance(.42); nuclei.push(px, py, (n ? .185 : .14) * r.range(.9, 1.2), r.next() * TAU, n ? spr('nucleosome', r) : spr(r.chance(.5) ? 'knob' : 'trio', r), n ? FAM.chromatin : FAM.nucleus, r.next(), i); continue; }
         if (inNuc(px, py, .1) || inMito(px, py)) continue;
         const q = pickOf(PACK.cell, r), rib = q[0] === 'ribosome' || q[0] === 'barrel';
-        cells.push(px, py, q[2] * Z * r.range(.85, 1.2), r.next() * TAU, spr(q[0], r), rib ? FAM.mito : r.chance(.13) ? alt : r.chance(.06) ? FAM.matrix : own, r.next(), i);
+        cells.push(px, py, q[2] * Z * r.range(.85, 1.2), r.next() * TAU, spr(q[0], r), rib && !leaf ? FAM.mito : leaf && c.row === 0 ? FAM.nucleus : r.chance(.13) ? alt : r.chance(.06) ? FAM.matrix : own, r.next(), i);
       }
       for (let k = 0; k < 46; k++) { const a = r.next() * TAU, f = Math.sqrt(r.next()) * .92, R2 = lerp(c.r[(a / TAU * RAYS) | 0], c.r[((a / TAU * RAYS) | 0) + 1 & 63], .5) * f; rot.push(Math.cos(a) * R2, Math.sin(a) * R2, r.range(.14, .3), r.next() * TAU, spr(r.pick(['lump', 'cleft', 'ribosome', 'hook', 'pair', 'bean']), r), r.chance(.6) ? FAM.umber : r.chance(.5) ? own : FAM.nucleus, r.next(), i); }
       // actin just under the skin
@@ -156,11 +171,16 @@ export function createView(canvas) {
     mats = [];
     for (let y = -1.5, j = 0; y < H + 1.5; y += .5, j++) for (let x = -1.5 + (j & 1) * .3; x < W + 1.5; x += .6) {
       const px = x + r.range(-.1, .1), py = y + r.range(-.08, .08), [v, k] = A.wall(px, py);
-      if (k < -.62) { const c = world.crypts.reduce((b, q) => { const d = Math.min(...q.pts.map((p) => (p[0] - px) ** 2 + (p[1] - py) ** 2)); return d < b[0] ? [d, q] : b; }, [1e9, null])[1]; mats.push({ x: px, y: py, a: A.flowDir(px, py, c.pts) + r.range(-.5, .5), r: r.next(), kind: -1, g: 0, seed: r.next(), i: Math.max(0, Math.min(H - 1, py | 0)) * W + Math.max(0, Math.min(W - 1, px | 0)) }); }
+      if (k < (leaf ? -.3 : -.62) && (!water || k > -1.75) && (!leaf || r.chance(.75))) { const c = [...world.crypts, ...world.plates].reduce((b, q) => { const d = Math.min(...q.pts.map((p) => (p[0] - px) ** 2 + (p[1] - py) ** 2)); return d < b[0] ? [d, q] : b; }, [1e9, null])[1]; mats.push({ x: px, y: py, a: A.flowDir(px, py, c.pts) + r.range(-.5, .5), r: r.next(), kind: -1, g: 0, seed: r.next(), i: Math.max(0, Math.min(H - 1, py | 0)) * W + Math.max(0, Math.min(W - 1, px | 0)) }); }
     }
-    // ---- red cells in three lanes ----
+    // ---- what the vessels carry: red cells, or a leaf's sugar ----
     reds = [];
-    for (let lane = -1; lane <= 1; lane++) for (let s = lane * .3 + 1; s < A.vesselLine.total; s += 1.46) reds.push({ s: s + r.range(-.12, .12), o: lane * 1.16 + r.range(-.1, .1), z: r.range(.62, .7), a: r.next() * TAU, w: r.range(-.4, .4), tilt: r.chance(.25) ? r.range(.6, 1) : r.range(0, .25), seed: r.next(), show: r.next() });
+    A.vesselLines.forEach((L, v) => {
+      const wide = world.vessels[v].r > 1.5, [x, y, tx, ty] = L.at(L.total / 2), g = Math.max(0, Math.min(H - 1, (y - 3.6) | 0)) * W + Math.max(0, Math.min(W - 1, x | 0));
+      const way = water && world.flow.u[g] * tx + world.flow.v[g] * ty > 0 ? -1 : 1; // gill blood runs against the sea
+      for (let lane = wide ? -1 : 0; lane <= (wide ? 1 : 0); lane++) for (let s = lane * .3 + 1; s < L.total; s += leaf ? .62 : wide ? 1.46 : 1.3) reds.push({ L, way, sap: leaf, s: s + r.range(-.12, .12), o: leaf ? r.range(-.75, .75) : lane * 1.16 + r.range(-.1, .1), z: leaf ? r.range(.14, .3) : wide ? r.range(.62, .7) : r.range(.52, .57), a: r.next() * TAU, w: r.range(-.4, .4), tilt: r.chance(.25) ? r.range(.6, 1) : r.range(0, .25), seed: r.next(), show: r.next() });
+    });
+    sea = water ? Array.from({ length: 520 }, () => ({ x: 0, y: 0, a: 0, life: 0, seed: r.next(), z: r.range(.5, 1.5) })) : [];
 
     // ---- wall strips ----
     strips = A.lines.map((L) => {
@@ -177,6 +197,7 @@ export function createView(canvas) {
       gl.bindVertexArray(null);
       return { vao, n: n * 2, crypt };
     });
+    caps.clear();
     bodies = new Map(); bugs = new Map(); ghosts = []; freeRows = Array.from({ length: MAXW }, (_, i) => MAXW - 1 - i); seenT = -1;
   }
   const setRays = (row, r) => { let s = 0; const o = row * RAYS * 2; for (let k = 0; k < RAYS; k++) { rad[o + k * 2] = r[k]; const q = r[(k + 1) & 63]; rad[o + k * 2 + 1] = s; s += Math.sqrt(r[k] * r[k] + q * q - 2 * r[k] * q * .99518); } for (let k = 0; k < RAYS; k++) rad[o + k * 2 + 1] /= s; rad.per ??= []; rad.per[row] = s; };
@@ -210,7 +231,7 @@ export function createView(canvas) {
       }
       let b = bodies.get(m.id[i]);
       if (!b) { if (!freeRows.length) continue; b = makeBody(m.id[i], m.type[i], m.x[i], m.y[i], first ? now - 10 : now); bodies.set(m.id[i], b); }
-      b.x0 = b.x; b.y0 = b.y; b.x = m.x[i]; b.y = m.y[i]; b.vx = m.vx[i]; b.vy = m.vy[i]; b.seen = seen; b.busy = m.busy[i]; b.sx = m.sx[i]; b.sy = m.sy[i];
+      b.x0 = b.x; b.y0 = b.y; b.x = m.x[i]; b.y = m.y[i]; b.vx = m.vx[i]; b.vy = m.vy[i]; b.seen = seen; b.busy = m.busy[i]; b.sx = m.sx[i]; b.sy = m.sy[i]; b.load = m.load[i]; b.prey = b.load > 0 ? S.strains[m.ls[i]] : null;
       if (m.fed[i] > b.fed) ate.push(b);
       b.fed = m.fed[i];
     }
@@ -221,14 +242,14 @@ export function createView(canvas) {
     for (let i = 0; i < S.pn; i++) {
       let q = bugs.get(p.id[i]);
       if (!q) bugs.set(p.id[i], q = { x0: p.x[i], y0: p.y[i], x: p.x[i], y: p.y[i], born: first ? now - 9 : now, seed: h1(p.id[i]), a: h1(p.id[i] + 7) * TAU });
-      q.x0 = q.x; q.y0 = q.y; q.x = p.x[i]; q.y = p.y[i]; q.vx = p.vx[i]; q.vy = p.vy[i]; q.kind = 4 + p.kind[i]; q.coat = p.coat[i]; q.st = p.st[i]; q.sx = p.sx[i]; q.sy = p.sy[i]; q.seen = seen; q.strain = S.strains[p.strain[i]]?.id;
+      q.x0 = q.x; q.y0 = q.y; q.x = p.x[i]; q.y = p.y[i]; q.vx = p.vx[i]; q.vy = p.vy[i]; q.kind = 4 + p.kind[i]; q.coat = p.coat[i]; q.st = p.st[i]; q.sx = p.sx[i]; q.sy = p.sy[i]; q.seen = seen; const own = S.strains[p.strain[i]]; q.strain = own?.id; q.mask = own && own.tr & MASK && !own.bare;
     }
     for (const [id, q] of bugs) if (q.seen !== seen) {
       bugs.delete(id);
       if (first || ghosts.length > 160) continue;
       let to = null, bd = 6;
       if (q.kind !== 8) for (const b of ate) { const d = (b.x - q.x) ** 2 + (b.y - q.y) ** 2; if (d < bd) { bd = d; to = b; } }
-      ghosts.push({ ...q, to, at: now });
+      if (to && !to.gone) { to.meals.push({ q, at: now, dx: (q.px ?? q.x) - (to.px ?? to.x), dy: (q.py ?? q.y) - (to.py ?? to.y), slot: to.bites++ }); if (to.meals.length > 5) to.meals.shift(); } else ghosts.push({ ...q, at: now });
     }
     ghosts = ghosts.filter((g) => now - g.at < 1.8);
   }
@@ -246,14 +267,15 @@ export function createView(canvas) {
       }
       if (f < .9 && T.nuc * T.r * .99 > f * T.r * .001) { const g = f / T.nuc; if (g < .9) chrom.push([...t, g, .13 * r.range(.85, 1.15), r.next() * TAU, spr(r.chance(.45) ? 'nucleosome' : 'knob', r), core, r.next()]); }
     }
-    return { id, type, row, x0: x, y0: y, x, y, vx: 0, vy: 0, dots, chrom, born, gone: 0, fed: 0, busy: 0, k: 1, ph: r.next() * TAU, ph2: r.next() * TAU, size: r.range(.9, 1.12), dir: r.next() * TAU, arms: type === SENTRY ? 5 + r.int(3) : 0, seen: 0, sx: -1, sy: -1, rays: new Float32Array(RAYS), nuc: new Float32Array(RAYS), tone: r.next() };
+    return { id, type, row, x0: x, y0: y, x, y, vx: 0, vy: 0, dots, chrom, born, gone: 0, fed: 0, busy: 0, k: 1, meals: [], bites: 0, load: 0, ph: r.next() * TAU, ph2: r.next() * TAU, size: r.range(.9, 1.12), dir: r.next() * TAU, arms: type === SENTRY ? 5 + r.int(3) : 0, seen: 0, sx: -1, sy: -1, rays: new Float32Array(RAYS), nuc: new Float32Array(RAYS), tone: r.next() };
   }
 
   const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   function pose(b, x, y, now, dt) {
     const T = BODY[b.type], sp = Math.hypot(b.vx, b.vy), age = Math.min(1, (now - b.born) / 1.1), bye = b.gone ? Math.max(0, 1 - (now - b.gone) / 1.5) : 1;
     if (sp > .02) b.dir += wrapA(Math.atan2(b.vy, b.vx) - b.dir) * Math.min(1, dt * 1.5);
-    const R = T.r * b.size * b.k, lean = Math.min(1, sp / .35), t = now;
+    const bite = b.meals.length ? b.meals[b.meals.length - 1] : null, cup = bite && now - bite.at < 1.3 ? Math.sin(Math.PI * Math.min(1, (now - bite.at + .15) / 1.45)) : 0, to = cup ? Math.atan2(bite.dy, bite.dx) : 0;
+    const R = T.r * b.size * b.k * (1 + .035 * Math.min(5, b.load)), lean = Math.min(1, sp / .35), t = now;
     const r = b.rays, n = b.nuc;
     for (let k = 0; k < RAYS; k++) {
       const a = k / RAYS * TAU;
@@ -263,7 +285,7 @@ export function createView(canvas) {
       else {
         const front = Math.cos(a - b.dir), amp = b.type === MACRO ? 1 : b.type === NEUTRO ? .8 : .3;
         q = R * (1 + amp * (.10 * Math.sin(3 * a + b.ph + t * .31) + .075 * Math.sin(5 * a - t * .43 + b.ph2) + .05 * Math.sin(8 * a + t * .37 + b.ph)) + lean * amp * (.30 * Math.pow(Math.max(0, front), 3) - .10 * Math.max(0, -front)));
-        if (b.type === MACRO && b.busy > 0) q *= 1 + .10 * Math.pow(Math.max(0, front), 2);
+        if (cup) { const d = Math.abs(wrapA(a - to)); q += R * cup * (.5 * Math.exp(-(((d - .52) / .21) ** 2)) - .16 * Math.exp(-((d / .26) ** 2))); } // two arms close round a meal
       }
       r[k] = q;
       const nr = T.r * b.size * b.k * T.nuc;
@@ -279,6 +301,15 @@ export function createView(canvas) {
   }
   const rayAt = (r, a) => { const f = (((a / TAU) % 1) + 1) % 1 * RAYS, k = f | 0; return lerp(r[k], r[(k + 1) & 63], f - k); };
 
+  // Ticks are coarse; the eye should see a curve, not a corner.
+  const seat = [0, 0];
+  function glide(q, x, y, dt) {
+    const far = q.px === undefined || (x - q.px) ** 2 + (y - q.py) ** 2 > 6, k = far ? 1 : 1 - Math.exp(-dt * 9);
+    seat[0] = far ? x : q.px + (x - q.px) * k; seat[1] = far ? y : q.py + (y - q.py) * k;
+    q.px = seat[0]; q.py = seat[1];
+    return seat;
+  }
+
   // ---- drawing ----
   const cam = { x: W / 2, y: H / 2, s: 30, jig: 1 };
   function common(prog, dpr, now) {
@@ -289,7 +320,8 @@ export function createView(canvas) {
     if (u.uR) gl.uniform2f(u.uR, canvas.width, canvas.height);
     if (u.uT) gl.uniform1f(u.uT, now % 4000);
     if (u.uBodies) gl.uniform1f(u.uBodies, layered);
-    if (u.uPal) gl.uniform3fv(u.uPal, PAL);
+    if (u.uPal) gl.uniform3fv(u.uPal, PALET);
+    if (u.uHot) { gl.uniform4fv(u.uHot, tone.hot); gl.uniform3fv(u.uShade, tone.shade); gl.uniform3fv(u.uDim, tone.dim); }
     if (u.uFa) { G.bind(0, texA); gl.uniform1i(u.uFa, 0); }
     if (u.uFb) { G.bind(1, texB); gl.uniform1i(u.uFb, 1); }
     if (u.uNoise) { G.bind(2, noise); gl.uniform1i(u.uNoise, 2); }
@@ -305,25 +337,45 @@ export function createView(canvas) {
     const S = sim.state;
     if (S.t !== seenT) observe(sim, now);
     
-    // tissue
+    // tissue: it breathes, and gives way to whoever pushes through
+    const settle = 1 - Math.exp(-dt * 3.2);
+    for (let i = 0; i < nc; i++) {
+      const c = A.cells[i]; let ax = Math.sin(now * .31 + c.hue * 40) * .035, ay = Math.cos(now * .27 + c.tone * 40) * .035;
+      for (const b of bodies.values()) if (b.px !== undefined && !b.gone) { const dx = c.x - b.px, dy = c.y - b.py, dd = dx * dx + dy * dy, R = c.mean + BODY[b.type].r * .95; if (dd < R * R && dd > 1e-4) { const d = Math.sqrt(dd), w = .42 * (1 - d / R) / d; ax += dx * w; ay += dy * w; } }
+      const L = Math.hypot(ax, ay), m = L > .3 ? .3 / L : 1;
+      nudge[i * 2] += (ax * m - nudge[i * 2]) * settle; nudge[i * 2 + 1] += (ay * m - nudge[i * 2 + 1]) * settle;
+    }
     for (let i = 0; i < nc; i++) {
       const q = shown[i], size = S.c.size[i], live = size > 0, target = live ? .55 + .45 * size : 0, k = 1 - Math.exp(-dt * (live ? 1.2 : 1.6));
       q.s += (target - q.s) * k; if (q.s < .02) q.s = 0;
       q.h += ((live ? Math.min(1, .15 + S.c.hp[i]) : .15) - q.h) * k;
       q.v += ((live && S.c.vst[i] >= 0 && !S.c.lat[i] ? S.c.vir[i] : 0) - q.v) * k;
       const c = A.cells[i];
-      put(i, c.x, c.y, q.s, 0, state[i * 16 + 4], c.tone, q.h, 1, q.v, rad.per[i], c.hue, 1);
+      const X = c.x + nudge[i * 2], Y = c.y + nudge[i * 2 + 1];
+      put(i, X, Y, q.s * (1 + .008 * Math.sin(now * .8 + c.hue * 30)), 0, state[i * 16 + 4], c.tone, q.h, 1, q.v, rad.per[i], c.hue, 1);
       q.rot += ((live ? 0 : S.c.rot[i]) - q.rot) * k; state[i * 16 + 12] = q.rot;
-      put(nc + i, c.x + c.nx * q.s, c.y + c.ny * q.s, q.s * (1 - .25 * q.v), 0, FAM.nucleus, c.hue, q.h, 1, q.v * .8, rad.per[nc + i], c.tone, .85);
+      put(nc + i, X + c.nx * q.s, Y + c.ny * q.s, q.s * (1 - .25 * q.v), 0, FAM.nucleus, c.hue, q.h, 1, q.v * .8, rad.per[nc + i], c.tone, .85);
     }
     // white cells
     let used = 0;
-    bodyMols.n = 0; nucMols.n = 0; crit.n = 0;
+    bodyMols.n = 0; nucMols.n = 0; crit.n = 0; plast.n = 0; foam.n = 0;
     const sprite = (set, x, y, size, rot, sp, fam, rnd, row) => { if (set.n >= set.max) return; const o = set.n++ * 8, d = set.data; d[o] = x; d[o + 1] = y; d[o + 2] = size; d[o + 3] = rot; d[o + 4] = sp; d[o + 5] = fam; d[o + 6] = rnd; d[o + 7] = row; };
     const critter = (x, y, size, a, kind, fam, seed, fade, coat, asleep, sx, sy) => { if (crit.n >= crit.max) return; crit.data.set([x, y, size, a, kind, fam, seed, fade, coat, asleep, sx, sy], crit.n++ * 12); };
     for (let r2 = 0; r2 < 2 * MAXW; r2++) state[(BASEW + r2) * 16 + 2] = 0;
+    for (const q of plastids) if (shown[q.i].s > .2) { // sap carries the green bodies slowly round each cell
+      const a = (((q.a + now * .0026 * q.v) % 1) + 1) % 1 * TAU, r = A.cells[q.i].r, R = rayAt(r, a) - .27, e = .12, R2 = rayAt(r, a + e) - .27;
+      sprite(plast, Math.cos(a) * R, Math.sin(a) * R, q.z, Math.atan2(Math.sin(a + e) * R2 - Math.sin(a) * R, Math.cos(a + e) * R2 - Math.cos(a) * R), q.sp, FAM.mito, q.rnd, q.i);
+    }
+    const drift = 2.25 * S.tide * dt;
+    for (const q of sea) {
+      const x = q.x | 0, y = q.y | 0, i = Math.max(0, Math.min(H - 1, y)) * W + Math.max(0, Math.min(W - 1, x));
+      if ((q.life -= dt) <= 0 || q.x < -1 || q.x > W + 1 || world.lum[i] < .6) { const j = rng.pick(world.lcells); q.x = j % W + rng.next(); q.y = (j / W | 0) + rng.next(); q.full = q.life = rng.range(1.5, 5); q.a = Math.atan2(world.flow.v[j], world.flow.u[j]); continue; }
+      const u = world.flow.u[i], v = world.flow.v[i], sp = Math.hypot(u, v);
+      q.x += u * drift; q.y += v * drift; if (sp > .02) q.a += wrapA(Math.atan2(v, u) - q.a) * Math.min(1, dt * 3);
+      sprite(foam, q.x, q.y, (q.seed < .93 ? q.z : .16) * (.45 + .75 * Math.min(1, sp * S.tide * 1.4)) * Math.min(1, q.life * 1.5, (q.full - q.life) * 2), q.a, q.seed < .93 ? SPRITE.stroke.at : SPRITE.star.at, FAM.honey, q.seed, -1);
+    }
     for (const b of bodies.values()) {
-      const x = lerp(b.x0, b.x, alpha), y = lerp(b.y0, b.y, alpha);
+      const [x, y] = glide(b, lerp(b.x0, b.x, alpha), lerp(b.y0, b.y, alpha), dt);
       pose(b, x, y, now, dt); used = Math.max(used, b.row + 1);
       const tag = -100 - b.row, nx = Math.cos(b.dir) * b.off, ny = Math.sin(b.dir) * b.off, core = BODY[b.type].r * b.size * b.k * BODY[b.type].nuc * .8, zz = b.s * Math.min(1, b.k * 1.15);
       const ringAt = (rays, f) => { const k = f | 0; return lerp(rays[k], rays[(k + 1) & 63], f - k); };
@@ -339,17 +391,18 @@ export function createView(canvas) {
       if (s.kind >= 0 && s.g > 0) { const w = now * .5 + s.seed * 60; critter(s.x + Math.sin(w) * .05, s.y + Math.cos(w * 1.2) * .05, [.41, .34, .43][s.kind] * (.9 + .2 * s.seed), s.a + Math.sin(w * .7) * .12, 1 + s.kind, [FAM.sage, FAM.mustard, FAM.celery][s.kind], s.seed, s.g, 0, 0, .5, .5); }
     }
     // blood
-    const L = A.vesselLine, flow = .42 * S.flow * (.9 + .1 * Math.sin(now * 5.2));
+    const beat = Math.pow(Math.max(0, Math.sin(now * 4.1)), 3), rush = (world.P.cells ? .28 + .5 * S.sap : (.9 + 1.9 * beat) * (world.P.water ? .8 : 1)) * S.flow;
     for (const c of reds) {
-      c.s = (c.s + flow * dt * (1 + .0 * c.o)) % L.total;
-      const [x, y, tx, ty] = L.at(c.s), o = c.o + .06 * Math.sin(now * .8 + c.seed * 40);
-      c.a += c.w * dt * .3;
-      const f = Math.min(1, Math.max(0, (S.blood * 1.04 - c.show) * 8));
+      const L = c.L; c.s = (c.s + c.way * rush * dt + L.total) % L.total;
+      const [x, y, tx, ty] = L.at(c.s), o = c.o + .06 * Math.sin(now * .8 + c.seed * 40), end = Math.min(1, (L.total - c.s) * 1.2);
+      c.a += c.w * dt * (.4 + rush);
+      if (c.sap) { if (c.seed < .4) sprite(foam, x - ty * o, y + tx * o, (.5 + c.seed) * end * Math.min(1, rush * 1.6), Math.atan2(ty, tx), SPRITE.stroke.at, FAM.brick, c.seed, -1); else critter(x - ty * o, y + tx * o, c.z * end, c.a, 9, c.seed < .5 ? FAM.brick : FAM.plasma, c.seed, 1, 0, 0, 0, 0); continue; }
+      const f = Math.min(end, Math.max(0, (S.blood * 1.04 - c.show) * 8));
       if (f > 0) critter(x - ty * o, y + tx * o, c.z, Math.atan2(ty, tx) + (c.tilt > .5 ? .5 * Math.sin(c.a) : c.a), 0, FAM.brick, c.seed, f, c.tilt, 0, 0, 0);
       else if (c.show > .9) critter(x - ty * o, y + tx * o, .3, c.a, 9, FAM.plasma, c.seed, 1, 0, 0, 0, 0);
     }
     // capillaries carry red cells in single file
-    for (const q of S.caps) { const n = capAt(q); const N = Math.floor(n.len / 1.1); for (let k = 0; k < N; k++) { const t = ((k + now * .28) % N) / N, [x, y, a] = n.at(t); const z = n.girth(t); critter(x, y, .43 * Math.min(1, .3 + q.flow) * Math.min(1, z), a, 0, FAM.brick, h1(k + q.t), Math.min(1, z * 2 - .5), .8, 0, 0, 0); } }
+    for (const q of S.caps) { const n = capAt(q); const N = Math.floor(n.len / 1.1); for (let k = 0; k < N; k++) { const t = ((k + now * .55 * S.flow) % N) / N, [x, y, a] = n.at(t); const z = n.girth(t); critter(x, y, .43 * Math.min(1, .3 + q.flow) * Math.min(1, z), a, 0, FAM.brick, h1(k + q.t), Math.min(1, z * 2 - .5), .8, 0, 0, 0); } }
     // hijackers growing inside cells
     const firstBug = crit.n;
     for (let i = 0; i < nc; i++) if (S.c.vst[i] >= 0 && shown[i].s > .3) {
@@ -357,7 +410,7 @@ export function createView(canvas) {
       for (let k = 0; k < n; k++) {
         const a = h1(i * 31 + k) * TAU, f = S.c.lat[i] ? .2 : .30 + .52 * h1(i * 17 + k * 3), R = rayAt(c.r, a) * f * shown[i].s, z = S.c.lat[i] ? .16 : .19 * Math.min(1, shown[i].v * 24 - k + .3);
         if (S.c.lat[i]) critter(c.x + c.nx + Math.cos(a) * c.nr * .4, c.y + c.ny + Math.sin(a) * c.nr * .4, .26, a, 7, FAM.vermilion, h1(i + k), 1, 0, 1, 0, 0);
-        else critter(c.x + Math.cos(a) * R + .02 * Math.sin(now + k), c.y + Math.sin(a) * R + .02 * Math.cos(now * 1.2 + k), z, a, 6, FAM.vermilion, h1(i * 3 + k), 1, 0, 0, S.c.vsx[i], S.c.vsy[i]);
+        else critter(c.x + nudge[i * 2] + Math.cos(a) * R + .02 * Math.sin(now + k), c.y + nudge[i * 2 + 1] + Math.sin(a) * R + .02 * Math.cos(now * 1.2 + k), z, a, 6, FAM.vermilion, h1(i * 3 + k), 1, 0, 0, S.c.vsx[i], S.c.vsy[i]);
       }
     }
     // invaders
@@ -367,9 +420,10 @@ export function createView(canvas) {
       if (q.kind === 8) { if (sp > .01) q.a += wrapA(Math.atan2(q.vy, q.vx) - q.a) * Math.min(1, dt * 3); critter(x, y, .2, q.a, 8, FAM.killer, q.seed, fade, 0, 0, .5, .5); return; }
       const k = q.kind - 4;
       if (q.st) { critter(x, y, .3, q.a, 7, KF[k], q.seed, fade, 0, 1, 0, 0); return; }
+      if (k === 1 && world.P.cells) { critter(x, y, .43, Math.atan2(q.vy, q.vx) + .1 * Math.sin(now * .5 + q.seed * 50), 11, FAM.aubergine, q.seed, fade, 0, 0, q.sx, q.sy); return; }
       if (k === 0 && sp > .015) q.a += wrapA(Math.atan2(q.vy, q.vx) - q.a) * Math.min(1, dt * 2.2); else q.a += Math.sin(now * .7 + q.seed * 50) * dt * .25;
       const z = KS[k] * (.92 + .16 * q.seed);
-      critter(x, y, z, q.a, q.kind, KF[k], q.seed, fade, q.coat, 0, q.sx, q.sy);
+      critter(x, y, z, q.a, q.kind, q.mask ? (k ? FAM.mustard : FAM.sage) : KF[k], q.seed, fade, q.coat, q.mask ? 2 : 0, q.sx, q.sy);
       const n = Math.round(q.coat * 10);
       for (let i = 0; i < n; i++) { // antibodies hold on by both arms
         const a = i / 10 * TAU + q.seed * 9, ca = Math.cos(a), sa = Math.sin(a), h = k === 0 ? .62 : k === 1 ? .3 : 0, R = k === 0 ? .34 : k === 1 ? .56 : .74, lx = (Math.sign(ca) * h * Math.min(1, Math.abs(ca) * 1.6) + ca * (R + .42)) * z, ly = sa * (R + .42) * z, c = Math.cos(q.a), s = Math.sin(q.a);
@@ -377,15 +431,32 @@ export function createView(canvas) {
       }
     };
     after.n = 0;
-    for (const q of bugs.values()) { const x = lerp(q.x0, q.x, alpha), y = lerp(q.y0, q.y, alpha); q.px = x; q.py = y; bug(q, x, y, Math.min(1, (now - q.born) * 1.4 + .05)); }
-    for (const g of ghosts) { const t = (now - g.at) / 1.7; if (g.to && g.to.px !== undefined) { const e = Math.min(1, t * 1.6), z = 1 - e * .35; bug({ ...g, coat: g.coat * (1 - e), vx: 0, vy: 0 }, lerp(g.x, g.to.px, e), lerp(g.y, g.to.py, e), z * Math.min(1, (1 - t) * 3)); } else bug({ ...g, coat: 0, vx: 0, vy: 0 }, g.x, g.y, Math.max(0, 1 - t)); }
+    for (const q of bugs.values()) { const [x, y] = glide(q, lerp(q.x0, q.x, alpha), lerp(q.y0, q.y, alpha), dt); bug(q, x, y, Math.min(1, (now - q.born) * 1.4 + .05)); }
+    for (const g of ghosts) bug({ ...g, coat: 0, vx: 0, vy: 0 }, g.x, g.y, Math.max(0, 1 - (now - g.at) / 1.7));
 
     const held = crit.n; // what a granuloma holds shows through its guards
     for (const g of S.lumps) for (let k = 0; k < g.held; k++) { const a = k * 2.4, R = .23 * Math.sqrt(k + .3) * 1.15; critter(g.x + Math.cos(a) * R, g.y + Math.sin(a) * R, .27, a * 3, 5, FAM.aubergine, h1(k + g.t), 1, 0, 0, g.sx, g.sy); }
 
+    // meals: pulled in between two arms, then a bubble that shrinks as it is digested
+    for (const b of bodies.values()) {
+      const R = BODY[b.type].r * b.size * b.k, full = b.type === MACRO ? 9 : 5;
+      if (b.meals.length && now - b.meals[0].at > full) b.meals.shift();
+      for (const f of b.meals) {
+        const t = now - f.at, e = Math.min(1, t / 1.1), k = e * e * (3 - 2 * e), a = f.slot * 2.4 + b.ph, x = b.px + lerp(f.dx, Math.cos(a) * R * .46, k), y = b.py + lerp(f.dy, Math.sin(a) * R * .46, k), left = 1 - Math.max(0, t - 1.5) / (full - 1.5);
+        const z = [.46, .44, .26][f.q.kind - 4] ?? .3, shut = Math.min(1, Math.max(0, t - .6) * 2.4);
+        if (shut > 0) critter(x, y, (.2 + z * .92 * Math.sqrt(left)) * shut * b.s, 0, 10, FAM.macro, f.q.seed, 1, 0, 0, 0, 0);
+        bug({ ...f.q, st: 0, mask: 0, coat: f.q.coat * (1 - e), vx: 0, vy: 0 }, x, y, (1 - .28 * k) * (.35 + .65 * left) * Math.min(1, left * 4) * b.s);
+      }
+      if (b.load > 0 && b.prey) { // passengers it swallowed and could not kill
+        const n = Math.ceil(b.load), K = b.prey.kind;
+        critter(b.px, b.py, (.3 + .13 * n) * b.s, 0, 10, FAM.macro, .3, 1, 0, 0, 0, 0);
+        for (let k = 0; k < n; k++) { const a = k * 2.4 + now * .22, d = .19 * Math.sqrt(k + .2); critter(b.px + Math.cos(a) * d, b.py + Math.sin(a) * d, .3 * b.s, a * 1.7 + now * .4, 4 + K, KF[K], h1(k + b.row), 1, 0, 0, b.sx, b.sy); }
+      }
+    }
+
     gl.bindTexture(gl.TEXTURE_2D, texR.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, BASEW, RAYS, 2 * MAXW, gl.RG, gl.FLOAT, rad, BASEW * RAYS * 2);
     gl.bindTexture(gl.TEXTURE_2D, texS.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, ROWS, gl.RGBA, gl.FLOAT, state);
-    bodyMols.upload(); nucMols.upload(); crit.upload(); after.upload();
+    bodyMols.upload(); nucMols.upload(); crit.upload(); after.upload(); plast.upload(); foam.upload();
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.f); gl.viewport(0, 0, target.w, target.h);
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -398,9 +469,9 @@ export function createView(canvas) {
     const fill = (base, n, f) => { u = common(P.fill, dpr, now); gl.uniform1i(u.uBase, base); gl.uniform1f(u.uFlush, f); gl.bindVertexArray(empty); gl.drawArraysInstanced(gl.TRIANGLES, 0, 192, n); };
     const skin = (base, n, hw, f) => { u = common(P.ribbon, dpr, now); gl.uniform1i(u.uBase, base); gl.uniform1f(u.uHw, hw); gl.uniform1f(u.uFlush, f); gl.bindVertexArray(empty); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 130, n); };
     const red = crit; const drawCrit = (from, n) => { u = common(P.crit, dpr, now); red.range(from, n); };
-    mol(setGround, 1); mol(setRope, 1, .3); mol(setRot, .8, .6, 1);
-    fill(0, nc, 1); mol(setCells, 1); mol(setOrg, 1, .6);
-    fill(nc, nc, .7); mol(setNuclei, .7); skin(nc, nc, .055, .7); skin(0, nc, .1, 1);
+    mol(setGround, 1); mol(foam, .3, .4); mol(setRope, 1, .3); mol(setRot, .8, .6, 1);
+    fill(0, nc, 1); mol(setCells, 1); if (!world.P.cells) mol(setOrg, 1, .6);
+    fill(nc, nc, .7); if (world.P.cells) { mol(plast, .8, .5); mol(setOrg, 1, .6); } mol(setNuclei, .7); skin(nc, nc, .055, .7); skin(0, nc, .1, 1);
     mol(setField, .3, 1.4);
     for (const s of strips) { u = common(P.lining, dpr, now); gl.uniform1f(u.uHw, 1); gl.uniform1f(u.uFlush, .8); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, s.n); }
     mol(setLining, .8, .5);

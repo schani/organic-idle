@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { HEAD, NOISE, AIR, LIGHT } from './glsl.js';
 import { pass, draw, target } from './passes.js';
 import * as S from './shapes.js';
+import { HOUSE } from './houses.js';
 
 const N = 256, F = 128, WALK = 1, LEAF = 2, SOLID = 0;
 export const toward = (a, b) => { const d = (((b - a) % N) + N) % N; return d > N / 2 ? d - N : d; };
@@ -11,7 +12,7 @@ const strHash = (t) => { let h = 7; for (const c of t) h = (h * 31 + c.charCodeA
 
 const VERT = HEAD + /* glsl */ `
 in vec3 position; in vec3 normal; in vec4 tint; in vec2 tag; in vec4 iA; in vec4 iB; in vec4 iC;
-uniform mat4 uVP; uniform mat4 uCastM; uniform sampler2D uFine; uniform float uTime; uniform vec4 uWind; uniform float uNightness;
+uniform mat4 uVP; uniform mat4 uCastM; uniform sampler2D uFine; uniform float uTime; uniform vec4 uWind; uniform float uNightness; uniform vec3 uDress[3];
 out vec3 vP; out vec3 vN; out vec4 vC; out float vH; out float vLeaf;
 void main() {
   vec3 p = position, n = normal; vC = tint; vLeaf = 0.;
@@ -19,7 +20,7 @@ void main() {
   if (tag.x > .5 && tag.x < 4.5) { float leg = tag.x < 1.5 ? 0. : tag.x < 2.5 ? 3.14 : tag.x < 3.5 ? 1.2 : 4.34; float a = .45 * sin(iB.y + leg) * iB.z; float up = tag.y * .18; p.x += a * max(0., up - p.y); p.y += max(0., cos(iB.y + leg)) * .035 * iB.z * step(p.y, up * .5); }
   else p.y += .012 * sin(iB.y * 2.) * iB.z;
   if (tag.x > 4.5 && tag.x < 5.5) { vC.rgb *= iC.rgb; if (iC.a < .5) p *= 0.; }
-  else if (tag.x > 5.5) { vC.rgb *= fract(iB.w * 7.) < .5 ? vec3(.10, .14, .33) : vec3(.78, .72, .62); if (iC.a < 1.5) p *= 0.; }
+  else if (tag.x > 5.5) { vC.rgb *= uDress[int(fract(iB.w * 7.) * 3.)]; if (iC.a < 1.5) p *= 0.; }
   else vC.rgb *= .8 + .45 * fract(iB.w * 13.);
 #else
   vC.rgb *= iC.rgb; p.y *= iB.z;
@@ -45,17 +46,17 @@ void main() {
 #endif
 }`;
 const FRAG = HEAD + NOISE + AIR + LIGHT + /* glsl */ `
-in vec3 vP; in vec3 vN; in vec4 vC; in float vH; in float vLeaf; out vec4 o; uniform float uNightness; uniform float uBuild;
+in vec3 vP; in vec3 vN; in vec4 vC; in float vH; in float vLeaf; out vec4 o; uniform float uNightness; uniform vec3 uSandB;
 void main() {
   vec3 v = normalize(uCam - vP), n = normalize(vN); if (dot(n, v) < 0. && vLeaf > .1) n = -n;
   vec3 alb = vC.rgb;
 #if KIND == 0
-  float r = vnoise(vP.xz * 9. + vP.y * 7.) * .6 + vnoise(vP.xz * 31. + vP.y * 37.) * .4; alb *= .86 + .28 * r; alb = mix(alb, vec3(.70, .43, .22), smoothstep(.28, .0, vH) * .35); // sand blown against the foot of the wall
+  float r = vnoise(vP.xz * 9. + vP.y * 7.) * .6 + vnoise(vP.xz * 31. + vP.y * 37.) * .4; alb *= .86 + .28 * r; alb = mix(alb, uSandB, smoothstep(.28, .0, vH) * .35); // sand blown against the foot of the wall
 #endif
   float sh = sandShadow(vP) * castShadow(vP + n * .02); float d = dot(n, uKeyDir), l = max(0., d);
   if (vLeaf > .1) l = l * .7 + .08 + .42 * max(0., -d) * vLeaf;
   vec4 glow = textureLod(uGlow, vP.xz / 256., 0.); glow.a = mix(glow.a, 1., clamp(vH * .8, 0., .7)); 
-  vec3 low = skyLight(vec3(n.x, abs(n.y) * .5 + n.y * .5, n.z), glow) * mix(.55, 1., clamp(vH * 3. + .2, 0., 1.)); vec3 bounce = uKey * vec3(.62, .37, .17) * max(0., uKeyDir.y) * (.5 - .5 * n.y) * .45 * sh;
+  vec3 low = skyLight(vec3(n.x, abs(n.y) * .5 + n.y * .5, n.z), glow) * mix(.55, 1., clamp(vH * 3. + .2, 0., 1.)); vec3 bounce = uKey * uSandB * .8 * max(0., uKeyDir.y) * (.5 - .5 * n.y) * .45 * sh;
   vec3 c = alb * (uKey * l * sh + low + bounce + fireLight(vP, n));
   if (vC.a > 1.9) c = vec3(5., 1.9, .35) * 1.6; else if (vC.a > .1) c += vec3(1., .50, .16) * uNightness * 1.5 * vC.a;
   o = vec4(through(c, vP), 1.);
@@ -88,19 +89,21 @@ export function layout(t) { // where the houses of a town stand; the same for th
   }
   return out;
 }
-const GOOD = [[0.9, 0.87, 0.82], [0.55, 0.28, 0.12], [0.13, 0.17, 0.42], [0.62, 0.29, 0.14]];
+const GOOD = [[0.80, 0.76, 0.70], [0.42, 0.20, 0.09], [0.075, 0.10, 0.26], [0.50, 0.21, 0.09]];
 
 export function makeThings(gl, U, sim, land) {
   const w = { U, mats: {}, casts: {}, scene: new THREE.Scene(), castScene: new THREE.Scene(), flocks: [] };
-  Object.assign(U, { uNightness: { value: 0 }, uCastBias: { value: 0.001 }, uFires: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uFireOn: { value: 0 }, uBuild: { value: 0 } });
+  Object.assign(U, { uNightness: { value: 0 }, uCastBias: { value: 0.001 }, uFires: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uFireOn: { value: 0 }, uDress: { value: [0, 1, 2].map(() => new THREE.Vector3()) } });
   const f = (g, cap, kind, ground, cast) => new Flock(w, g, cap, kind, ground, cast);
-  const palmA = f(S.palm(true), 420, LEAF, true), palmB = f(S.palm(false), 5000, LEAF, true), bushA = f(S.bush(true), 900, LEAF, true), bushB = f(S.bush(false), 9000, LEAF, true, false);
-  const houses = [0, 1, 2, 3, 4].map((k) => f(S.house(k), 600, SOLID, false)), ruins = [0, 1, 2].map((k) => f(S.ruin(k), 700, SOLID, false));
-  const camels = f(S.camel(), 1400, WALK, true), goats = f(S.goat(), 400, WALK, true), folk = f(S.figure(), 400, SOLID, true), tents = f(S.tent(true), 80, SOLID, true), pale = f(S.tent(false), 80, SOLID, true);
+  const date = [f(S.palm(true), 420, LEAF, true), f(S.palm(false), 5000, LEAF, true)], gold = [f(S.poplar(true), 420, LEAF, true), f(S.poplar(false), 5000, LEAF, true)], bushA = f(S.bush(true), 900, LEAF, true), bushB = f(S.bush(false), 9000, LEAF, true, false);
+  const styles = Object.fromEntries(Object.keys(HOUSE).map((w) => [w, [0, 1, 2, 3, 4].map((k) => f(HOUSE[w](k), 600, SOLID, false))])), graves = f(S.grave(), 700, SOLID, true), ruins = [0, 1, 2].map((k) => f(S.ruin(k), 700, SOLID, false));
+  const herd = [f(S.camel(false), 1400, WALK, true), f(S.camel(true), 1400, WALK, true)], goats = f(S.goat(), 400, WALK, true), people = [0, 1, 2].map((k) => f(S.figure(k), 500, WALK, true)), tents = f(S.tent(true), 80, SOLID, true), pale = f(S.tent(false), 80, SOLID, true);
   const awnings = f(S.awning(), 200, SOLID, false), lines = f(S.line(), 120, SOLID, false), salts = f(S.salt(), 120, SOLID, false), kilns = f(S.kiln(), 60, SOLID, false), wells = f(S.well(), 120, SOLID, false), cairns = f(S.cairn(), 120, SOLID, true), inns = f(S.inn(), 24, SOLID, false), shafts = f(S.shaft(), 200, SOLID, true), bricks = f(S.brick(), 3000, SOLID, false), fires = f(S.fire(), 80, SOLID, true, false);
-  const still = [palmA, palmB, bushA, bushB, ...houses, ...ruins, awnings, lines, salts, kilns, wells, cairns, inns, shafts, bricks, pale], lively = [camels, goats, folk, tents, fires];
-  let since = 9, layouts = new Map(), strings = new Map(), lastT = -1, hearths = [], smokes = [], cookSmoke = [];
+  const still = [...date, ...gold, bushA, bushB, ...Object.values(styles).flat(), graves, ...ruins, awnings, lines, salts, kilns, wells, cairns, inns, shafts, bricks, pale], lively = [...herd, goats, ...people, tents, fires];
+  let look = null, palmA, palmB, houses, camels, since = 9, layouts = new Map(), strings = new Map(), lastT = -1, hearths = [], smokes = [], cookSmoke = [];
   const shapeOf = (t) => { const k = t.name + t.x + ':' + t.y + ':' + Math.floor(t.peak / 17); let l = layouts.get(k); if (!l) { if (layouts.size > 200) layouts.clear(); l = layout(t); layouts.set(k, l); } return l; };
+
+  const walker = (k, x, z, yaw, seed, pace, now, cloth) => people[k].add(x, 0, z, 0.9 + 0.14 * hash(seed), yaw, now * 6.5 + seed * 1.7, pace, hash(seed + 0.3), ...cloth, 1);
 
   // every copy of a point of the torus that lies within r of the eye
   function images(x, z, r, fn) { const e = U.uFocus.value, X = e.x + toward(e.x, x), Z = e.z + toward(e.z, z), k = r > 128 ? 1 : 0; for (let j = -k; j <= k; j++) for (let i = -k; i <= k; i++) { const a = X + i * N, b = Z + j * N; if (Math.abs(a - e.x) < r && Math.abs(b - e.z) < r) fn(a, b, a - x, b - z); } }
@@ -116,19 +119,24 @@ export function makeThings(gl, U, sim, land) {
       });
     }
   }
+  function buried(t, n, X, Z) { // a burial ground, a little way out
+    const k = Math.min(36, Math.floor((t.graves ?? 0) / 5)); if (!k) return; const a = hash(strHash(t.name)) * 6.28, d = 1.05 * Math.sqrt(n) + 2, c = Math.cos(a), q = Math.sin(a);
+    for (let i = 0; i < k; i++) { const u = ((i % 6) - 2.5) * 0.36, v = (i / 6 | 0) * 0.3 + 0.1 * hash(i + a); graves.add(X + c * (d + v) - q * u, 0, Z + q * (d + v) + c * u, 1, a + 0.2 * (hash(i * 3 + a) - 0.5), i, 1, 0, 1, 1, 1, 1); }
+  }
   function build(s, reach, cam, night) {
     for (const k of still) k.clear(); hearths = []; smokes = [];
     plant(s, reach, cam);
     const lit = night > 0.02 ? 1 : 0;
     for (const t of s.towns) images(t.x, t.y, reach, (X, Z, ox, oz) => {
       const L = shapeOf(t), live = Math.min(1, t.pop / t.peak), y = t.floor, h0 = strHash(t.name);
-      L.forEach((h, i) => { const on = i / L.length < live + 0.12; if (i === 0) return; if (on) houses[h.k].add(h.x + ox, y, h.z + oz, h.s, h.yaw, h.seed, 1, lit * (0.25 + 0.45 * live)); else ruins[h.ruin].add(h.x + ox, y, h.z + oz, h.s, h.yaw, h.seed, 0.8); });
+      L.forEach((h, i) => { const on = i / L.length < live + 0.12; if (i === 0) return; if (on) houses[h.k].add(h.x + ox, y, h.z + oz, h.s, h.yaw, h.seed, 1, lit * (0.25 + 0.45 * live)); else ruins[h.ruin].add(h.x + ox, y, h.z + oz, h.s, h.yaw, h.seed, 0.8, 0, ...look.ruin); });
+      buried(t, L.length, X, Z); if (t.ill > 0) for (let i = 0; i < 3; i++) { const a = h0 + i * 2.1, q = 1.1 * Math.sqrt(L.length) + 0.6; smokes.push([X + Math.cos(a) * q, land.height(X + Math.cos(a) * q, Z + Math.sin(a) * q) + 0.1, Z + Math.sin(a) * q, 1.3]); }
       wells.add(X + 0.5, y, Z + 0.5, 1, h0, 0, 1); hearths.push([X + 1.2, Z + 0.9, 0.9, t.floor]);
       const n = 2 + (t.pop / 90 | 0), R = 0.8; for (let i = 0; i < n && i < 6; i++) { const a = hash(h0 + i) * 6.28 + i, c = GOOD[(t.make + (i % 3 ? 0 : i)) % 4]; awnings.add(X + 0.5 + Math.cos(a) * (R + 0.35 * (i % 2)), y, Z + 0.5 + Math.sin(a) * (R + 0.35 * (i % 2)), 0.9, a, i, 1, 0, ...(i % 2 ? c : [0.7, 0.62, 0.5]), 1); }
       const out = 1.02 * Math.sqrt(L.length + 1.6) + 0.9; for (let i = 0; i < Math.min(5, 1 + t.pop / 100); i++) { const a = hash(h0 + 40) * 6.28 + i * 0.42, px = X + 0.5 + Math.cos(a) * out, pz = Z + 0.5 + Math.sin(a) * out; if (t.make === 0) salts.add(px, y, pz, 1.1, a, i); if (t.make === 2) lines.add(px, y, pz, 1, a + 1.57, i); if (t.make === 3 && i < 2) { kilns.add(px, y, pz, 1, a, i, 1, lit); smokes.push([px, y + 0.35, pz, 0.55]); } }
     });
     for (const r of s.ruins) images(r.x, r.y, reach, (X, Z, ox, oz) => {
-      if (r.kind === 'town') { if (r.load < 2.2) shapeOf(r).forEach((h, i) => { if (i && hash(h.seed * 99) < 0.35 + r.whole) ruins[h.ruin].add(h.x + ox, r.floor, h.z + oz, h.s, h.yaw, h.seed, 0.45 + 0.75 * r.whole); }); }
+      if (r.kind === 'town') { const L = shapeOf(r); buried(r, L.length, X, Z); if (r.load < 2.4) L.forEach((h, i) => { if (!i || hash(h.seed * 99) > 0.35 + r.whole) return; if (hash(h.seed * 41) < (r.whole - 0.8) * 5 && !(r.why === 'moved' && h.k !== 3)) houses[h.k].add(h.x + ox, r.floor, h.z + oz, h.s, h.yaw, h.seed, 1); else ruins[h.ruin].add(h.x + ox, r.floor, h.z + oz, h.s, h.yaw, h.seed, 0.45 + 0.75 * r.whole, 0, ...look.ruin); }); }
       else pale.add(X, -0.15, Z, 0.8, r.id, 0, 0.5);
     });
     for (const c of s.cairns) images(c.x, c.y, reach, (X, Z) => cairns.add(X, 0, Z, c.up ? 1 : 0.8, c.id, 0, 1));
@@ -160,10 +168,10 @@ export function makeThings(gl, U, sim, land) {
         while (i >= 0) { const g = q.trail[i], d = Math.hypot(toward(px, g[0]), toward(pz, g[1])); if (run + d >= want) { const f2 = d > 0 ? (want - run) / d : 0; q.o = [px + toward(px, g[0]) * f2, pz + toward(pz, g[1]) * f2, Math.atan2(-toward(pz, g[1]), -toward(px, g[0]))]; ok = true; break; } run += d; px = g[0]; pz = g[1]; i--; }
         if (!ok) break; const o = q.o ?? [px, pz, 0], yaw = j === 0 && i >= 0 ? Math.atan2(-toward(q.z, q.trail[Math.max(0, q.trail.length - 3)][1]), -toward(q.x, q.trail[Math.max(0, q.trail.length - 3)][0])) : o[2]; const X = j ? o[0] : q.x, Z = j ? o[1] : q.z, off = (hash(id + j) - 0.5) * 0.14;
         const wx = X - Math.sin(yaw) * off, wz = Z + Math.cos(yaw) * off; if (here || want > 0) feet.push(wx, wz);
-        images(((wx % N) + N) % N, ((wz % N) + N) % N, reach, (a, b) => { camels.add(a, 0, b, 0.92 + 0.16 * hash(id * 3 + j), yaw, q.walked * 11 + j * 1.9, q.pace, hash(id + j * 7), ...good, j % 4 === 0 ? 2 : 1); if (j % 3 === 1) folk.add(a - Math.sin(yaw) * 0.42, 0, b + Math.cos(yaw) * 0.42, 1, yaw, j, 1, 0, ...(hash(id + j) < 0.5 ? [0.16, 0.2, 0.42] : [0.74, 0.68, 0.58]), 1); });
+        images(((wx % N) + N) % N, ((wz % N) + N) % N, reach, (a, b) => { camels.add(a, 0, b, 0.92 + 0.16 * hash(id * 3 + j), yaw, q.walked * 11 + j * 1.9, q.pace, hash(id + j * 7), ...good, j % 4 === 0 ? 2 : 1); if (j % 3 === 1 || (fol && j % 3)) walker(fol && j % 2 ? 1 : 0, a - Math.sin(yaw) * 0.42, b + Math.cos(yaw) * 0.42, yaw, id + j, q.pace, now, look.dress[(hash(id + j) * 3) | 0]); });
       }
       if (night > 0.15 && (c.rest > 4 || c.digging)) cook.push([c.x + 0.9, c.y + 0.4]);
-      if (c.digging) for (let j = 0; j < 8; j++) { const a = j * 0.9 + now * 0.05, r = 1 + 2.2 * hash(j + c.id) + Math.sin(now * 0.3 + j) * 0.5; images(c.x, c.y, reach, (X, Z) => folk.add(X + Math.cos(a) * r, 0, Z + Math.sin(a) * r, 1, now + j, j, 0.8 + 0.2 * Math.sin(now * 3 + j), 0, 0.7, 0.62, 0.5, 1)); }
+      if (c.digging) for (let j = 0; j < 8; j++) { const a = j * 0.9 + now * 0.05, r = 1 + 2.2 * hash(j + c.id) + Math.sin(now * 0.3 + j) * 0.5; images(c.x, c.y, reach, (X, Z) => walker(2, X + Math.cos(a) * r, Z + Math.sin(a) * r, a + 1.57, j + c.id, 0.6, now, look.dress[j % 3])); }
     }
     for (const b of s.bands) {
       const o = (b.sm ??= null); let q = strings.get('b' + b.id); if (!q) { q = { x: b.x, z: b.y, seen: 0, band: true }; bandsAt.set(b.id, bandsAt.get(b.id) ?? q); } q = bandsAt.get(b.id); q.x += toward(q.x, b.x) * (1 - Math.exp(-dt * 0.8)); q.z += toward(q.z, b.y) * (1 - Math.exp(-dt * 0.8));
@@ -171,12 +179,15 @@ export function makeThings(gl, U, sim, land) {
       images(((q.x % N) + N) % N, ((q.z % N) + N) % N, reach, (X, Z) => {
         if (!b.moving) for (let i = 0; i < 3 + (b.herd / 25 | 0); i++) tents.add(X + Math.cos(i * 2.2 + b.id) * 1.5, 0, Z + Math.sin(i * 2.2 + b.id) * 1.5, 1, i * 2.2 + b.id + 1.6, i);
         for (let i = 0; i < n; i++) { const r = b.moving ? 1.6 : 3.4, a = hash(i + b.id) * 6.28 + Math.sin(now * 0.05 + i) * 0.7, d = r * (0.35 + hash(i * 3 + b.id)), c = hash(i * 7) < 0.6 ? 0.1 : 0.6; goats.add(X + Math.cos(a) * d, 0, Z + Math.sin(a) * d, 1, b.moving ? yaw : a + i, now * (b.moving ? 7 : 1) + i, b.moving ? 1 : 0.15, hash(i), c, c * 0.8, c * 0.65, 1); }
-        for (let i = 0; i < 4; i++) { camels.add(X + Math.cos(i * 1.7) * 2.1, 0, Z + Math.sin(i * 1.7) * 2.1, 1, b.moving ? yaw : i * 2, now * 5 + i, b.moving ? 1 : 0, hash(i + b.id), 0.3, 0.1, 0.08, b.moving ? 1 : 0); folk.add(X + Math.cos(i * 1.4 + now * 0.03) * 1.2, 0, Z + Math.sin(i * 1.4 + now * 0.03) * 1.2, 1, i, i, 1, 0, 0.12, 0.13, 0.26, 1); }
+        for (let i = 0; i < 4; i++) { camels.add(X + Math.cos(i * 1.7) * 2.1, 0, Z + Math.sin(i * 1.7) * 2.1, 1, b.moving ? yaw : i * 2, now * 5 + i, b.moving ? 1 : 0, hash(i + b.id), 0.3, 0.1, 0.08, b.moving ? 1 : 0); walker(i & 1, X + Math.cos(i * 1.4 + now * 0.03) * 1.2, Z + Math.sin(i * 1.4 + now * 0.03) * 1.2, i * 1.4 + now * 0.03 + 1.57, i + b.id, 0.4, now, look.dress[i % 3]); }
       });
       if (night > 0.1 && !b.moving) cook.push([b.x, b.y]);
     }
+    for (const c of s.crews) for (let j = 0; j < 12; j++) { // to and fro with baskets
+      const k = (j + 0.5) / 12, u = (now * 0.09 + hash(j + c.id)) % 2, v = u < 1 ? u : 2 - u, x = c.x + c.dx * k, z = c.y + c.dy * k, X0 = x + (c.x + c.dx / 2 + c.ox - x) * v * 0.9, Z0 = z + (c.y + c.dy / 2 + c.oy - z) * v * 0.9;
+      images(((X0 % N) + N) % N, ((Z0 % N) + N) % N, reach, (X, Z) => walker(u < 1 ? 2 : 0, X, Z, Math.atan2(c.dy / 2 + c.oy - c.dy * k, c.dx / 2 + c.ox - c.dx * k) + (u < 1 ? 0 : 3.14), j + c.id, 1, now, look.dress[j % 3])); }
     // townspeople about their errands
-    const e = U.uFocus.value; for (const t of s.towns) { if (Math.hypot(toward(e.x, t.x), toward(e.z, t.y)) > 40) continue; const L = shapeOf(t), n = Math.min(14, 3 + t.pop / 22 | 0) * (night > 0.6 ? 0.3 : 1); for (let i = 0; i < n; i++) { const A = L[1 + (i * 5) % (L.length - 1)], sp = 0.045 + 0.02 * hash(i), u = (now * sp + hash(i + t.id)) % 2, v = u < 1 ? u : 2 - u, ax = t.x + 0.5 + Math.cos(i) * 0.7, az = t.y + 0.5 + Math.sin(i) * 0.7, dx = A.x - ax, dz = A.z - az, side = Math.sin(v * 3.14) * 0.4; images(t.x, t.y, 60, (X, Z, ox, oz) => folk.add(ax + dx * v - dz * side * 0.3 + ox, 0, az + dz * v + dx * side * 0.3 + oz, 0.95, Math.atan2(dz, dx) + (u < 1 ? 0 : 3.14), i, 1, 0, ...(i % 3 === 0 ? [0.16, 0.2, 0.42] : i % 3 === 1 ? [0.74, 0.66, 0.54] : [0.45, 0.16, 0.1]), 1)); } }
+    const e = U.uFocus.value; for (const t of s.towns) { if (Math.hypot(toward(e.x, t.x), toward(e.z, t.y)) > 40) continue; const L = shapeOf(t), n = Math.min(14, 3 + t.pop / 22 | 0) * (night > 0.6 ? 0.3 : 1) * (t.ill > 0 ? 0.25 : 1); for (let i = 0; i < n; i++) { const A = L[1 + (i * 5) % (L.length - 1)], sp = 0.045 + 0.02 * hash(i), u = (now * sp + hash(i + t.id)) % 2, v = u < 1 ? u : 2 - u, ax = t.x + 0.5 + Math.cos(i) * 0.7, az = t.y + 0.5 + Math.sin(i) * 0.7, dx = A.x - ax, dz = A.z - az, side = Math.sin(v * 3.14) * 0.4; images(t.x, t.y, 60, (X, Z, ox, oz) => walker(i % 4 === 1 ? 1 : 0, ax + dx * v - dz * side * 0.3 + ox, az + dz * v + dx * side * 0.3 + oz, Math.atan2(dz, dx) + (u < 1 ? 0 : 3.14), i + t.id, 1, now, look.dress[i % 3])); } }
     // fires
     const L = []; if (night > 0.08) { for (const c of cook) images(c[0], c[1], reach, (X, Z) => { fires.add(X, 0, Z, 1, 0, hash(c[0])); L.push([X, land.height(c[0], c[1]) + 0.25, Z, 2.2]); }); for (const h of hearths) { fires.add(h[0], 0, h[1], 0.8, 0, hash(h[0])); L.push([h[0], h[3] + 0.3, h[1], 2.8]); } }
     L.sort((a, b) => Math.hypot(a[0] - e.x, a[2] - e.z) - Math.hypot(b[0] - e.x, b[2] - e.z));
@@ -207,7 +218,7 @@ export function makeThings(gl, U, sim, land) {
   }
 
   return {
-    scene: w.scene, track, strings, bandsAt, get smokes() { return [...smokes.slice(0, 8), ...cookSmoke]; },
+    restart(l, world) { look = l; [palmA, palmB] = world === 'stars' ? gold : date; houses = styles[world]; camels = herd[world === 'stars' ? 1 : 0]; l.dress.forEach((c, i) => U.uDress.value[i].set(...c)); strings.clear(); bandsAt.clear(); layouts.clear(); }, scene: w.scene, track, strings, bandsAt, get smokes() { return [...smokes.slice(0, 8), ...cookSmoke]; },
     update({ dt, speed, alpha, now, cam, dist, night, first }) {
       const s = sim(), reach = Math.min(330, Math.max(110, dist * 3.2)); since += dt;
       U.uNightness.value = night; U.uFireOn.value = Math.min(1, night * 1.4);

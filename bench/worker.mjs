@@ -41,6 +41,7 @@ function simulate({ meta: home, createSim, bots = {} }, job) {
   const warm = Math.round((meta.warmup ?? 600) * tps);
   const every = Math.max(1, Math.round(tps * Math.min(job.seconds / 2000, meta.cycle ? meta.cycle / 8 : Infinity)));
   const botEvery = Math.max(1, Math.round((meta.botEvery ?? 5) * tps));
+  const look = Math.max(1, Math.round(20 * tps));
   const policy = policies[job.policy] ?? bots[job.policy];
   if (!policy) throw new Error(`no such policy: ${job.policy}`);
   const rng = makeRng(job.seed * 7919 + 13);
@@ -58,6 +59,7 @@ function simulate({ meta: home, createSim, bots = {} }, job) {
   for (let t = 1; t <= ticks; t++) {
     sim.tick();
     if (t % botEvery === 0) policy(sim, rng, t / tps);
+    if (t % look === 0) for (const u of sim.progress().unlocks) unlockAt[u] ??= t / tps;
     if (t === shockAt) sim.shock(job.shock);
     if (t % every === 0) {
       const m = sim.metrics();
@@ -66,9 +68,7 @@ function simulate({ meta: home, createSim, bots = {} }, job) {
         for (const v of vitals) series[v].push(m[v]);
         for (const e of ev) events.push([t, e.type]);
       }
-      const p = sim.progress();
-      for (const u of p.unlocks) unlockAt[u] ??= t / tps;
-      collection.push(p.collection);
+      collection.push(sim.progress().collection);
     }
     if (t === warm) size0 = sim.save().length;
     if (t % chunkTicks === 0) { const n = cpu(); chunk.push((n - t0) / chunkTicks); t0 = n; }

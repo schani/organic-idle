@@ -31,13 +31,13 @@ void main(){
   float w=max(v_h,.5), c=u_gap>0.?smoothstep(w+.7,w-1.2*u_gap*.5,abs(v_d)):clamp(w+.5-abs(v_d),0.,1.)*min(1.,v_h*2.+.15);
   vec2 t=normalize(vec2(v_n.y,-v_n.x)); vec2 d=vec2(t.x*t.x-t.y*t.y,2.*t.x*t.y);
   o0=vec4(d*.5+.5,clamp(v_d/w,-1.,1.)*.5+.5,c);
-  o1=vec4(m.x*u_tone*mod(m.y,128.)/127.,0.,m.z,o0.a);
+  o1=vec4(m.x*u_tone*mod(m.y,128.)/127.,m.w>.75&&m.w<.85?u_tone:0.,m.z,o0.a);
 }`;
 
 // the same strokes, lit from inside while a spike runs through them
 export const sparkVS = HEAD + `
 layout(location=0) in vec2 a_p; layout(location=1) in vec2 a_n; layout(location=2) in vec2 a_h; layout(location=3) in float a_id; layout(location=4) in vec4 a_m;
-uniform vec4 u_xf; uniform float u_px,u_now,u_sel; uniform sampler2D u_spk;
+uniform vec4 u_xf; uniform float u_px,u_now,u_sel,u_hush; uniform vec3 u_e0,u_e1,u_i0,u_i1,u_ember; uniform sampler2D u_spk;
 out vec3 v_c; out float v_d,v_h;
 void main(){
   int id=int(a_id+.5); vec4 age=u_now-texelFetch(u_spk,ivec2(id%40,id/40),0);
@@ -49,10 +49,11 @@ void main(){
   g=dot(lit,vec4(1)); g=g/(1.+.22*g);
   g*=axon?1.7:soma?2.3:.72*exp(-a_h.y*.10);
   // metal stays warm for a while
-  g+=(soma?.10:axon?.012:.03)*exp(-near/22.);
+  g+=(soma?.17:axon?.014:.035)*exp(-near/(soma?13.:20.));
   g+=sel*(axon?.8:.7);
-  float w=smoothstep(.05,.9,g); vec3 hot=m.y>127.5?mix(vec3(1.,.17,.03),vec3(1.,.27,.07),w):mix(vec3(1.,.36,.055),vec3(1.,.57,.17),w);
-  v_c=mix(hot,vec3(1.,.86,.60),clamp(g*.3-.15,0.,.75))*max(g-.02,0.)*(.18+.82*max(m.x,sel))*2.2;
+  float w=smoothstep(.05,.9,g); vec3 hot=m.y>127.5?mix(u_i0,u_i1,w):mix(u_e0,u_e1,w);
+  hot=mix(hot,u_ember,.85*smoothstep(3.,11.,near)*(1.-sel));   // white at the front, embers behind: it shows which way it ran
+  v_c=mix(hot,mix(vec3(1.),u_e1,.35),clamp(g*.3-.15,0.,.75))*max(g-.02,0.)*(.18+.82*max(m.x,sel))*2.2*(1.-.72*u_hush*(1.-sel));
   float side=(gl_VertexID&1)==1?1.:-1., h=a_h.x*u_px, e=a_h.x>0.?max(h,.35)+.75:0.;
   v_d=side*e; v_h=h;
   gl_Position=vec4((a_p+a_n*side*e/u_px)*u_xf.xy+u_xf.zw,0,1);
@@ -61,17 +62,28 @@ export const sparkFS = HEAD + `
 in vec3 v_c; in float v_d,v_h; out vec4 o;
 void main(){ float w=max(v_h,.35); o=vec4(v_c*clamp(w+.4-abs(v_d),0.,1.)*min(1.,v_h*1.5+.3),1.); }`;
 
+// a memory running: bright at the head, warm behind it
+export const flareVS = HEAD + `
+layout(location=0) in vec2 a_p; layout(location=1) in vec2 a_n; layout(location=2) in vec2 a_h;
+uniform vec4 u_xf; uniform float u_px; out float v_d,v_h,v_f;
+void main(){ float side=(gl_VertexID&1)==1?1.:-1., h=a_h.x*u_px, e=a_h.x>0.?h+1.5:0.; v_d=side*e; v_h=h; v_f=a_h.y; gl_Position=vec4((a_p+a_n*side*e/u_px)*u_xf.xy+u_xf.zw,0,1); }`;
+export const flareFS = HEAD + `
+in float v_d,v_h,v_f; uniform vec4 u_run; uniform vec3 u_hot; out vec4 o;
+void main(){ float back=(u_run.y-v_f)*u_run.z, in0=(v_f-u_run.x)*u_run.z; if(back<-.03||in0<-.01) discard;
+  float head=exp(-max(back,0.)*16.), core=exp(-v_d*v_d/(v_h*v_h+.01)*1.6)*smoothstep(v_h+1.5,v_h,abs(v_d));
+  o=vec4(u_hot*core*(.62+2.3*head)*smoothstep(-.03,0.,back)*u_run.w,1.); }`;
+
 // gold dust: what is remembered, and what the hand has just laid
 export const dustVS = HEAD + `
 layout(location=0) in vec4 a_p; layout(location=1) in vec4 a_c;
-uniform vec4 u_xf,u_lamp; uniform float u_dpr,u_cool;
+uniform vec4 u_xf,u_lamp; uniform float u_dpr,u_cool; uniform vec3 u_gold,u_moon;
 out vec3 v_c;
 void main(){
   gl_Position=vec4(a_p.xy*u_xf.xy+u_xf.zw,0,1);
   vec3 L=vec3(u_lamp.xy-a_p.xy,u_lamp.z), H=normalize(normalize(L)+vec3(0,0,1));
   float an=a_p.w*6.2832; vec3 n=normalize(vec3(cos(an),sin(an),1.9));
   float s=pow(max(dot(n,H),0.),40.)*1.6/(1.+dot(L,L)*1.2);
-  vec3 gold=mix(vec3(1.,.72,.32),vec3(.72,.80,.95),u_cool*.75);
+  vec3 gold=mix(u_gold*vec3(1.,1.1,1.35),u_moon,u_cool*.75);
   v_c=gold*(a_c.x*(.16+s)+a_c.y*1.4);
   gl_PointSize=a_p.z*u_dpr;
 }`;
@@ -111,8 +123,11 @@ void main(){
 export const composeFS = HEAD + NOISE + `
 in vec2 uv; out vec4 o;
 uniform sampler2D u_g0,u_g1,u_gr,u_e,u_b,u_b2,u_hud,u_trace,u_cap,u_body;
-uniform vec4 u_wo,u_lamp,u_frame,u_trc,u_cpr; uniform float u_cpa; uniform vec2 u_res; uniform float u_px,u_cool,u_dpr,u_time; uniform vec4 u_sheet;
-const vec3 GOLD=vec3(1.,.64,.225), PALE=vec3(1.,.86,.55), BOLE=vec3(.42,.085,.04), MOON=vec3(.74,.80,.92);
+uniform vec4 u_wo,u_lamp,u_frame,u_trc,u_cpr; uniform float u_cpa; uniform vec2 u_res; uniform float u_px,u_cool,u_dpr,u_time,u_hush,u_day,u_dim; uniform vec4 u_sheet; uniform vec3 u_gold,u_pale,u_bole,u_moon,u_under,u_worn,u_lampc,u_inkc,u_fire;
+#define GOLD u_gold
+#define PALE u_pale
+#define BOLE u_bole
+#define MOON u_moon
 float an(vec2 T,vec3 H,float e){ float d=dot(T,H.xy); return pow(max(1.-d*d*1.9,0.),e); }
 void main(){
   vec2 fc=vec2(uv.x,1.-uv.y)*u_res; // device px, y down
@@ -123,12 +138,12 @@ void main(){
   bool mount=inside<0.;
 
   vec4 bd=texture(u_body,(p-u_sheet.xy)/u_sheet.zw); float blood=bd.r, calm=bd.g, flush=bd.b;
-  float cool=mount?u_cool:max(u_cool,smoothstep(.04,.55,calm));   // a soothed place goes silver, as sleep does
+  float cool=mount?u_cool:max(max(u_cool,bd.a),smoothstep(.04,.55,calm));   // a soothed place goes silver, as sleep does
 
   // lights: a lamp that follows the hand, and what comes through a window
   vec3 L=vec3(u_lamp.xy-p,u_lamp.z); float d2=dot(L.xy,L.xy); vec3 l=normalize(L), H=normalize(l+vec3(0,0,1));
-  vec3 lampC=mix(vec3(1.,.79,.50),vec3(.62,.74,1.),cool)*u_lamp.w/(1.+d2*2.1);
-  vec3 l2=normalize(vec3(-.75,-.55,.62)), H2=normalize(l2+vec3(0,0,1)); vec3 winC=mix(vec3(.52,.385,.26),vec3(.26,.34,.52),cool);
+  vec3 lampC=mix(u_lampc,vec3(.62,.74,1.),cool)*u_lamp.w/(1.+d2*2.1)*(1.-.5*u_hush);
+  vec3 l2=normalize(vec3(-.75,-.55,.62)), H2=normalize(l2+vec3(0,0,1)); vec3 winC=mix(mix(u_lampc,vec3(.45),.25)*.53,vec3(.26,.34,.52),cool)*(1.-.45*u_hush);
 
   // beaten leaf: squares with their own tilt, joined by seams
   vec2 lp=mat2(.998,-.06,.06,.998)*p*(mount?13.:8.5)+vec2(0.,.37*floor(p.x*3.)); vec2 li=floor(lp), lf=fract(lp);
@@ -141,29 +156,49 @@ void main(){
   vec2 gd=vec2(gx,gy); float gm=length(gd); vec2 gn=gm>1e-5?gd/gm:vec2(1,0);
 
   vec3 col;
-  if(!mount){
+  if(!mount&&u_day>.5){
+    // a gold screen: leaf laid in squares, worn to the red beneath, drawn on in ink
+    float night=max(cool,.65*u_hush); vec3 N=normalize(vec3(tilt*.16+cg*.11,1.));
+    float s3=pow(max(dot(N,H),0.),26.), w3=pow(max(dot(N,H2),0.),14.), df=max(dot(N,l),0.), wf=max(dot(N,l2),0.); float grain=vn(p*u_px*.45/u_dpr)*.5+vn(p*u_px*vec2(.09,.5)/u_dpr)*.5;
+    float rub=smoothstep(.66,.95,gr.r+.22*vn(p*40.)); vec3 leaf=mix(u_under*(.88+.20*lt),u_worn,rub*.62);
+    leaf*=(.90+.20*grain)*(1.-.24*smoothstep(1.3*u_dpr,0.,se)); leaf=mix(leaf,u_pale*.86,.25*smoothstep(.5,.9,gr.a));
+    col=leaf*(lampC*(.40*df+1.05*s3)+winC*(1.05*wf+.45*w3)+.16)*mix(vec3(1.),vec3(.23,.29,.47),night);
+    col*=1.-.30*gr.g; col+=u_worn*flush*.5;
+    float inkb=g0.a*(1.-smoothstep(.05,.2,g1.r)); col=mix(col,col*vec3(.60,.56,.50),inkb*.8);
+    float dark=smoothstep(.04,.16,g1.r)*g0.a, tone=g1.r/max(g0.a,.35);
+    vec3 ink=mix(u_inkc*4.+col*.20,u_inkc,smoothstep(.35,.8,tone)); ink+=vec3(.05,.035,.02)*pow(max(H.z,0.),30.)*tone;
+    float seam=step(.5,g1.g); ink=mix(ink,mix(vec3(.012,.055,.17),vec3(.42,.50,.66),night*.8)*(.5+.6*df)*(.7+.5*vn(p*u_px*.12/u_dpr)),seam);
+    col=mix(col,ink,dark*(.35+.62*smoothstep(.12,.55,tone))*(1.-.5*u_hush*(1.-seam)));
+    vec3 e=texture(u_e,uv).rgb; float f=max(e.r,max(e.g,e.b)); float warm=dot(glow+wide*.7,vec3(.4));
+    col=mix(col,u_fire*mix(vec3(1.),vec3(.55,.75,1.6),night*.25)*(.55+.5*df+.8*night),clamp(1.-exp(-f*f*3.2),0.,.97));
+    col=mix(col,col*vec3(1.05,.62,.42)+u_fire*.10,clamp(warm*1.1,0.,.65));
+    col+=u_fire*night*(glow+wide*.5)*.6;
+    float sh=smoothstep(0.,16.*u_dpr,min(fr.x,fr.y)); col*=.45+.55*sh; col*=.7+.3*smoothstep(0.,6.*u_dpr,inside);
+    vec2 vg=(fc-u_res*.5)/u_res; col*=1.-.42*smoothstep(.10,.62,dot(vg,vg)*1.3);
+  } else if(!mount){
     // lacquer: black over red, the red coming through where hands have rubbed it
     float worn=min(gr.r*(.25+1.05*blood)+flush*.7,1.4)*(1.-.75*calm);
-    vec3 base=mix(vec3(.0078,.0034,.0026),mix(vec3(.050,.0058,.0036),vec3(.022,.014,.024),cool*.72),worn*.85);
+    vec3 base=mix(u_under,mix(u_worn,vec3(.022,.014,.024),cool*.72),worn*.85);
     float ink=g0.a*(1.-smoothstep(.05,.2,g1.r)); base*=1.-.86*ink;
     float gloss=pow(max(H.z,0.),34.)*.05+pow(max(H.z,0.),260.)*.10;
-    base+=vec3(.105,.010,.005)*flush*(.45+.8*gr.r);
-    col=base*(lampC*1.6+winC*.55+.18)+lampC*vec3(1.,.85,.7)*gloss*(.65+.5*gr.r*.6)*(1.-.5*ink);
+    base+=u_worn*2.1*flush*(.45+.8*gr.r);
+    col=base*(lampC*1.6+winC*.55+.18)+lampC*gloss*(.65+.5*gr.r*.6)*(1.-.5*ink);
     // light of the cells on the lacquer
-    col+=wide*(vec3(.050,.016,.010)+base*1.8);
+    col+=wide*(u_worn*.9+.008+base*1.8);
     // sprinkled flakes
     float fa=gr.b*6.2832; vec3 fn=normalize(vec3(cos(fa),sin(fa),2.1)); float fs=pow(max(dot(fn,H),0.),46.);
     vec3 fg=mix(GOLD,MOON,cool*.8); col+=gr.a*(1.-g0.a)*fg*(.035+lampC*fs*.85+wide*.5);
     // gold
-    float metal=smoothstep(.07,.20,g1.r)*g0.a, tone=g1.r/max(g0.a,.35);
+    float metal=smoothstep(.07,.20,g1.r+step(.5,g1.g)*.05)*g0.a, tone=g1.r/max(g0.a,.35);
     if(metal>.002){
       float th=.5*atan(g0.g*2.-1.,g0.r*2.-1.); vec2 T=vec2(cos(th),sin(th)), Nn=vec2(-T.y,T.x); float pr=g0.b*2.-1.;
       float ea=g1.b*3.14159; vec2 E=vec2(cos(ea),sin(ea));
       vec3 N=normalize(vec3(Nn*pr*.95+tilt*.30+cg*.35,1.));
       float hatch=.5+.5*sin(dot(fc,vec2(-E.y,E.x))*(2.1/u_dpr)); float etched=mix(1.,.62+.55*hatch,smoothstep(.45,.9,tone));
       float rub=smoothstep(.60,.80,vn(p*46.)+.35*gr.r+.18*(1.-tone))*.75; rub=max(rub,smoothstep(1.6*u_dpr,.0,se)*step(.55,lt)*.55);
-      float body=.07+.98*tone*tone; vec3 leaf=mix(vec3(.95,.52,.20),mix(GOLD,PALE,.2*lt),smoothstep(.2,.8,tone))*body; leaf=mix(leaf,vec3(.52,.40,.17)*body,.42*smoothstep(.45,.8,vn(p*7.+9.)));
-      leaf=mix(leaf,MOON*dot(leaf,vec3(.4,.45,.15))*1.25,cool*.78);
+      float body=.07+.98*tone*tone; vec3 leaf=mix(GOLD*vec3(.95,.82,.9),mix(GOLD,PALE,.2*lt),smoothstep(.2,.8,tone))*body; leaf=mix(leaf,GOLD*vec3(.52,.62,.75)*body,.42*smoothstep(.45,.8,vn(p*7.+9.)));
+      float seam=step(.5,g1.g); leaf=mix(leaf,PALE*(.35+.75*tone),seam);
+      leaf=mix(leaf,MOON*dot(leaf,vec3(.4,.45,.15))*1.25,cool*.78*(1.-.55*seam)); rub*=1.-.8*seam;
       vec3 alb=mix(leaf,BOLE*(.15+.75*tone*tone),rub);
       float s1=an(normalize(T+tilt*.22),H,9.), s2=an(normalize(E+tilt*.3),H,22.), s3=pow(max(dot(N,H),0.),70.), df=max(dot(N,l),0.);
       float w1=an(T,H2,7.), w3=pow(max(dot(N,H2),0.),30.), wf=max(dot(N,l2),0.);
@@ -172,7 +207,7 @@ void main(){
       // neighbours firing: the strokes that face them catch it
       float c1=1.-.8*pow(abs(dot(T,gn)),2.); float side=max(dot(normalize(vec3(Nn*pr*1.2,.8)),normalize(vec3(gn,.45))),0.);
       m+=alb*(wide*(.25+1.1*c1*side)*2.2+glow*.45);
-      m*=(1.-.35*calm)*(1.+vec3(.5,.1,0.)*flush);
+      m*=(1.-.35*calm)*(1.+vec3(.5,.1,0.)*flush)*(1.+.9*seam*u_hush);
       col=mix(col,m,metal*(1.-.8*gr.g));
     }
     col*=1.-.65*gr.g*(1.-.3*metal);
@@ -184,7 +219,7 @@ void main(){
   } else {
     float dpx=-inside/u_dpr;
     float gloss=pow(max(H.z,0.),40.)*.030+pow(max(H.z,0.),300.)*.06;
-    col=mix(vec3(.0060,.0030,.0025),vec3(.024,.0036,.0026),gr.r*.6*(1.-cool*.6))*(lampC*1.4+winC+.3)+lampC*gloss+wide*.03;
+    col=mix(vec3(.0060,.0030,.0025),mix(vec3(.024,.0036,.0026),u_worn*.45,1.-u_day),gr.r*.6*(1.-cool*.6))*(lampC*1.4+winC+.3)+lampC*gloss+wide*.03;
     float line=smoothstep(.2,.9,dpx-1.2)*smoothstep(4.4,3.7,dpx)+.7*smoothstep(.4,0.,abs(dpx-7.)-.35);
     vec3 N=normalize(vec3(tilt*.5+cg*.7,1.)); float s3=pow(max(dot(N,H),0.),40.), w3=pow(max(dot(N,H2),0.),20.), df=max(dot(N,l),0.);
     float rub=smoothstep(.56,.76,vn(p*70.)+.35*gr.r); vec3 leaf=mix(mix(GOLD,PALE,.3*lt),MOON,cool*.78);
@@ -192,6 +227,7 @@ void main(){
     col*=1.-.5*gr.g;
   }
 
+  if(!mount) col*=u_dim*u_dim;
   // inlay (r), cuts (g) and veil (b)
   vec3 hud=texture(u_hud,uv).rgb; vec2 q=(fc-u_trc.xy)/u_trc.zw;
   if(q.x>0.&&q.x<1.&&q.y>0.&&q.y<1.) hud=max(hud,texture(u_trace,vec2(q.x,1.-q.y)).rgb*(1.-hud.b));

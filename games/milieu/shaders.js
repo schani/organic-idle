@@ -11,11 +11,12 @@ vec3 pal(float f, int t){ return uPal[int(f + .5) * 4 + t]; }
 float h1(float n){ return fract(sin(n * 12.9898) * 43758.5453); }
 vec2 h2(vec2 p){ p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.xx + p.yx) * p.xy * vec2(17.13, 31.7)); }
 mat2 rot(float a){ float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
-vec3 flush(vec3 c, vec4 fa, float k){ // inflamed and fevered paint runs red; starved paint goes dusky
-  float a = smoothstep(.12, .9, fa.x) * .34 + clamp(fa.y, 0., 1.) * .3;
-  c = mix(c, c * vec3(1.06, .74, .64) + vec3(.06, .0, .0), a * k);
-  float d = smoothstep(.3, .1, fa.z);
-  return mix(c, mix(c, vec3(.55, .5, .55), .5) * .94, d * .4 * k);
+uniform vec4 uHot; uniform vec3 uShade, uDim;
+vec3 flush(vec3 c, vec4 fa, float k){ // inflamed and fevered paint runs hot; paint short of breath or light goes dusky
+  float a = smoothstep(.12, .9, fa.x * uHot.a) * .34 + clamp(fa.y, 0., 1.) * .3;
+  c = mix(c, c * uHot.rgb + vec3(.06, .0, .0), a * k);
+  float d = smoothstep(uDim.x, uDim.y, fa.z);
+  return mix(c, mix(c, uShade, .5) * .94, d * uDim.z * k);
 }
 // Up close, still smaller molecules fill what the painted ones leave bare.
 vec3 crowd(vec2 p, float s, vec3 c, vec3 lo, vec3 hi, vec3 ink){
@@ -289,18 +290,18 @@ void main(){
     over(o, in1, smoothstep(px, -px, d + w + .085));
     if (k == 2) over(o, I, smoothstep(w + px, w - px, abs(p.x)) * rim * step(abs(p.y), .28));
   } else if (k == 4) { // swarmer: a plum rod, flagella streaming behind
-    float h = .62, r = .34, d = capsule(p, h, r), live = 1. - vA.y;
+    float h = .62, r = .34, d = capsule(p, h, r), live = vA.y > .5 ? 0. : 1.; bool mask = vA.y > 1.5; if (mask) I = pal(19., 3); // a borrowed coat; only the keys are its own
     for (int i = 0; i < 3; i++) { float x = -p.x - h * .9, fi = float(i), am = .16 * smoothstep(0., .5, x), ph = x * (7. + fi) - uT * (7. + fi * 1.3) + fi * 2.1 + vR * 6., y = (fi - 1.) * .13 * (1. + x * .5) + am * sin(ph), dy = am * (7. + fi) * cos(ph);
       float dd = abs(p.y - y) / sqrt(1. + dy * dy); over(o, I, smoothstep(max(.028, px) + px * .5, max(.028, px) - px * .5, dd) * step(0., x) * step(x, 1.45 + .2 * fi) * live); }
     float per = 6.2832 * r + 4. * h;
-    keys(o, around(p, h, r), d, vA.zw, C, I, per);
+    keys(o, around(p, h, r), d, vA.zw, mask ? pal(19., 1) : C, I, per);
     over(o, I, smoothstep(px, -px, d)); over(o, C, smoothstep(px, -px, d + w)); over(o, I, smoothstep(px, -px, d + w + .05));
     vec3 c = mix(A, B, .4 + .4 * vR); c = packed(p, .13, c, A, mix(B, C, .4), mix(A, I, .7));
-    float nuc = capsule(p + vec2(0., .05 * sin(p.x * 9. + vR * 9.)), h * .6, .09); c = mix(c, mix(C, vec3(.95, .82, .7), .35), smoothstep(.04, -.03, nuc) * .75);
+    float nuc = capsule(p + vec2(0., .05 * sin(p.x * 9. + vR * 9.)), h * .6, .09); c = mix(c, mask ? pal(19., 1) : mix(C, vec3(.95, .82, .7), .35), smoothstep(.04, -.03, nuc) * .75);
     over(o, c, smoothstep(px, -px, d + w + .08));
   } else if (k == 5) { // waxcoat: small dense body in a thick pale coat
-    float h = .3, r = .56, d = capsule(p, h, r) + .02 * sin(atan(p.y, p.x) * 7. + vR * 20.), per = 6.2832 * r + 4. * h; vec3 wa = pal(22., 1), wc = pal(22., 2), wi = pal(22., 3);
-    keys(o, around(p, h, r), d, vA.zw, B, I, per);
+    float h = .3, r = .56, d = capsule(p, h, r) + .02 * sin(atan(p.y, p.x) * 7. + vR * 20.), per = 6.2832 * r + 4. * h; vec3 wa = pal(22., 1), wc = pal(22., 2), wi = pal(22., 3), kc = B; if (vA.y > 1.5) { wa = A; wc = C; wi = I = pal(20., 3); kc = pal(20., 1); }
+    keys(o, around(p, h, r), d, vA.zw, kc, I, per);
     over(o, wi, smoothstep(px, -px, d)); vec3 cw = mix(wa, wc, .5 + .5 * sin(d * 60.)); cw = mix(wa, cw, smoothstep(2., 6., .1 / px));
     over(o, cw, smoothstep(px, -px, d + w)); float e = d + .21; over(o, I, smoothstep(px, -px, e));
     over(o, C, smoothstep(px, -px, e + w * .8)); vec3 c = packed(p, .125, mix(A, B, .4), A, B, I); over(o, c, smoothstep(px, -px, e + w * .8 + .05));
@@ -321,6 +322,14 @@ void main(){
     float leg = 9.; for (int i = -1; i <= 1; i += 2) for (int j = 0; j < 2; j++) { float s2 = float(i), jj = float(j); vec2 a1 = vec2(-.7, 0.), b1 = vec2(-.35 - .2 * jj, s2 * (.55 + .2 * jj)), c1 = vec2(-1.15, s2 * (.5 + .45 * jj)); vec2 pa = p - a1, ba = b1 - a1; leg = min(leg, length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.))); pa = p - b1; ba = c1 - b1; leg = min(leg, length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.))); }
     over(o, I, smoothstep(w + px, w - px, leg)); over(o, I, smoothstep(px, -px, tail)); over(o, mix(B, C, step(.5, fract(p.x * 7.))), smoothstep(px, -px, tail + w));
     over(o, I, smoothstep(px, -px, d)); over(o, mix(B, C, step(0., q.y) * .6), smoothstep(px, -px, d + w));
+  } else if (k == 10) { // the bubble a meal is digested in
+    float r = length(p), d = r - .92 + .03 * sin(atan(p.y, p.x) * 3. + uT + vR * 9.); over(o, I, smoothstep(px, -px, d) * .85); over(o, mix(C, vec3(.96, .92, .84), .55), smoothstep(px, -px, d + w * .8));
+    over(o, vec3(.98, .96, .9), smoothstep(px, -px, abs(r - .68) - .03) * step(.3, sin(atan(p.y, p.x) - 1.8)) * .8);
+  } else if (k == 11) { // one length of a thread, walled off from the next
+    float h = .8, r = .36, d = capsule(p, h, r) + .02 * sin(p.x * 6. + vR * 20.); vec3 wa = pal(22., 1), wi = pal(22., 3);
+    keys(o, around(p, h, r), d, vA.zw, B, I, 6.2832 * r + 4. * h);
+    over(o, wi, smoothstep(px, -px, d)); over(o, wa, smoothstep(px, -px, d + w)); over(o, I, smoothstep(px, -px, d + .1));
+    over(o, packed(p, .13, mix(A, B, .5), A, mix(B, C, .4), I), smoothstep(px, -px, d + .13)); over(o, wi, smoothstep(px, -px, abs(p.x - .72) - .02) * smoothstep(px, -px, d + .1));
   } else { // platelet
     float an = atan(p.y, p.x), d = length(p) - .72 - .12 * sin(an * 3. + vR * 9.) - .07 * sin(an * 5. + vR * 20.); over(o, I, smoothstep(px, -px, d)); over(o, packed(p, .3, B, A, C, I), smoothstep(px, -px, d + w * 1.3));
   }

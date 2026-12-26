@@ -75,11 +75,13 @@ export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log =
     }
     each('steady cost', (r) => cost(r) < LIMITS.slowdown, (r) => `late/early ${f2(cost(r))}`);
     each('bounded state', (r) => r.size[1] / r.size[0] < LIMITS.growth || r.size[1] < 20000, (r) => `${r.size[0]} → ${r.size[1]} chars`);
-    const use = names.map((v) => {
-      const lo = Math.min(...(home.length ? home : runs).map((r) => r.vitals[v].p1)), hi = Math.max(...(home.length ? home : runs).map((r) => r.vitals[v].p99));
-      return [v, (hi - lo) / (meta.vitals[v].hi - meta.vitals[v].lo)];
-    }).sort((a, b) => a[1] - b[1]);
-    check('honest bands', use[0][1] >= LIMITS.bandUse, `${use[0][0]} uses ${(use[0][1] * 100).toFixed(0)}% of its band`);
+    if (home.length) {
+      const use = names.map((v) => {
+        const lo = Math.min(...home.map((r) => r.vitals[v].p1)), hi = Math.max(...home.map((r) => r.vitals[v].p99));
+        return [v, (hi - lo) / (meta.vitals[v].hi - meta.vitals[v].lo)];
+      }).sort((x, y) => x[1] - y[1]);
+      check('honest bands', use[0][1] >= LIMITS.bandUse, `${use[0][0]} uses ${(use[0][1] * 100).toFixed(0)}% of its band`);
+    }
     const score = (p) => mean(home.filter((r) => r.job.policy === p).map((r) => r.progress.score));
     if (home.length && mode.policies.includes('greedy')) {
       check('player matters', score('greedy') / score('afk') >= LIMITS.agency, `greedy/afk score ×${f2(score('greedy') / score('afk'))}`);

@@ -7,11 +7,25 @@ export const POST = {
 float coc(vec2 u){vec2 d=(u-uFocus)*vec2(1.72,1.9);return smoothstep(.62,1.28,length(d))*uDof;}
 void main(){float c=coc(uv);if(c<.01){o=texture(uT,uv);return;}float r=c*8.5*uDpr;vec3 s=vec3(0);float w=0.;
 for(int i=0;i<22;i++){float f=float(i)+.5;float a=f*2.39996;vec2 q=vec2(cos(a),sin(a))*sqrt(f/22.)*r;vec3 t=texture(uT,uv+q/uRes).rgb;float k=1.+dot(t,vec3(.35))*1.2;s+=t*k;w+=k;}o=vec4(s/w,1.);}`,
-  final: `in vec2 uv;out vec4 o;uniform sampler2D uT,uDofT,uB2,uB3,uB4,uB5,uNoise,uSlitT;uniform vec2 uRes,uFocus;uniform float uDof,uDpr,uTime,uChrome;uniform vec4 uFrame,uSlit;uniform vec3 uFront;
+  final: `in vec2 uv;out vec4 o;uniform sampler2D uT,uDofT,uB2,uB3,uB4,uB5,uNoise,uSlitT;uniform vec2 uRes,uFocus;uniform float uDof,uDpr,uTime,uChrome,uLand;uniform vec4 uFrame,uSlit;uniform vec3 uFront;
 float coc(vec2 u){vec2 d=(u-uFocus)*vec2(1.72,1.9);return smoothstep(.62,1.28,length(d))*uDof;}
 vec3 film(vec3 x){float l=dot(x,vec3(.3,.6,.1));x=max(mix(vec3(l),x,.94),0.);x*=.90*mix(.72,1.12,smoothstep(0.,.55,l));return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
 float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
+// rope and split bamboo, as the honey hunters carry them
+vec3 cane(vec2 p,bool across,out float relief){
+  vec2 g=across?p.yx:p;float w=19.,k=floor(g.y/w),v=fract(g.y/w)*2.-1.,at=g.x/210.+fract(k*.618)*1.7;float node=abs(fract(at)-.5)*210.;
+  float fib=texture(uNoise,vec2(g.x*.0012+k*.13,g.y*.10)).y,blot=texture(uNoise,g*vec2(.0016,.006)+k*.21).x;
+  vec3 c=mix(vec3(.205,.122,.044),vec3(.098,.050,.019),smoothstep(.40,.66,blot));c*=.72+.55*fib;
+  float r=sqrt(max(0.,1.-v*v));c*=.18+.92*r*(1.-.35*v);c*=1.-.62*smoothstep(3.2,1.,node)+.22*smoothstep(7.,3.5,node);
+  relief=fib+.35*r;return c;
+}
+// silver-grey timber that has stood dead a long while
+vec3 grey(vec2 p,bool across,out float relief){
+  vec2 g=across?p.yx:p;float y=g.y+34.*(texture(uNoise,vec2(g.x*.0009,g.y*.0016)).x-.5);float a=texture(uNoise,vec2(g.x*.0007,y*.020)).x,b=texture(uNoise,vec2(g.x*.0022,y*.13)).y,f=texture(uNoise,vec2(g.x*.004,y*.5)).y;
+  vec3 c=mix(vec3(.150,.105,.075),vec3(.070,.044,.030),smoothstep(.35,.65,a));c*=.55+.85*b;float crack=smoothstep(.60,.74,f)*smoothstep(.4,.6,a);c*=1.-.6*crack;relief=b-.7*crack;return c;
+}
 vec3 wood(vec2 p,bool across,out float relief){ // p in css px
+  if(uLand>1.5)return grey(p,across,relief);if(uLand>.5)return cane(p,across,relief);
   vec2 g=across?p.yx:p;float seed=across?.37:0.;
   float bow=(texture(uNoise,vec2(g.x*.00035+seed,g.y*.0011)).x-.5);
   float y=g.y+bow*62.+4.*sin(g.x*.006+seed*9.);
@@ -58,7 +72,7 @@ void main(){
         col=mix(col,m*sh,smoothstep(0.,-1.2,rd));}
     }
   }
-  col+=(hash(f+fract(uTime)*91.)-.5)*.011;
+  col+=(hash(f+fract(uTime)*91.)-.5)*.028*sqrt(dot(max(col,0.),vec3(.33))+.0003);
   o=vec4(pow(max(col,0.),vec3(1./2.2)),1.);
 }`,
 };

@@ -1,7 +1,7 @@
-// Wind, rain, wooden clappers and a far bell, all synthesised.
+// Wind, rain, surf, the mountain, wooden clappers and a far bell, all synthesised.
 const KEY = 'vivarium:hanga:quiet';
 export function createSound() {
-  let ctx = null, out, wind, windTone, rain, quiet = false;
+  let ctx = null, out, wind, windTone, rain, deep, quiet = false;
   try { quiet = localStorage.getItem(KEY) === '1'; } catch { /* blocked */ }
 
   function start() {
@@ -13,7 +13,7 @@ export function createSound() {
       const n = ctx.createBufferSource(), b = ctx.createBiquadFilter(), g = ctx.createGain();
       n.buffer = buf; n.loop = true; b.type = type; b.frequency.value = f; b.Q.value = q; g.gain.value = 0; n.connect(b).connect(g).connect(out); n.start(0, Math.random() * 3); return [g, b];
     };
-    [wind, windTone] = bed('bandpass', 320, 0.9); [rain] = bed('highpass', 2600, 0.3);
+    [wind, windTone] = bed('bandpass', 320, 0.9); [rain] = bed('highpass', 2600, 0.3); [deep] = bed('lowpass', 70, 0.7);
   }
   function hit(f, at, v, long, type = 'triangle') {
     const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + at;
@@ -31,7 +31,8 @@ export function createSound() {
       if (!ctx || quiet) return;
       const t = ctx.currentTime, w = Math.min(1.4, Math.abs(s.wind) * 0.5 + s.gale), on = still ? 0 : 1;
       wind.gain.setTargetAtTime(on * (0.012 + 0.11 * w * w), t, 0.6); windTone.frequency.setTargetAtTime(260 + 420 * w, t, 0.8);
-      rain.gain.setTargetAtTime(on * (s.falling === 1 ? 0.035 : 0), t, 1.2);
+      const surf = s.world === 'iso' ? 0.012 + 0.009 * Math.sin(t * 0.55) : 0;
+      rain.gain.setTargetAtTime(on * ((s.falling === 1 ? 0.035 : 0) + surf), t, 0.9); deep.gain.setTargetAtTime(on * (s.erupt > 0 ? 0.5 : 0), t, 1.5);
     },
     rest(hidden) { if (ctx && !quiet) hidden ? ctx.suspend() : ctx.resume(); },
   };

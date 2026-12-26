@@ -22,7 +22,13 @@ const K = {
 };
 const blend = (a, b, t) => { const o = {}; for (const k in a) o[k] = mix(a[k], b[k], t); return o; };
 
-export function skyInks(hour, ph, wet, snowing, snow) {
+// Each ground has its own air: what its colours lean to by day, and how far.
+const AIR = {
+  iso: { low: [[232, 238, 234], 0.45], mid: [[176, 210, 218], 0.35], far: [[158, 204, 208], 0.7], near: [[16, 82, 122], 0.75], hill: [[86, 120, 104], 0.4] },
+  kazan: { top: [[84, 72, 92], 0.4], mid: [[206, 190, 176], 0.5], low: [[240, 204, 154], 0.5], glow: [[232, 130, 76], 0.35], mount: [[74, 60, 68], 0.85], hill: [[74, 68, 70], 0.75], pale: [[176, 158, 142], 0.6], far: [[214, 196, 176], 0.6], near: [[88, 84, 96], 0.6] },
+  take: { top: [[58, 106, 112], 0.55], mid: [[190, 214, 194], 0.6], low: [[236, 238, 214], 0.6], glow: [[240, 226, 176], 0.4], mount: [[72, 116, 98], 0.75], hill: [[52, 100, 78], 0.8], pale: [[176, 200, 154], 0.6], far: [[206, 222, 202], 0.6], near: [[62, 124, 112], 0.7] },
+};
+export function skyInks(hour, ph, wet, snowing, snow, world) {
   let c;
   if (hour < 0.12) c = blend(K.dawn, K.day, smooth(0.045, 0.12, hour));
   else if (hour < 0.54) c = blend(K.day, K.dusk, smooth(0.42, 0.52, hour));
@@ -34,6 +40,7 @@ export function skyInks(hour, ph, wet, snowing, snow) {
   if (!night) { tint('low', [248, 214, 204], 0.4 * sp); tint('low', [246, 214, 150], 0.35 * au); }
   if (wi) { tint('mid', [168, 182, 190], 0.45 * (1 - night)); tint('top', [58, 84, 112], 0.35 * (1 - night)); }
   const g = (v) => mix(v, [26, 40, 66], night * 0.78);
+  for (const k in AIR[world]) tint(k, g(AIR[world][k][0]), AIR[world][k][1] * (1 - 0.35 * night) * (k === 'glow' || k === 'low' ? 1 - 0.5 * smooth(0.4, 0.5, hour) * (1 - night) : 1));
   tint('hill', g([142, 90, 62]), 0.42 * au); tint('pale', g([226, 190, 130]), 0.4 * au); tint('hill', g([118, 134, 144]), 0.75 * Math.min(1, snow * 1.2)); tint('pale', g([236, 238, 236]), 0.85 * Math.min(1, snow * 1.4));
   c.white = mix([250, 248, 242], [128, 152, 186], night);
   if (wet) { tint('top', g(snowing ? [92, 106, 124] : [58, 70, 84]), 0.8 * wet); tint('mid', g(snowing ? [178, 186, 190] : [150, 160, 162]), 0.8 * wet); tint('low', g([208, 206, 194]), 0.7 * wet); tint('glow', g([206, 200, 186]), 0.8 * wet); tint('far', g([190, 196, 192]), 0.75 * wet); tint('near', g([84, 106, 118]), 0.6 * wet); tint('mount', g([130, 142, 152]), 0.6 * wet); tint('light', mix([0.86, 0.88, 0.9], [0.36, 0.44, 0.62], night), 0.7 * wet); }
@@ -78,7 +85,7 @@ export function leafInks(form, hue, ph, turn, bloom, sick, evergreen) {
   return [a, b];
 }
 export const barkInks = (form) => BARK[form];
-export function groundInks(ph, snow, night) {
+export function groundInks(ph, snow) {
   const spring = [[126, 146, 78], [186, 196, 124]], summer = [[72, 108, 66], [140, 164, 96]], autumn = [[156, 124, 66], [212, 184, 116]], winter = [[132, 122, 96], [190, 178, 146]];
   const S = [spring, summer, autumn, winter], x = ((ph * 4 - 0.35) % 4 + 4) % 4, i = Math.floor(x), t = smooth(0.4, 1, x - i);
   let a = mix(S[i][0], S[(i + 1) % 4][0], t), b = mix(S[i][1], S[(i + 1) % 4][1], t);

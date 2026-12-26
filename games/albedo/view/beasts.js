@@ -1,6 +1,6 @@
 // Everything that moves by itself: herds, whales, moths, butterflies, fireflies, the moon, the ring and falling ice.
 import * as THREE from 'three';
-import { COMMON, LIGHT, NOISE } from './glsl.js';
+import { COMMON, LIGHT, NOISE, PULSES } from './glsl.js';
 import { DEPTH_FS } from './flora.js';
 import { grid, icosphere } from '../globe.js';
 import { petalColours } from './palette.js';
@@ -63,7 +63,7 @@ void main(){
   float on = step(iRand.x, (A.x - .25) * 1.3) * step(.6, day) * step(6., B.x); if (on < .5) { gl_Position = vec4(2., 2., 2., 1.); return; }
   vec3 e = normalize(cross(vec3(0., 1., 0.), up)), n = cross(up, e); float t = uTime * (.35 + .3 * iRand.y) + iRand.z * 60.;
   vec2 a = vec2(sin(t) + .6 * sin(t * 2.3 + 1.), cos(t * .8) + .6 * sin(t * 1.9)) , v = vec2(cos(t) + 1.38 * cos(t * 2.3 + 1.), -.8 * sin(t * .8) + 1.14 * cos(t * 1.9));
-  vec3 p = iAt.xyz + (e * a.x + n * a.y) * .035 + up * (.045 + .012 * sin(t * 3.1)), f = normalize(e * v.x + n * v.y), s = cross(up, f);
+  vec3 p = iAt.xyz  + (e * a.x + n * a.y) * .035 + up * (.045 + .012 * sin(t * 3.1)), f = normalize(e * v.x + n * v.y), s = cross(up, f);
   float flap = sin(uTime * (13. + 5. * iRand.w) + iRand.z * 40.) * .9 + .35, sg = sign(aWing.x), w = abs(aWing.x);
   vec3 wing = normalize(s * sg * cos(flap) + up * sin(flap)); float z = .0125 * (.8 + .5 * iRand.w);
   vPos = p + wing * w * z + f * aWing.y * z; vN = normalize(cross(wing, f)); vN *= sign(dot(vN, up)); vUp = up;
@@ -73,7 +73,7 @@ void main(){
 const FLY_VS = HEAD + CAM + /* glsl */ `
 in vec2 aWing; in vec4 iAt, iRand; out vec2 vQ; out vec4 vGlow; ${COMMON}
 void main(){
-  vec4 A = cellA(iAt.w); vec3 up = normalize(iAt.xyz); float e = dot(up, uSun), night = smoothstep(.02, -.18, e);
+  vec4 A = cellA(iAt.w); vec3 up = normalize(iAt.xyz); float e = height(up), night = smoothstep(.02, -.18, e);
   float t = uTime * (.25 + .2 * iRand.y) + iRand.z * 50., blink = pow(max(sin(uTime * (.9 + .5 * iRand.w) + iRand.z * 90. + dot(up, vec3(7.)) ), 0.), 3.);
   float on = night * step(iRand.x, A.x * 1.2) * (1. - smoothstep(.05, .2, A.z)) * blink; if (on < .01) { gl_Position = vec4(2., 2., 2., 1.); return; }
   vec3 x = normalize(cross(vec3(0., 1., 0.), up)), y = cross(up, x);
@@ -108,9 +108,9 @@ const RING_FS = HEAD + /* glsl */ `in vec3 vPos, vN; in float vT; out vec4 o; ${
 void main(){ vec3 n = normalize(vN); float b = dot(vPos, uSun), m = length(vPos - uSun * b); float sh = b < 0. ? smoothstep(.96, 1.05, m) : 1.;
   vec3 c = mix(vec3(.80, .86, .92), vec3(.95, .88, .80), vT); vec3 col = c * (vec3(1.28, 1.13, .92) * 1.6 * max(dot(n, uSun), 0.) * sh + vec3(.34, .42, .55)); vec3 h = normalize(normalize(uEye - vPos) + uSun); col += pow(max(dot(n, h), 0.), 40.) * 1.5 * sh; o = vec4(col, 1.); }`;
 
-export function makeBeasts({ ground, scene, shadowScene, uniforms, sim }) {
+export function makeBeasts({ ground, scene, shadowScene, uniforms, defines, sim }) {
   const g = grid(), P = g.pos, at = (c) => new THREE.Vector3(P[c * 3], P[c * 3 + 1], P[c * 3 + 2]);
-  const mesh = (geo, vs, fs, o = {}, s = scene) => { const { u, ...rest } = o; const m = new THREE.Mesh(geo, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: vs, fragmentShader: fs, uniforms: { ...uniforms, ...u }, side: THREE.DoubleSide, ...rest })); m.frustumCulled = false; m.renderOrder = 2; s.add(m); return m; };
+  const mesh = (geo, vs, fs, o = {}, s = scene) => { const { u, defines: more, ...rest } = o; const m = new THREE.Mesh(geo, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, defines: { ...defines, ...more }, vertexShader: vs, fragmentShader: fs, uniforms: { ...uniforms, ...u }, side: THREE.DoubleSide, ...rest })); m.frustumCulled = false; m.renderOrder = 2; s.add(m); return m; };
   const body = (geo, keep, joints, tint, glow) => {
     const vs = BODY_VS.replace('KEEP', keep).replace('JOINTS', joints).replace('TINT', tint).replace('GLOW', glow);
     return [mesh(geo, HEAD + CAM + vs, FS), mesh(geo, HEAD + vs, DEPTH_FS, { defines: { DEPTH: 1 } }, shadowScene)];
@@ -119,7 +119,7 @@ export function makeBeasts({ ground, scene, shadowScene, uniforms, sim }) {
   const flush = (geo) => { for (const k of ['iPos', 'iFwd', 'iTint']) geo.attributes[k].needsUpdate = true; };
 
   // --- woolly grazers
-  const HERD = 130, wool = builder(); 
+  const HERD = 150, wool = builder(); 
   wool.ball([0, 0.62, -0.05], [0.40, 0.36, 0.56], [0.78, 0.68, 0.54], 0, 0.07); wool.ball([0, 0.86, 0.20], [0.27, 0.24, 0.30], [0.86, 0.76, 0.62], 0, 0.09);
   wool.ball([0, 0.66, 0.60], [0.15, 0.17, 0.22], [0.16, 0.12, 0.11], 5); wool.ball([0.2, 0.80, 0.52], [0.09, 0.04, 0.06], [0.62, 0.52, 0.40], 5); wool.ball([-0.2, 0.80, 0.52], [0.09, 0.04, 0.06], [0.62, 0.52, 0.40], 5);
   [[0.2, 0.3], [-0.2, 0.3], [0.2, -0.36], [-0.2, -0.36]].forEach(([x, z], i) => wool.ball([x, 0.2, z], [0.075, 0.22, 0.075], [0.15, 0.11, 0.10], i % 3 === 0 ? 1 : 2));
@@ -127,7 +127,7 @@ export function makeBeasts({ ground, scene, shadowScene, uniforms, sim }) {
   body(herdGeo, '1.', `if (aJoint > .5 && aJoint < 2.5) q.z += sin(ph + (aJoint > 1.5 ? 3.14 : 0.)) * .14 * (.42 - q.y); if (aJoint > 4.) { q.y -= iTint.w * .34; } q.y += abs(sin(ph)) * .03;`, 'vCol *= iTint.rgb;', '0.');
   const herd = Array.from({ length: HERD }, () => ({ c: -1, size: 0, phase: Math.random() * 6, graze: 0, wait: 0, tint: [0.75 + 0.4 * Math.random(), 0.72 + 0.35 * Math.random(), 0.7 + 0.3 * Math.random()] }));
   const T1 = new THREE.Vector3(), T2 = new THREE.Vector3();
-  const isLand = (c) => { const w = sim().world; return w.elev[c] + w.cone[c] > w.seaLevel() && ground.radius[0] > 0; };
+  const isLand = (c) => sim().world.dry(c);
   const jitter = (v, k) => v.set(v.x + (Math.random() - 0.5) * k, v.y + (Math.random() - 0.5) * k, v.z + (Math.random() - 0.5) * k).normalize();
   let heads = 0, tally = 0;
   function herds(dt) {
@@ -141,8 +141,9 @@ export function makeBeasts({ ground, scene, shadowScene, uniforms, sim }) {
         if (a.c < 0) return;
         a.p = jitter(at(a.c), 0.05); a.to = a.p.clone(); a.f = new THREE.Vector3(0, 0, 1).cross(a.p).normalize(); a.size = 0; a.r = 1;
       }
-      a.size += ((alive && w.G[a.c] > 0.012 ? 1 : 0) - a.size) * Math.min(1, dt * 0.9);
-      if (a.size < 0.02 && !(alive && w.G[a.c] > 0.012)) { a.c = -1; put(herdGeo, i, T1.set(0, 0, 0), 0, a.f, 0); return; }
+      const stays = alive && isLand(a.c) && w.G[a.c] > 0.012; if (!isLand(a.c)) a.size = Math.min(a.size, 0.6) - dt; // a raft can leave from under them
+      a.size += ((stays ? 1 : 0) - a.size) * Math.min(1, dt * 0.9);
+      if (a.size < 0.02 && !stays) { a.c = -1; put(herdGeo, i, T1.set(0, 0, 0), 0, a.f, 0); return; }
       T1.copy(a.to).sub(a.p); const d = T1.length();
       a.graze += ((d < 0.004 ? 1 : 0) - a.graze) * Math.min(1, dt * 3);
       if (d < 0.004) {
@@ -154,9 +155,17 @@ export function makeBeasts({ ground, scene, shadowScene, uniforms, sim }) {
         T1.multiplyScalar(1 / d); a.f.lerp(T1, Math.min(1, dt * 4)); a.p.addScaledVector(T1, Math.min(d, dt * 0.011)).normalize(); a.phase += dt * 9;
         a.r += (ground.heightAt(a.p.x, a.p.y, a.p.z, ground.nearest(a.p.x, a.p.y, a.p.z, a.c)) - a.r) * (a.size < 0.1 ? 1 : Math.min(1, dt * 8));
       }
-      put(herdGeo, i, T2.copy(a.p).multiplyScalar(a.r - 0.001), 0.038 * a.size, a.f, a.phase, [...a.tint, a.graze]);
+      put(herdGeo, i, T2.copy(a.p).multiplyScalar(a.r - 0.001), (0.054 - 0.016 * uniforms.uNear.value) * a.size, a.f, a.phase, [...a.tint, a.graze]);
     });
     flush(herdGeo);
+  }
+
+  function letDown(c) { // the flock lands where you pointed: the ones farthest from it come
+    const o = at(c); heads = Math.min(HERD, Math.max(heads + 14, 26)); tally = 3;
+    herd.slice(0, heads).sort((a, b) => (a.c < 0 ? -2 : a.p.dot(o)) - (b.c < 0 ? -2 : b.p.dot(o))).slice(0, 24).forEach((a) => {
+      a.p = jitter(o.clone(), 0.17); a.c = ground.nearest(a.p.x, a.p.y, a.p.z, c); if (!isLand(a.c)) { a.c = -1; return; }
+      a.to = a.p.clone(); a.f = new THREE.Vector3().crossVectors(o, a.p).normalize(); if (a.f.lengthSq() < 0.5) a.f.set(0, 0, 1); a.size = 0.02; a.r = ground.heightAt(a.p.x, a.p.y, a.p.z, a.c); a.wait = 2 + Math.random() * 5;
+    });
   }
 
   // --- whales
@@ -166,16 +175,18 @@ export function makeBeasts({ ground, scene, shadowScene, uniforms, sim }) {
   wh.fin([[0.24, -0.1, 0.34], [0.26, -0.12, 0.12], [0.62, -0.2, 0.06], [0.66, -0.22, -0.12]], slate, 0); wh.fin([[-0.24, -0.1, 0.34], [-0.26, -0.12, 0.12], [-0.62, -0.2, 0.06], [-0.66, -0.22, -0.12]], slate, 0);
   const whaleGeo = wh.done(POD);
   body(whaleGeo, '0.', `if (aJoint > 2.) { float k = clamp((-q.z - .3) * 1.3, 0., 1.5); q.y += sin(ph) * .22 * k * k; }`, '', '0.');
-  const pod = new Map();
+  const pod = new Map(); let newborn = -1;
+  function splash(p, n) { for (let i = 0; i < n; i++) throwUp(p, uniforms.uSea.value, 0.06 + 0.12 * Math.random(), { life: 0.6 + 0.6 * Math.random(), wide: 0.03, fan: 0.7, g: 0.24, s: 0.004 + 0.007 * Math.random(), c: one(DYE.whale), glow: 0.2, floor: uniforms.uSea.value }); }
   function whales(dt, time) {
     const list = sim().state.whales; let i = 0;
     for (const w of list) {
-      let a = pod.get(w); if (!a) { a = { p: at(w.c), f: new THREE.Vector3(1, 0, 0), t: Math.random() * 9, size: 0 }; pod.set(w, a); }
-      a.seen = time; a.size += (1 - a.size) * dt; T1.copy(at(w.c)).sub(a.p); const d = T1.length();
+      let a = pod.get(w); if (!a) { const mine = newborn === w.c; if (mine) newborn = -1; a = { p: at(w.c), f: new THREE.Vector3().crossVectors(at(w.c), T2.set(0, 1, 0.1)).normalize(), t: mine ? 10.5 : Math.random() * 9, size: 0 }; pod.set(w, a); }
+      a.seen = time; a.size += (1 - a.size) * dt * 2.5; T1.copy(at(w.c)).sub(a.p); const d = T1.length();
       if (d > 0.4) a.p.copy(at(w.c)); else if (d > 1e-3) { T1.multiplyScalar(1 / d); a.f.lerp(T1, Math.min(1, dt * 0.9)); a.p.addScaledVector(a.f, Math.min(0.045, d * 0.6) * dt).normalize(); }
       a.t += dt; const cyc = (a.t % 13) / 13, up = Math.sin(cyc * 2 * Math.PI * 3) * 0.5 - 0.35, leap = cyc > 0.82 ? Math.sin(((cyc - 0.82) / 0.18) * Math.PI) : 0;
-      const h = uniforms.uSea.value - 0.016 + up * 0.012 + leap * 0.05, v = leap ? Math.cos(((cyc - 0.82) / 0.18) * Math.PI) * 1.5 : Math.cos(cyc * 2 * Math.PI * 3) * 0.22;
-      if (i < POD) put(whaleGeo, i++, T2.copy(a.p).multiplyScalar(h), 0.055 * a.size * (0.7 + 0.5 * w.fat), T1.copy(a.f).normalize().addScaledVector(a.p, v), a.t * 2.4);
+      const h = uniforms.uSea.value - 0.016 + up * 0.012 + leap * 0.085, v = leap ? Math.cos(((cyc - 0.82) / 0.18) * Math.PI) * 1.5 : Math.cos(cyc * 2 * Math.PI * 3) * 0.22;
+      if (leap > 0 !== a.air) { a.air = leap > 0; splash(a.p, a.air ? 18 : 40); }
+      if (i < POD) put(whaleGeo, i++, T2.copy(a.p).multiplyScalar(h), 0.074 * a.size * (0.7 + 0.5 * w.fat), T1.copy(a.f).normalize().addScaledVector(a.p, v), a.t * 2.4);
     }
     for (const [k, a] of pod) if (a.seen !== time) pod.delete(k);
     for (; i < POD; i++) put(whaleGeo, i, T1.set(0, 0, 0), 0, T2.set(0, 0, 1), 0);
@@ -187,14 +198,15 @@ export function makeBeasts({ ground, scene, shadowScene, uniforms, sim }) {
   for (const s of [1, -1]) { mo.fin([[0, 0, 0.18], [0, 0, -0.05], [s * 0.42, 0, 0.42], [s * 0.45, 0, -0.10], [s * 0.86, 0, 0.44], [s * 0.72, 0, 0.0], [s * 0.98, 0, 0.26]], [0.55, 0.55, 0.55], s, [1.1, 1.1, 1.1]); mo.fin([[0, 0, 0.02], [0, 0, -0.18], [s * 0.36, 0, -0.06], [s * 0.26, 0, -0.42], [s * 0.60, 0, -0.18], [s * 0.42, 0, -0.62], [s * 0.60, 0, -0.44]], [0.45, 0.45, 0.45], s, [1, 1, 1]); }
   const mothGeo = mo.done(NM);
   body(mothGeo, '1.', `if (abs(aJoint) > .5) { float a = sin(ph) * .85 + .25, r = abs(q.x); q.x = sign(q.x) * r * cos(a); q.y += r * sin(a); m = normalize(vec3(-sign(aJoint) * sin(a), cos(a), 0.)); }`, 'if (abs(aJoint) > .5) vCol *= iTint.rgb;', '(.12 + 1.6 * (1. - dayAt(up)))');
-  function moths(time, alpha) {
+  function moths(dt, time, alpha) {
     const s = sim().state; let i = 0;
     for (const m of s.moths) {
       if (i >= NM) break;
       const a = at(m.from), b = at(m.to), k = Math.min(1, Math.max(0, (m.span - m.left + alpha) / m.span)), e = k * k * (3 - 2 * k), ang = a.angleTo(b), q = Math.sin(ang) || 1;
       const p = ang < 0.01 ? a.clone() : a.clone().multiplyScalar(Math.sin((1 - e) * ang) / q).addScaledVector(b, Math.sin(e * ang) / q), f = T1.copy(b).sub(p); if (f.lengthSq() < 1e-5) f.set(0, 1, 0);
       const c = m.load ? petalColours(m.load) : { body: [0.9, 0.82, 0.6] }, h = 1.07 + 0.12 * Math.sin(k * Math.PI) * Math.min(1, ang) + 0.006 * Math.sin(time * 5 + i);
-      put(mothGeo, i, p.normalize().multiplyScalar(h), 0.045, f, time * 11 + i * 2, [...c.body.map((v) => v * 1.25), 1]); i++;
+      put(mothGeo, i, p.normalize().multiplyScalar(h), 0.062, f, time * 11 + i * 2, [...c.body.map((v) => v * 1.25), 1]); i++;
+      if (m.load && Math.random() < dt * 5) throwUp(p.normalize(), h, 0.01, { life: 2.6, wide: 0.015, fan: 1, g: 0.02, s: 0.005, c: c.body, glow: 0.4 });
     }
     for (; i < NM; i++) put(mothGeo, i, T1.set(0, 0, 0), 0, T2.set(0, 0, 1), 0);
     flush(mothGeo);
@@ -203,7 +215,7 @@ export function makeBeasts({ ground, scene, shadowScene, uniforms, sim }) {
   // --- butterflies by day, fireflies by night
   const scatter = (n, base) => {
     const a = new Float32Array(n * 4), r = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) { let c, x; for (let k = 0; k < 200; k++) { c = Math.floor(Math.random() * g.n); if (sim().world.elev[c] > 0) break; } x = jitter(at(c), 0.06); const h = ground.heightAt(x.x, x.y, x.z, ground.nearest(x.x, x.y, x.z, c)); a.set([x.x * h, x.y * h, x.z * h, c], i * 4); r.set([Math.random(), Math.random(), Math.random(), Math.random()], i * 4); }
+    for (let i = 0; i < n; i++) { let c, x; for (let k = 0; k < 200; k++) { c = Math.floor(Math.random() * g.n); if (ground.raft || sim().world.elev[c] > 0) break; } x = jitter(at(c), 0.06); const h = ground.raft ? 1.02 : ground.heightAt(x.x, x.y, x.z, ground.nearest(x.x, x.y, x.z, c)); a.set([x.x * h, x.y * h, x.z * h, c], i * 4); r.set([Math.random(), Math.random(), Math.random(), Math.random()], i * 4); }
     base.setAttribute('iAt', new THREE.InstancedBufferAttribute(a, 4)); base.setAttribute('iRand', new THREE.InstancedBufferAttribute(r, 4)); base.instanceCount = n; return base;
   };
   const flit = new THREE.InstancedBufferGeometry(); flit.setAttribute('aWing', new THREE.BufferAttribute(new Float32Array([0.001, 0.45, 0.001, -0.5, 1, 0.8, 0.95, -0.05, 0.6, -0.7, -0.001, 0.45, -0.001, -0.5, -1, 0.8, -0.95, -0.05, -0.6, -0.7]), 2)); flit.setIndex([0, 3, 2, 0, 1, 3, 1, 4, 3, 5, 7, 8, 5, 8, 6, 6, 8, 9]);
@@ -219,19 +231,30 @@ export function makeBeasts({ ground, scene, shadowScene, uniforms, sim }) {
   { const n = 9000, r = new Float32Array(n * 4); for (let i = 0; i < r.length; i++) r[i] = Math.random(); shard.setAttribute('iRand', new THREE.InstancedBufferAttribute(r, 4)); shard.instanceCount = n; }
   const ring = mesh(shard, RING_VS, RING_FS); let ringGrow = 0;
   const falls = [];
+  // --- rings of light that run over the ground from wherever something was done
+  const waves = Array.from({ length: PULSES }, () => ({ t: 1, span: 1, reach: 0, dir: new THREE.Vector3(0, 1, 0), dye: [0, 0, 0] })); let nextWave = 0;
+  function pulse(c, dye, reach = 0.3, span = 1.4) { Object.assign(waves[nextWave++ % PULSES], { t: 0, span, reach, dir: at(c), dye }); }
+  function rings(dt) { waves.forEach((w, i) => { w.t = Math.min(1, w.t + dt / w.span); uniforms.uPulse.value[i].set(w.dir.x, w.dir.y, w.dir.z, w.reach * (1 - (1 - w.t) ** 2)); uniforms.uPulseTint.value[i].set(...w.dye, (1 - w.t) ** 1.5); }); }
 
   // --- motes: seed from the hand, sparks from a mountain, splinters of ice
-  const NMOTE = 1400, moteGeo = new THREE.InstancedBufferGeometry(), motes = Array.from({ length: NMOTE }, () => ({ t: 1 })); let nextMote = 0;
+  const NMOTE = 2600, moteGeo = new THREE.InstancedBufferGeometry(), motes = Array.from({ length: NMOTE }, () => ({ t: 1 })); let nextMote = 0;
   moteGeo.setAttribute('aWing', fly.attributes.aWing); moteGeo.setIndex(fly.index);
   for (const k of ['iAt', 'iCol']) { const a = new THREE.InstancedBufferAttribute(new Float32Array(NMOTE * 4), 4); a.setUsage(THREE.DynamicDrawUsage); moteGeo.setAttribute(k, a); } moteGeo.instanceCount = NMOTE;
-  mesh(moteGeo, HEAD + CAM + `in vec2 aWing; in vec4 iAt, iCol; out vec2 vQ; out vec4 vC; void main(){ vec4 c = viewMatrix * vec4(iAt.xyz, 1.); float a = iAt.w * 700. + iAt.x * 40.; mat2 m = mat2(cos(a), sin(a), -sin(a), cos(a)); if (iCol.a > 1.5) { vec2 u = (viewMatrix * vec4(normalize(iAt.xyz), 0.)).xy + vec2(0., .25); u /= length(u); m = mat2(u.y, -u.x, u.x, u.y); } c.xy += m * (aWing * vec2(.55, 1.)) * iAt.w; vQ = aWing; vC = iCol; gl_Position = projectionMatrix * c; }`,
+  mesh(moteGeo, HEAD + CAM + `in vec2 aWing; in vec4 iAt, iCol; out vec2 vQ; out vec4 vC; void main(){ vec4 c = viewMatrix * vec4(iAt.xyz, 1.); float a = iAt.w * 700. + iAt.x * 40.; mat2 m = mat2(cos(a), sin(a), -sin(a), cos(a)); if (iCol.a > 1.5) { vec2 u = (viewMatrix * vec4(normalize(iAt.xyz), 0.)).xy + vec2(0., .25); u /= length(u); m = mat2(u.y, -u.x, u.x, u.y); } c.xy += m * (aWing * vec2(.6, 1.)) * iAt.w; vQ = aWing; vC = iCol; gl_Position = projectionMatrix * c; }`,
     `precision highp float; in vec2 vQ; in vec4 vC; out vec4 o; void main(){ float d = length(vQ); if (vC.a > 1.5) { float h = vQ.y * .5 + .5; if (abs(vQ.x) > 1.9 * sqrt(h) * (1. - h) * (1. - .3 * h)) discard; o = vec4(mix(vec3(2.1, .95, .16), vC.rgb * 1.7, smoothstep(.1, .7, h + abs(vQ.x) * .5)), 1.); return; } if (d > 1.) discard; o = vec4(vC.rgb * (1.25 - .5 * d) * (1. + vC.a), 1.); }`).renderOrder = 4;
+  // What each touch throws into the air. n: how many, wide: how far apart, up: from the ground or falling onto it.
+  const SCATTER = {
+    sow: { n: 90, wide: 0.24, size: 0.0105, fall: 0.26, life: 1.5 }, acorn: { n: 60, wide: 0.24, size: 0.010, fall: 0.22, life: 1.3 }, herd: { n: 70, wide: 0.26, size: 0.010, up: 0.09, life: 1.3 }, moth: { n: 60, wide: 0.12, size: 0.009, up: 0.14, life: 2.2 },
+    whale: { n: 110, wide: 0.05, size: 0.009, up: 0.24, life: 1.3 }, glass: { n: 6, wide: 0.09, size: 0.007, up: 0.10, life: 0.8 }, wake: { n: 260, wide: 0.04, size: 0.013, up: 0.46, life: 1.9, glow: 1 }, ice: { n: 320, wide: 0.05, size: 0.012, up: 0.42, life: 1.8 }, pod: { n: 140, wide: 0.30, size: 0.012, fall: 0.40, life: 2.4 },
+  };
+  const DYE = { wake: LAVA, glass: [[1.6, 1.3, 0.6]], acorn: [[0.35, 0.2, 0.08], [0.2, 0.28, 0.08]], ice: [[0.9, 0.96, 1.05], [0.6, 0.8, 0.9], [1.2, 1.25, 1.3]], herd: [[0.86, 0.78, 0.6], [0.6, 0.66, 0.3]], whale: [[0.8, 0.92, 0.95], [1, 1.05, 1.05]], moth: [[1, 0.85, 0.5]], pod: [[1.1, 1.08, 1.0], [0.95, 0.9, 0.75]] };
   function scatterMotes(c, kind, l) {
-    const d = at(c), cols = kind === 'sow' && l ? Object.values(petalColours(l)) : { wake: LAVA, glass: [[1.6, 1.3, 0.6]], acorn: [[0.35, 0.2, 0.08], [0.2, 0.28, 0.08]], ice: [[0.9, 0.96, 1.05], [0.6, 0.8, 0.9]], herd: [[0.8, 0.7, 0.5]], whale: [[0.8, 0.92, 0.95]], moth: [[1, 0.85, 0.5]] }[kind] ?? [[1, 0.95, 0.8]];
-    const n = { sow: 16, wake: 110, ice: 90, glass: 5 }[kind] ?? 26, burst = kind === 'wake' || kind === 'ice', r0 = ground.heightAt(d.x, d.y, d.z, c);
-    for (let i = 0; i < n; i++) {
-      const m = motes[nextMote++ % NMOTE], p = jitter(d.clone(), burst ? 0.03 : 0.17), v = jitter(d.clone(), burst ? 1.1 : 0.3);
-      Object.assign(m, { t: 0, life: burst ? 1.6 + Math.random() : 0.9 + Math.random() * 0.6, p: p.multiplyScalar(burst ? r0 : r0 + 0.09 + Math.random() * 0.06), v: v.multiplyScalar(burst ? 0.16 + Math.random() * 0.22 : -0.035), g: burst ? 0.22 : 0.06, s: (burst ? 0.006 : 0.0055) * (0.6 + Math.random()), c: cols[Math.floor(Math.random() * cols.length)], glow: kind === 'wake' ? 1 : 0, floor: Math.max(r0, uniforms.uSea.value) });
+    const k = SCATTER[kind]; if (!k) return; if (kind === 'whale') newborn = c;
+    const d = at(c), cols = kind === 'sow' && l ? (({ body, tip, heart }) => [body, body, tip, tip, heart])(petalColours(l)) : DYE[kind], r0 = Math.max(ground.heightAt(d.x, d.y, d.z, c), uniforms.uSea.value);
+    for (let i = 0; i < k.n; i++) {
+      const dir = jitter(d.clone(), k.wide), q = Math.random(), late = k.fall ? 0.6 * Math.random() : 0;
+      const v = k.fall ? jitter(dir.clone(), 0.5).multiplyScalar(-0.10) : jitter(dir.clone(), 1.0).multiplyScalar(k.up * (0.35 + 0.65 * q));
+      Object.assign(motes[nextMote++ % NMOTE], { t: -late, life: k.life * (0.7 + 0.5 * Math.random()), p: dir.multiplyScalar(k.fall ? r0 + k.fall * (0.5 + 0.7 * q) : r0 + 0.004), v, g: k.fall ? 0.12 : k.up * 0.85, s: k.size * (0.6 + 0.8 * Math.random()), c: one(cols), glow: k.glow ?? 0, floor: r0 });
     }
   }
   const throwUp = (d, r, v, o) => Object.assign(motes[nextMote++ % NMOTE], { t: 0, glow: 1, floor: 0, p: jitter(d.clone(), o.wide).multiplyScalar(r), v: jitter(d.clone(), o.fan).multiplyScalar(v), ...o });
@@ -247,17 +270,17 @@ export function makeBeasts({ ground, scene, shadowScene, uniforms, sim }) {
     heat.forEach((h, i) => {
       if (h < 0.3 || ground.amp[i] < 0.01) return;
       const [x, y, z] = ground.siteDir[i], d = T2.set(x, y, z).clone(), r = ground.heightAt(x, y, z, ground.nearest(x, y, z, 0));
-      for (let k = some(dt * 46 * h); k > 0; k--) throwUp(d, r, 0.17 + 0.17 * Math.random(), { life: 1 + 0.7 * Math.random(), wide: 0.006, fan: 0.55, g: 0.26, s: 0.0035 + 0.0045 * Math.random(), c: one(LAVA), floor: r - 0.03 });
+      for (let k = some(dt * 110 * h); k > 0; k--) throwUp(d, r, 0.20 + 0.26 * Math.random(), { life: 1.1 + 0.8 * Math.random(), wide: 0.01, fan: 0.6, g: 0.30, s: 0.005 + 0.008 * Math.random(), c: one(LAVA), floor: r - 0.03 });
     });
   }
   function trail(p, u) {
-    for (let i = 0; i < 5; i++) { const m = motes[nextMote++ % NMOTE], v = new THREE.Vector3().randomDirection().multiplyScalar(0.03); Object.assign(m, { t: 0, life: 0.5 + Math.random() * 0.9, p: new THREE.Vector3(p.x, p.y, p.z).addScaledVector(v, 1), v, g: 0, s: 0.006 + 0.012 * Math.random() * u, c: [0.86, 0.95, 1.05], glow: 0.2, floor: 0 }); }
+    for (let i = 0; i < 12; i++) { const m = motes[nextMote++ % NMOTE], v = new THREE.Vector3().randomDirection().multiplyScalar(0.045); Object.assign(m, { t: 0, life: 0.7 + Math.random() * 1.5, p: new THREE.Vector3(p.x, p.y, p.z).addScaledVector(v, 1), v, g: 0, s: 0.012 + 0.026 * Math.random() * u, c: [0.95, 1.05, 1.15], glow: 0.5, floor: 0 }); }
   }
   function flyMotes(dt) {
     const A = moteGeo.attributes.iAt.array, C = moteGeo.attributes.iCol.array;
     motes.forEach((m, i) => {
       if (m.t >= 1 || !m.p) { A[i * 4 + 3] = 0; return; }
-      m.t += dt / m.life; const l = m.p.length(); T1.copy(m.p).multiplyScalar(-m.g / l); m.v.addScaledVector(T1, dt); m.p.addScaledVector(m.v, dt); if (m.p.length() < m.floor) { m.p.setLength(m.floor); m.v.multiplyScalar(0.2); }
+      m.t += dt / m.life; if (m.t < 0) { A[i * 4 + 3] = 0; return; } const l = m.p.length(); T1.copy(m.p).multiplyScalar(-m.g / l); m.v.addScaledVector(T1, dt); m.p.addScaledVector(m.v, dt); if (m.p.length() < m.floor) { m.p.setLength(m.floor); m.v.multiplyScalar(0.2); }
       A.set([m.p.x, m.p.y, m.p.z, m.s * Math.min(1, (1 - m.t) * 3)], i * 4); C.set([...m.c, m.glow], i * 4);
     });
     moteGeo.attributes.iAt.needsUpdate = moteGeo.attributes.iCol.needsUpdate = true;
@@ -265,13 +288,13 @@ export function makeBeasts({ ground, scene, shadowScene, uniforms, sim }) {
 
   return {
     moonAt: moonU.value,
-    fall(c) { falls.push({ c, t: 0 }); }, scatterMotes,
+    fall(c) { falls.push({ c, t: 0 }); }, scatterMotes, pulse, letDown,
     update(dt, time, alpha, heat) {
-      const s = sim().state; herds(dt); if (dt > 0) burn(dt, heat); flyMotes(dt); whales(dt, time); moths(time, alpha);
-      moon.visible = s.owned.includes('moon'); const a = s.moon * 2 * Math.PI; moonU.value.set(Math.sin(a) * 1.62, 0.42 * Math.sin(a * 1 + 0.7), Math.cos(a) * 1.62, 0.115);
+      const s = sim().state; rings(dt || 0.016); herds(dt); if (dt > 0) burn(dt, heat); flyMotes(dt); whales(dt, time); moths(dt, time, alpha);
+      moon.visible = s.owned.includes('moon'); const a = s.moon * 2 * Math.PI; moonU.value.set(Math.sin(a) * 1.62, 0.42 * Math.sin(a + 0.7), Math.cos(a) * 1.62, 0.115);
       ring.visible = s.owned.includes('ring'); if (ring.visible && ringGrow < 1) { ringGrow = Math.min(1, ringGrow + dt * 0.2); shard.instanceCount = Math.floor(9000 * ringGrow); }
       const f = falls[0]; comet.visible = !!f;
-      if (f) { f.t += dt / 1.8; const p = at(f.c), k = (1 - f.t) ** 1.3 || 0; T1.copy(uniforms.uEye.value).normalize(); cometU.value.set(p.x * (1 + 2.2 * k) + T1.y * k, p.y * (1 + 2.2 * k) + 0.8 * k, p.z * (1 + 2.2 * k) - T1.x * k, 0.05); trail(cometU.value, 1 - f.t * 0.5); if (f.t >= 1) { scatterMotes(f.c, 'ice'); falls.shift(); } }
+      if (f) { f.t += dt / 1.8; const p = at(f.c), k = (1 - f.t) ** 1.3 || 0; T1.copy(uniforms.uEye.value).normalize(); cometU.value.set(p.x * (1 + 2.0 * k) + T1.z * k * 1.1, p.y * (1 + 2.0 * k) + 0.9 * k, p.z * (1 + 2.0 * k) - T1.x * k * 1.1, 0.075); trail(cometU.value, 1 - f.t * 0.4); if (f.t >= 1) { scatterMotes(f.c, 'ice'); pulse(f.c, [0.9, 1.1, 1.3], 0.42, 1.8); falls.shift(); } }
     },
   };
 }

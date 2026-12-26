@@ -1,12 +1,15 @@
 // Says what a thing is and what is happening to it.
-import { GOODS, CRAFT, windName } from './names.js';
+import { GOODS, CRAFT } from './names.js';
+import { WORLDS, CUSTOMS } from './worlds.js';
 
-const N = 256, G = 64, F = 128, YEAR = 60, START = 400, WORTH = [1.1, 0.8, 2.6, 3.6], M = 8; // metres to a cell
+const N = 256, G = 64, F = 128, YEAR = 60, START = 400, WORTH = [1.1, 0.8, 2.6, 3.6];
+export const M = 8; // metres to a cell
 export const toward = (a, b) => { const d = (((b - a) % N) + N) % N; return d > N / 2 ? d - N : d; };
 export const far = (p, x, y) => Math.hypot(toward(p.x, x), toward(p.y, y));
 const cell = (x, y) => (Math.floor(y) & 255) * N + (Math.floor(x) & 255), square = (x, y) => (Math.floor(y / 4) & 63) * G + (Math.floor(x / 4) & 63), plot = (x, y) => (Math.floor(y / 2) & 127) * F + (Math.floor(x / 2) & 127);
 const yr = (t) => START + Math.floor(t / YEAR), ago = (s, t) => Math.max(0, Math.round((s.t - t) / YEAR)), many = (n, a, b = a + 's') => `${n} ${n === 1 ? a : b}`, cap = (t) => t[0].toUpperCase() + t.slice(1);
 const m = (v) => (Math.abs(v * M) < 9.5 ? (v * M).toFixed(1) : Math.round(v * M)) + ' m', num = (v) => Math.round(v).toLocaleString('en-GB');
+const from = (s, k) => (k === s.world ? 'here' : WORLDS[k].title.replace('The', 'the'));
 const COMPASS = ['east', 'south-east', 'south', 'south-west', 'west', 'north-west', 'north', 'north-east'], heading = (a) => COMPASS[((Math.round((a / (2 * Math.PI)) * 8) % 8) + 8) % 8];
 export { num, yr, heading };
 
@@ -19,14 +22,17 @@ export function describe(sim, sel, past) {
 
 const SAY = {
   town(t, s, sim) {
-    const g = square(t.x, t.y), deep = t.floor - s.T[g], drawn = s.Z[g] - s.T[g], grow = 0.09 * (t.ease - 0.55) - Math.max(0, t.load - 0.3) * 0.35;
-    const short = t.sat.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0])[0], why = t.load > 0.45 ? 'the sand is at the doors' : t.water < 0.75 ? 'the well is failing' : short[0] < 0.6 ? `there is little ${GOODS[short[1]]}` : 'hard years';
+    const g = square(t.x, t.y), deep = t.floor - s.T[g], drawn = s.Z[g] - s.T[g], grow = 0.11 * (t.ease - 0.55) - Math.max(0, t.load - 0.3) * 0.35;
+    const short = t.sat.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0])[0], why = t.ill > 0 ? 'fever' : t.load > 0.45 ? 'the sand is at the doors' : t.water < 0.75 ? 'the well is failing' : short[0] < 0.6 ? `there is little ${GOODS[short[1]]}` : 'hard years';
     return {
-      title: t.name, sub: `${cap(CRAFT[t.make])}, since ${yr(t.born)}`,
+      title: t.name, sub: `${cap(CRAFT[t.make])}, since ${yr(t.born)}${t.ill > 0 ? '. Fever is in the town' : ''}`,
       lines: [
         ['People', `${num(t.pop)}, ${grow > 0.003 ? 'and growing' : grow < -0.003 ? `fewer each year: ${why}` : 'holding'}`],
         ['Water', `${m(Math.max(0, deep))} down in a well of ${m(t.well)}. ${drawn > 0.5 ? `They have drunk it ${m(drawn)} lower` : 'It fills as fast as they drink'}`],
         ['Sand', t.load > 0.06 ? `${m(t.load)} against the walls. ${t.load > 1.2 ? 'The baskets are losing' : 'Baskets carry it off'}` : 'Swept clean, for now'],
+        ...(t.kin ? [['Kin', `Came by the Long Road from ${from(s, t.kin.from)}${t.kin.what ? `, with a ${t.kin.what}` : ''}${t.vow ? '. They always come back' : t.art ? '. Nobody makes it better' : ''}`]] : []),
+        ...(t.customs.length ? [['Ways', t.customs.map((k) => CUSTOMS[k].note).join(' ')]] : []),
+        ...(t.graves > 20 ? [['Dead', `${num(t.graves)} by fever, on the slope outside`]] : []),
         ...(t.relics?.length ? [['Below', `${many(t.relics.length, 'thing')} from the town that was here before`]] : []),
       ],
       prices: GOODS.map((n, i) => ({ n, v: sim.price(t, i) / WORTH[i], own: i === t.make })), r: 3.4, follow: false,
@@ -38,11 +44,11 @@ const SAY = {
     if (c.kind === 'folk') return { title: `People of ${c.homeName}`, sub: `${num(c.pop)} of them, with what they can carry`, lines: [['Going', `to ${c.to.name ? c.to.name : 'where the water is said to be near'}. ${rest}`]], r: 1.4, follow: true };
     if (c.kind === 'dig') return { title: 'Expedition', sub: `${c.homeName} to ${c.to.name}`, lines: [['Now', c.digging ? `Digging, a basket at a time${c.got ? `. ${cap(many(c.got, 'thing'))} found` : ''}` : rest]], r: 1.4, follow: true };
     const home = s.towns.find((t) => t.id === c.home), k = home?.know[c.toId];
-    return { title: `${cap(many(c.n, 'camel'))}`, sub: `${c.back ? c.homeName : c.homeName} ${c.back ? '← ' : '→ '}${c.back ? 'homeward' : c.to.name}`, lines: [['Load', c.load > 0 ? `${GOODS[c.good]} from ${c.maker}, bought at ${(c.paid / c.load).toFixed(1)}${k && !c.back ? `. Last heard price ${k[c.good].toFixed(1)}` : ''}` : 'none'], ['Now', rest], ['Road', 'They step round high sand and keep to old tracks']], r: 1.4, follow: true };
+    return { title: `${cap(many(c.n, 'camel'))}`, sub: `${c.back ? c.homeName : c.homeName} ${c.back ? '← ' : '→ '}${c.back ? 'homeward' : c.to.name}`, lines: [['Load', c.load > 0 ? `${GOODS[c.good]} from ${c.maker}, bought at ${(c.paid / c.load).toFixed(1)}${k && !c.back ? `. Last heard price ${k[c.good].toFixed(1)}` : ''}` : 'none'], ['Now', rest], ['Road', c.night ? 'They walk by night, and no storm loses them' : 'They step round high sand and keep to old tracks']], r: 1.4, follow: true };
   },
   ruin(r, s, sim) {
     const years = ago(s, r.lost), camp = r.kind === 'camp', gone = Math.round((r.whole * 260) / (r.relics.length ? 1 : 2.5));
-    return { title: camp ? cap(r.name) : r.name, sub: camp ? `Lost in a storm, ${years} years ago` : `${r.why === 'thirst' ? 'Its wells failed' : 'Lost to the sand'} ${years} years ago`, lines: [['Sand', r.hidden ? `${m(Math.max(0, r.load))} deep. It keeps what it covers` : 'None. The open air is wearing it away'], ['Holds', r.relics.length ? `${many(r.relics.length, 'thing')} nobody came back for` : 'nothing more'], ...(r.hidden ? [] : [['Left', `perhaps ${gone} years, unless sand covers it again`]])], r: camp ? 1.2 : 3.2, dig: r.relics.length > 0 };
+    return { title: camp ? cap(r.name) : r.name, sub: camp ? `Lost in a storm, ${years} years ago` : `${{ thirst: 'Its wells failed', water: 'The lake took it', moved: 'Its people moved house' }[r.why] ?? 'Lost to the sand'} ${years} years ago`, lines: [[r.wade > 0.1 ? 'Water' : 'Sand', r.hidden ? `${m(Math.max(0, r.wade > 0.35 ? r.wade : r.load))} deep. It keeps what it covers` : 'None. The open air is wearing it away'], ['Holds', r.relics.length ? `${many(r.relics.length, 'thing')} nobody came back for` : 'nothing more'], ...(r.hidden ? [] : [['Left', `perhaps ${gone} years, unless sand covers it again`]])], r: camp ? 1.2 : 3.2, dig: r.relics.length > 0 };
   },
   band: (b) => ({ title: 'Herders', sub: `${num(b.herd)} goats, in the ${b.moving ? 'saddle' : 'camp'}`, lines: [['Now', b.moving ? 'following the green' : 'the goats are eating what holds the sand'], ['Herd', b.herd > 60 ? 'fat; it may split' : b.herd < 20 ? 'thin. They may leave' : 'steady']], r: 4, follow: true }),
   cairn: (c, s) => ({ title: 'Cairn', sub: `Raised ${ago(s, s.t - c.age * YEAR)} years ago`, lines: [['Now', c.up ? 'It stands clear. Caravans bend towards it' : 'Under the sand. Nobody sees it']], r: 0.8 }),
@@ -53,26 +59,36 @@ const SAY = {
   sand(p, s, sim, past) {
     const i = cell(p.x, p.y), d = s.H[i] - s.B[i], g = square(p.x, p.y), q = plot(p.x, p.y), water = s.B[i] - s.T[g], tam = s.tam[q], palm = s.palm[q];
     const dry = ['Water', water < 0.6 ? 'at the surface when it rains' : `${m(water)} under the rock${water < 2.4 ? '. A town could live here' : water < 4.2 ? '. Roots can reach it, people barely' : '. Out of reach'}`];
-    if (palm > 0.1 || tam > 0.1) return { title: palm > tam ? 'Date palms' : 'Tamarisk', sub: palm > tam ? 'A garden somebody waters' : 'Salt cedar, rooted to the water', lines: [['Roots', `hold the sand here${d > 0.5 ? `, and stand on ${m(d)} of it` : ''}`], dry, ['Against', s.wet[g] > 0.2 ? 'nothing just now. The ground is wet' : 'thirst, goats, and a dune coming over']], r: 1.6 };
+    if (palm > 0.1 || tam > 0.1) return { title: palm > tam ? (s.world === 'stars' ? 'Red-date trees' : 'Date palms') : 'Tamarisk', sub: palm > tam ? 'A garden somebody waters' : 'Salt cedar, rooted to the water', lines: [['Roots', `hold the sand here${d > 0.5 ? `, and stand on ${m(d)} of it` : ''}`], dry, ['Against', s.wet[g] > 0.2 ? 'nothing just now. The ground is wet' : 'thirst, goats, and a dune coming over']], r: 1.6 };
     if (d < 0.12) return { title: water < 1 ? 'Salt pan' : s.B[i] > 4 ? 'Outcrop' : 'Bare rock', sub: 'Swept clean by the wind', lines: [dry, ['Next', 'sand will cross it']], r: 1 };
+    if (water < -0.02 && s.T[g] > s.H[i]) return { title: 'Lake', sub: `${m(s.T[g] - s.H[i])} deep here`, lines: [['Level', `${Math.abs(s.tide) < 0.15 ? 'about where it rests' : `${m(Math.abs(s.tide))} ${s.tide > 0 ? 'above' : 'below'} its rest`}. It comes and goes over a lifetime`], ['Shore', 'Towns follow it in, and are caught when it turns']], r: 1.6 };
     const f = form(s, p.x, p.y), move = past?.(p.x, p.y);
     return { title: f.name, sub: `${m(f.top)} at the crest. ${f.why}`, lines: [['Here', `${m(d)} of sand over rock`], ['March', move ? (move.d < 0.8 ? 'it has stood still these ' + move.years + ' years' : `${Math.round(move.d * M)} m ${heading(move.a)} in ${move.years} years`) : `it leans ${heading(Math.atan2(s.sin, s.cos))} just now, before the ${s.windNow}`], dry], r: 1 };
   },
 };
 
-function form(s, x, y) { // names the dune by the lie of its slopes
-  let top = 0, bare = 0, n = 0, xx = 0, yy = 0, xy = 0; const R = 11;
-  for (let j = -R; j <= R; j += 1) for (let i = -R; i <= R; i += 1) { const k = cell(x + i, y + j), h = s.H[k] - s.B[k]; top = Math.max(top, h); if (h < 0.15) bare++; const a = s.H[cell(x + i + 1, y + j)] - s.H[k], b = s.H[cell(x + i, y + j + 1)] - s.H[k]; xx += a * a; yy += b * b; xy += a * b; n++; }
-  const one = Math.hypot(xx - yy, 2 * xy) / (xx + yy + 1e-6), across = 0.5 * Math.atan2(2 * xy, xx - yy), w = s.wind.base, line = Math.abs(Math.cos(across - w)); // line: 1 when the slopes face the wind
-  if (top < 1.2) return { name: 'Sand sheet', top, why: 'Too thin to stand up yet' };
-  if (one < 0.24 && top > 4) return { name: 'Star dune', top, why: 'Winds from every side have built it' };
-  if (line < 0.55) return { name: 'Seif', top, why: 'Two winds take turns along it' };
-  return bare / n > 0.22 ? { name: 'Barchan', top, why: 'One wind drives it, horns first' } : { name: 'Transverse dune', top, why: 'It lies square across the wind' };
+// Names the dune a point belongs to: climb to its crest, then see which ways its steep sides face.
+const DUNE = {
+  star: ['Star dune', 'Winds from three sides have piled it up'], seif: ['Seif', 'Two winds take turns along it'], barchan: ['Barchan', 'One wind drives it, horns first'],
+  wave: ['Transverse dune', 'It lies square across the wind'], sheet: ['Sand sheet', 'Too thin to stand up yet'],
+};
+const named = new Map(); let namedAt = -1e9;
+function form(s, x, y) {
+  const deep = (u, v) => { const k = cell(u, v); return s.H[k] - s.B[k]; }, high = (u, v) => (deep(u, v) * 2 + deep(u + 1, v) + deep(u - 1, v) + deep(u, v + 1) + deep(u, v - 1)) / 6;
+  let X = Math.floor(x), Y = Math.floor(y), top = high(X, Y); for (let k = 0; k < 24; k++) { let a = X, b = Y; for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const h = high(X + i, Y + j); if (h > top) { top = h; a = X + i; b = Y + j; } } if (a === X && b === Y) break; X = a; Y = b; }
+  if (Math.abs(s.t - namedAt) > 6 * YEAR) { named.clear(); namedAt = s.t; } for (const q of named.values()) if (Math.hypot(toward(q.X, X), toward(q.Y, Y)) < 5) return { ...q, top: Math.max(top, q.top) };
+  const face = new Float32Array(12), R = 15, w = Math.atan2(s.push.y, s.push.x); let bare = 0, n = 0, steep = 0, xx = 0, yy = 0, xy = 0;
+  for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) { if (i * i + j * j > R * R) continue; n++; if (deep(X + i, Y + j) < 0.15) { bare++; continue; } const a = (high(X + i + 1, Y + j) - high(X + i - 1, Y + j)) / 2, b = (high(X + i, Y + j + 1) - high(X + i, Y + j - 1)) / 2, g = Math.hypot(a, b); xx += a * a; yy += b * b; xy += a * b; if (g > 0.36) { steep++; face[Math.floor((Math.atan2(b, a) / (2 * Math.PI) + 1) * 12) % 12]++; } }
+  let sides = 0, run = 0; for (let k = 0; k < 12; k++) { const v = (face[k] + face[(k + 1) % 12]) / (steep || 1); if (v > 0.17 && run <= 0) { sides++; run = 3; } run--; }
+  const across = 0.5 * Math.atan2(2 * xy, xx - yy), square = Math.abs(Math.cos(across - w)), long = Math.hypot(xx - yy, 2 * xy) / (xx + yy + 1e-6);
+  const kind = top < 0.9 ? 'sheet' : sides >= 3 && top > 2.6 && long < 0.45 && s.wind.kind !== 'steady' ? 'star' : square < 0.6 && long > 0.15 ? 'seif' : bare / n > 0.3 ? 'barchan' : 'wave';
+  const q = { X, Y, top, name: DUNE[kind][0], why: DUNE[kind][1] }; named.set(X + ',' + Y, q); return q;
 }
 
 export function makePast(sim) { // where the dunes were, to tell how far they have gone
   const seen = []; let last = -1e9;
   return {
+    clear() { seen.length = 0; last = -1e9; },
     note() { const s = sim().state; if (s.t < last) seen.length = 0; if (s.t - last < 4 * YEAR && seen.length) return; last = s.t; const a = new Float32Array(64 * 64 * 4); for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) a[y * 128 + x] = s.H[y * 2 * N + x * 2]; seen.push({ t: s.t, a }); if (seen.length > 4) seen.shift(); },
     moved(x, y) {
       const s = sim().state, old = seen.find((q) => s.t - q.t > 2 * YEAR); if (!old) return null; const X = Math.round(x / 2), Y = Math.round(y / 2); let best = 1e18, bi = 0, bj = 0;
@@ -81,4 +97,3 @@ export function makePast(sim) { // where the dunes were, to tell how far they ha
     },
   };
 }
-export { windName };

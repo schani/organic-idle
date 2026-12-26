@@ -1,8 +1,8 @@
 // Conservative sand transport on a torus. The wind is swept across the grid as a front, a few lines per call.
 export const N = 256, M = N - 1;
 
-export const P = {
-  flux: 0.25,   // sand carried by unit wind, cells² per sweep
+export const SAND = {
+  flux: 0.36,   // sand carried by unit wind, cells² per sweep
   gust: 1.4,    // extra load per cell of height above the smoothed upwind ground
   full: 1.0,    // height at which that gain is half spent
   reach: 4,     // smoothing length of the upwind ground
@@ -16,11 +16,10 @@ export const P = {
   repose: 0.62, creep: 0.01,
 };
 
-export function makeSand(s, off = {}) {
-  // s: { H, B, air, front, axis, cos, sin, power }; air holds, for each line of the front: shelter, upwind ground, load, dust
-  const { H, B, air } = s;
+export function makeSand(s, off = {}, own = {}) { // own: what is particular to this desert
+  // s: { H, B, air, front, axis, cos, sin, power, lean }; air holds, for each line of the front: shelter, upwind ground, load, dust
+  const { H, B, air } = s, P = { ...SAND, ...own };
   const spare = new Float64Array(N * 4);
-  let moved = 0;
 
   function geometry() {
     const xm = Math.abs(s.cos) >= Math.abs(s.sin);
@@ -55,7 +54,7 @@ export function makeSand(s, off = {}) {
     const { L, st, sj, jo, f, dir } = geometry(), f1 = 1 - f, start = dir > 0 ? 0 : M;
     const drop = P.lee * L, kw = L / P.reach, ks = L / P.sat, F = P.flux * s.power, A = P.gust, full = 1 / P.full, hard = P.hard, fall = Math.min(1, L / P.fall);
     const lift = off.smoke ? 0 : P.lift * F * L, keen = P.keen, stay = 1 - L / P.far, h0 = H, b0 = B;
-    let from = air, to = spare, sum = 0;
+    let from = air, to = spare;
     for (let n = 0; n < lines; n++) {
       let i = ((start + dir * s.front) & M) * st, b = (jo & M) * 4;
       let s0 = from[b], w0 = from[b + 1], q0 = from[b + 2], v0 = from[b + 3];
@@ -65,7 +64,6 @@ export function makeSand(s, off = {}) {
         const su = s0 * f1 + s1 * f - drop, w = w0 * f1 + w1 * f, v = v0 * f1 + v1 * f; let q = q0 * f1 + q1 * f, d = v * stay;
         s0 = s1; w0 = w1; q0 = q1; v0 = v1;
         const rock = b0[i]; let h = h0[i] + (v - d);
-        sum += q;
         if (su > h + 0.03) { // sheltered: it all comes down
           to[j] = su; to[j + 1] = w + (su - w) * kw; h += q * fall; q -= q * fall;
         } else {
@@ -84,34 +82,36 @@ export function makeSand(s, off = {}) {
       s.front = (s.front + 1) & M;
     }
     if (from !== air) air.set(from);
-    moved += sum;
   }
 
   // slides anything steeper than the angle of repose; rows [y0, y1)
   function slide(y0, y1) {
-    const T = P.repose, D = T * Math.SQRT2, creep = P.creep, h0 = H, b0 = B;
+    const T = P.repose, D = T * Math.SQRT2, creep = s.lean ? P.creep * 2 : 0, h0 = H, b0 = B;
     for (let y = y0; y < y1; y++) {
-      const r = y * N, dn = ((y + 1) & M) * N;
-      let h = h0[r];
+      const r = y * N, dn = ((y + 1) & M) * N, lean = s.lean;
+      let h = h0[r], a = h - b0[r];
       for (let x = 0; x < N; x++) {
-        const i = r + x, j = r + ((x + 1) & M), k = dn + x; let e = h0[j], c = h0[k];
-        let g = h - e, m = g > T ? (g - T) * 0.35 : g < -T ? (g + T) * 0.35 : g * creep;
-        if (m > 0) { const a = h - b0[i]; if (m > a) m = a > 0 ? a : 0; } else { const a = b0[j] - e; if (m < a) m = a < 0 ? a : 0; }
-        h -= m; e += m;
-        g = h - c; m = g > T ? (g - T) * 0.35 : g < -T ? (g + T) * 0.35 : g * creep;
-        if (m > 0) { const a = h - b0[i]; if (m > a) m = a > 0 ? a : 0; } else { const a = b0[k] - c; if (m < a) m = a < 0 ? a : 0; }
-        h -= m; c += m; h0[k] = c;
-        const l = dn + ((x + 1) & M), n = dn + ((x - 1) & M);
-        g = h - h0[l]; if (g > D || g < -D) h -= roll(i, l, h, g > 0 ? (g - D) * 0.35 : (g + D) * 0.35);
-        g = h - h0[n]; if (g > D || g < -D) h -= roll(i, n, h, g > 0 ? (g - D) * 0.35 : (g + D) * 0.35);
-        h0[i] = h; h0[j] = e; h = e;
+        const i = r + x, xr = (x + 1) & M, j = r + xr, k = dn + x; let e = h0[j], c = h0[k]; const ae = e - b0[j], ac = c - b0[k];
+        if (a <= 0.001 && ae <= 0.001 && ac <= 0.001) { h = e; a = ae; continue; }
+        const l = dn + (lean ? xr : (x - 1) & M); // one diagonal this pass, the other the next
+        let g = h - e;
+        if (!creep && g <= T && g >= -T) { const u = h - c, v = h - h0[l]; if (u <= T && u >= -T && v <= D && v >= -D) { h = e; a = ae; continue; } }
+        let m = g > T ? (g - T) * 0.4 : g < -T ? (g + T) * 0.4 : g * creep;
+        if (m > 0) { if (m > a) m = a > 0 ? a : 0; } else if (m < -ae) m = ae > 0 ? -ae : 0;
+        h -= m; a -= m; e += m;
+        g = h - c; m = g > T ? (g - T) * 0.4 : g < -T ? (g + T) * 0.4 : g * creep;
+        if (m > 0) { if (m > a) m = a > 0 ? a : 0; } else if (m < -ac) m = ac > 0 ? -ac : 0;
+        h -= m; h0[k] = c + m;
+        g = h - h0[l];
+        if (g > D || g < -D) {
+          m = (g > 0 ? g - D : g + D) * 0.4;
+          if (m > 0) { const q = h - b0[i]; if (m > q) m = q > 0 ? q : 0; } else { const q = b0[l] - h0[l]; if (m < q) m = q < 0 ? q : 0; }
+          h -= m; h0[l] += m;
+        }
+        h0[i] = h; h0[j] = e; h = e; a = e - b0[j];
       }
     }
+    if (y1 === N) s.lean ^= 1;
   }
-  function roll(i, j, h, m) {
-    if (m > 0) { const a = h - B[i]; if (m > a) m = a > 0 ? a : 0; } else { const a = B[j] - H[j]; if (m < a) m = a < 0 ? a : 0; }
-    H[j] += m;
-    return m;
-  }
-  return { turn, blow, slide, takeMoved() { const m = moved; moved = 0; return m; } };
+  return { turn, blow, slide };
 }

@@ -47,12 +47,13 @@ export function card(tint = [236, 224, 197]) {
   return c.toDataURL();
 }
 
-/** A few repeats of a motif, knot by knot. */
-export function swatch(tile, pal, size, colour, knots = 56) {
+/** A few repeats of a motif, knot by knot. slip: how far neighbouring threads may lie out of step. */
+export function swatch(tile, pal, size, colour, knots = 56, slip = 0) {
   const c = document.createElement('canvas'), k = Math.max(2, Math.round((size * Math.min(2, devicePixelRatio || 1)) / knots)); c.width = c.height = knots * k; c.style.width = c.style.height = `${size}px`;
   const g = c.getContext('2d'), rng = makeRng(tile.w * 7 + tile.h);
+  const off = Array.from({ length: knots }, () => Math.round((rng.next() - 0.5) * 2 * slip));
   for (let y = 0; y < knots; y++) for (let x = 0; x < knots; x++) {
-    const [r, gg, b] = colour(pal[tile.get(x - (knots >> 1), (knots >> 1) - y)]), s = 0.88 + 0.2 * rng.next();
+    const [r, gg, b] = colour(pal[tile.get(x - (knots >> 1), (knots >> 1) - y + off[x])]), s = 0.88 + 0.2 * rng.next();
     g.fillStyle = `rgb(${r * s},${gg * s},${b * s})`; g.fillRect(x * k, y * k, k, k);
     g.fillStyle = 'rgba(20,10,5,.22)'; g.fillRect(x * k, y * k + k - 1, k, 1);
     if (k > 2) { g.fillStyle = 'rgba(20,10,5,.12)'; g.fillRect(x * k + k - 1, y * k, 1, k); g.fillStyle = 'rgba(255,245,225,.10)'; g.fillRect(x * k, y * k, k, 1); }

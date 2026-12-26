@@ -1,35 +1,33 @@
 # Oxbow
 
-A meandering river, its abandoned courses, and the towns, woods and fields that live on what it leaves.
-1 tick = 1 s = 1 year. The map is 1600 × 1000 units, the ground 128 × 80 cells.
+A river, its abandoned courses, and the towns, woods and fields that live on what it leaves. Three sheets of one river.
+1 tick = 1 s = 1 year. A sheet is 1600 × 1000 units, its ground 128 × 80 cells.
 
 ## What pushes against what
 
-- **Curvature** feeds bends; **cutoffs** (necks, flood chutes, the spade) shorten them again.
-- **Roots** slow the banks; the **axe**, **fire** and the river itself open them. Nobody fells scrub.
-- **Floods** spread silt near the channel; ploughing and years **wear** it out. Towns follow the silt, and so stand where the river will come.
-- An oxbow fills, turns marsh, then **clay**, which the river must go round.
-- Silt raises the bed (**ridge**) until a flood **avulses** the whole course; the old bed then sinks.
-- Crowded towns breed fever, trade carries it. Towns the river leaves lose their trade; towns it reaches drown.
+- **II, The Bottoms** (home). **Curvature** feeds bends; **cutoffs** shorten them, sooner on a long river. **Roots** slow the banks; the **axe** and fire open them. **Floods** lay silt and drown towns; ploughing **wears** the silt out. Dead loops turn to **clay** the river must go round. Bare ground washes in and lifts the bed (`ridge`) until the river **avulses**.
+- **III, The Forks** (upstream, ice). Every thread buries its own bed in gravel, loses water to lower ones and chokes; floods split the fullest. The ice moves with the climate.
+- **I, The Mouths** (downstream, sea). Passes build land at their tips, grow long and slack, and lose to shorter ones that floods break open. The wider the land, the less silt reaches the tips. Unfed ground sinks; waves take bare shore, not willow or levee.
+- Empty country draws settlers; crowded towns breed fever and trade carries it. Towns the water leaves fail; towns it reaches drown.
 
 ## Playing
 
-- Tap a red flag to letter a feature. Tap anything else to ask what it is.
-- "Wanted for the atlas" names a state of the valley. Bend the river towards it, then press the stamp. Each ordered plate pays, and adds ink for good.
-- Legend = tools, prices, and the five balances. Its heading folds it. Tools unlock in order: willows, spade, ferry towns, field party, levees, packet boats, parish woods, beavers, bridges, sluices, the long line.
-- Willows and levees: drag, they keep to the bank. Spade: drag across a neck, or tap a red mark. Long line: draw a new course from river to river.
-- Scale bar = speed. Space pause, 1/2/3 speed, H hide, M mute, Esc put down or zoom out, wheel or pinch to zoom, double click to look closer.
-- Portrait phones turn the map a quarter.
+- Red flag: tap to letter it. Anything else: tap to ask. The pencil marks the next loop to go.
+- "Wanted for the atlas" names a state to bring about and shows the tools that do it. The stamp engraves it. Ordered plates pay for good.
+- Legend: tools and prices; its heading folds it. Tap a balance to have it read out.
+- Willows, levees: drag beside the water. Spade: across a neck, or out from a thread. Long line: draw a course.
+- "Adjoining sheets" opens the margins. One trunk goes along (`TRUNKS` in `grounds.js`) and changes how that sheet behaves; how bare the Bottoms are sets how much silt reaches the Mouths. Sheets wait while you are away.
+- Space, 1/2/3 speed, H hide, M mute, Esc back, wheel or pinch zoom. Portrait phones turn the map.
 
 ## Files
 
-`river` centreline, `valley` the fixed ground, `sim` everything that changes, `subjects` commissions, `names`, `inspect`, `bots`.
-`gl` buffers, `print` the plates and shaders, `geometry`, `glyphs`, `labels` lettering, `view` composes them. `ui` furniture and pen, `sound`.
+`sim` atlas, purse, travel · `sheet` one ground, its people, office and tools · `bends` home water · `threads`, `strands`, `forks`, `mouths` many-threaded water · `river` centreline · `route`, `field`, `valley`, `grounds` · `subjects`, `inspect`, `names`, `unlocks`, `bots`
+`print` shaders, `gl`, `geometry`, `glyphs`, `palettes`, `labels`, `view` · `ui`, `sound`
 
 ## Tuning
 
-- `RATE`, `STIFF`, `LAG` in `river.js` set the shape of the bends. Raise `RATE` without more smoothing and it kinks.
-- 74 ribbons at most, one every 80 years. Old ones survive in runs of six, so they still nest; the gaps between runs grow with age.
-- `perch()` over 0.2 makes avulsion possible; expect about two an hour. Slower decay of `rise` means more of them.
-- `clay` must decay slowly (8000 years) to matter, but plugs that last longer choke off the lakes.
-- Settlers arrive at 0.0026 a year plus an empty-valley bonus, which keeps an idle valley from going bare.
+- `RATE`, `STIFF`, `LAG` in `river.js` shape the bends. More `RATE` without more smoothing kinks.
+- `wash` in `bends.js` against the 0.26 in `avulse()` sets how often the river leaves: about every 500 years.
+- Threads: `share()` decides how many live. A larger gain on `t.q` gathers them. They step every `YEARS`.
+- The opening is searched for: a loop in plain view that goes within 105 years, up to 3600 years on; no avulsion for the first 130.
+- `lean`, `silt` in `grounds.js`: soil without floods, and what a flood adds.

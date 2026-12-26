@@ -1,6 +1,6 @@
 Yuji Syuku: Copyright 2021 The Yuji Project Authors (https://github.com/Kinutafontfactory/Yuji)
 Shippori Mincho: Copyright 2021 The Shippori Mincho Project Authors (https://github.com/fontdasu/ShipporiMincho)
-IM Fell DW Pica: Copyright (c) 2010, Igino Marini (mail@iginomarini.com), with Reserved Font Name IM FELL DW Pica
+Grenze: Copyright 2019, The Grenze Project Authors (https://github.com/Omnibus-Type/Grenze)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

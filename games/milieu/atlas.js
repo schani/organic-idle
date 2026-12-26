@@ -47,6 +47,7 @@ add('mito', (r, v) => { const o = [[-.5, 0, .5, 0, .42, .15]]; for (let i = 0; i
 add('channel', () => [[-.17, -.6, -.2, .6, .17, .3], [.17, -.6, .2, .6, .17, .7], dot(-.2, -.66, .24, .5), dot(.2, -.66, .24, .8)], 1);
 add('spike', () => [[0, .8, 0, -.1, .09, .5], dot(-.16, -.4, .24, .3), dot(.16, -.4, .24, .8), dot(0, -.62, .2, .55)], 1);
 add('star', (r) => { const o = [dot(0, 0, .32, .6)]; for (let i = 0; i < 5; i++) { const a = i / 5 * 6.283 + .3; o.push([0, 0, Math.cos(a) * .62, Math.sin(a) * .62, .11, .3]); o.push(dot(Math.cos(a) * .66, Math.sin(a) * .66, .17, .8)); } return o; }, 1);
+add('stroke', () => { const o = []; for (let i = 0; i < 9; i++) { const a = -.9 + i * .2, w = .035 + .115 * Math.sin((i + .5) / 9 * 3.1416); o.push([a, .05 * Math.sin(i * .7), a + .2, .05 * Math.sin(i * .7 + .7), w, .7]); } return o; }, 1);
 
 export const LAYERS = shapes.length;
 export const LOBES = shapes;

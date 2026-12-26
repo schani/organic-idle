@@ -7,9 +7,6 @@ const short = (n) => (n < 1000 ? `${Math.floor(n)}` : n < 1e5 ? `${(Math.floor(n
 const nth = (n) => ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'][n] ?? `${n + 1}th`;
 const list = (a) => (a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
 
-const INKS = [[238, 226, 190], [255, 190, 104], [240, 146, 104], [232, 196, 168], [176, 210, 150], [150, 208, 196]];
-const ink = (hue, a = 1) => { const p = hue * INKS.length, i = Math.floor(p) % INKS.length, t = p % 1, A = INKS[i], B = INKS[(i + 1) % INKS.length]; return `rgba(${A.map((v, k) => Math.round(mix(v, B[k], t))).join()},${a})`; };
-
 const ICONS = {
   drop: 'M12 3.5c3.2 4.6 5.4 7.6 5.4 10.7a5.4 5.4 0 0 1-10.8 0C6.600 11.100 8.800 8.100 12 3.500zM9.300 14.600c.1 1.500 1 2.500 2.300 2.800',
   pad: 'M12.300 12.600 21 9.200c1.800 3.900-2.800 8.300-9.300 8.300S2.400 14.900 2.700 11.900C3 8.800 7.200 6.700 12 6.700c2.200 0 4.200.4 5.800 1.100zM12.300 12.600 6 15.100M12.300 12.600 4.700 10.200M12.300 12.600 12.500 17.200M12.300 12.600 18 15.100',
@@ -23,6 +20,7 @@ const ICONS = {
   rain: 'M8 3 6.500 8M13.500 3.500 12 8.500M18.700 4l-1.500 5M10.200 9.500l-1 3.200M15.500 10.500l-.8 2.700M3.500 18.200c0-1.700 3.800-2.900 8.500-2.900s8.500 1.200 8.500 2.900-3.800 2.900-8.500 2.900-8.500-1.200-8.500-2.900zM8.500 18.200c0-.7 1.600-1.200 3.500-1.200s3.500.5 3.500 1.200-1.600 1.200-3.500 1.200-3.500-.5-3.500-1.200z',
   spawn: 'M8.500 10.500a3 3 0 1 0 .01 0zM15 8.800a3 3 0 1 0 .01 0zM13.600 14.700a3 3 0 1 0 .01 0zM7.300 16.700a2.300 2.300 0 1 0 .01 0zM8.500 13.500h.01M15 11.800h.01M13.600 17.700h.01M7.300 19h.01M10.300 5.300a2 2 0 1 0 .01 0z',
   book: 'M4.500 4.200c5-.8 10 .6 15-.2v15.800c-5 .8-10-.6-15 .2zM7.500 8.700h9M7.500 12h9M7.500 15.300h9M9.300 8.700h.01M12.200 12h.01M14.900 8.700h.01M10.600 15.300h.01',
+  boat: 'M2.500 13.500h19l-3.800 5.500H6.300zM12 4.500 6.800 13.500M12 4.500l5.200 9M12 4.500v9',
   sound: 'M4 14.500v-5h3.500L12 5.700v12.600l-4.500-3.800zM15 9.300c1.300 1.500 1.300 3.900 0 5.400M17.600 7c2.500 2.900 2.500 7.100 0 10',
   mute: 'M4 14.500v-5h3.500L12 5.700v12.600l-4.500-3.800zM15.500 9.700l4.600 4.600M20.100 9.700l-4.600 4.600',
   pin: 'M12 3.500c2.500 3 4.500 5.500 4.500 8a4.500 4.500 0 0 1-9 0c0-2.500 2-5 4.500-8zM12 16v5',
@@ -39,31 +37,40 @@ const HINT = {
   koi: 'They eat tadpoles in open water, and leave when hungry.',
   owl: 'Keeps bats away. Takes a loud frog now and then.',
   rain: 'Insects rise, bats stay home, nobody hears well.',
-  spawn: 'Strangers from another pond, and their mould.',
+  spawn: 'Strangers from another pond, and their mould. Old leaves can be sung back.',
+  boat: 'A leaf of the songbook, folded, can cross to other waters. Its voices will be the first to sing there.',
+};
+// What is different elsewhere: names of the hunter, the stage, the way in.
+const PLACES = {
+  home: { name: 'The pond', arrive: 'The pond, as you left it.', pad: 'Lily pad', foe: 'bats', one: 'A bat', from: 'from another pond' },
+  tarn: { name: 'The tarn', about: 'Ice, northern lights, few slow voices.', arrive: 'The tarn. Voices carry far in this cold.', pad: 'Floe', foe: 'owl', one: 'The white owl', from: 'over the pass', hint: { pad: 'A floe is a stage that drifts, and melts when it warms.', owl: 'Another owl keeps the white one off.' } },
+  cave: { name: 'The cave', about: 'No moon. The far wall repeats everything.', arrive: 'The cave. What is sung comes back two seconds later.', pad: 'Stone', foe: 'olms', one: 'An olm', from: 'up from below', hint: { pad: 'A stage the olms cannot reach. It stays where you put it.', rain: 'The flood washes food in and drowns every voice.', lantern: 'Glow-worms dim near it, insects come to it.' } },
 };
 const FORM = {
   unison: ['Unison', 'all at once'], antiphon: ['Antiphon', 'half wait for the other half'], wave: ['Wave', 'the call runs across the pond'],
   chimera: ['Chimera', 'some lock, the rest will not'], duet: ['Duet', 'only a few left singing'], thicket: ['Thicket', 'everyone for themselves'],
 };
 const TOLD = {
-  hush: () => 'Hush.', rain: () => 'Rain.', heron: () => 'A heron. The thin and the slow should hide.',
+  hush: () => 'Hush.', rain: (e, w) => (w === 'tarn' ? 'Snow.' : w === 'cave' ? 'The stream rises.' : 'Rain.'), heron: () => 'A heron. The thin and the slow should hide.',
   unison: (e) => `${e.kind} fall into step.`, antiphon: (e) => `${e.kind} split in two and answer themselves.`, wave: (e) => `A wave of ${e.kind} runs down the pond.`,
   chimera: (e) => `${e.kind} lock together. The rest will not.`, duet: () => 'Only a few are left singing.',
-  stranger: (e) => `${e.kind} have come from another pond.`, split: (e) => `${e.kind} no longer answer to ${e.from}.`, lost: (e) => `The last ${e.kind} is gone, after ${plural(e.nights, 'night')}.`,
+  stranger: (e, w) => `${e.kind} have come ${PLACES[w].from}.`, recall: (e) => `${e.kind} sing here again.`, aurora: () => 'Northern lights.', roost: () => 'The bats come home, and the pool is fed.', dried: (e) => (e.n > 60 ? `The sun took ${short(e.n)} dew the leaves could not hold.` : ''), split: (e) => `${e.kind} no longer answer to ${e.from}.`, lost: (e) => `The last ${e.kind} is gone, after ${plural(e.nights, 'night')}.`,
 };
-const WEIGHT = { lost: 3, stranger: 3, split: 3, heron: 3, rain: 2, hush: 2 };
+const WEIGHT = { recall: 3, aurora: 3, dried: 2, lost: 3, stranger: 3, split: 3, heron: 3, rain: 2, hush: 2 };
 const MOONS = ['New moon', 'Waxing moon', 'Full moon', 'Waning moon'];
 const quarterOf = (moon) => (moon * 4 + 0.5 | 0) % 4;
 
 export function createUI({ view, audio, game }) {
-  const { W, D, TOOLS, FORMS, readScore, shore } = game;
+  const ink = view.ink;
+  const { W, D, TOOLS, FORMS, RECALL, VOYAGE, readScore } = game, shore = (x, z) => h.sim.shore(x, z);
   const root = $('div', 'ui'), canvas = document.getElementById('pond');
   document.body.append(root);
-  const title = $('div', 'title', '<h1>Nocturne</h1><p>Touch the pond to hear it.</p>');
+  const title = $('div', 'title off', '<h1>Nocturne</h1><p>Touch the pond to hear it.</p>');
   const sky = $('canvas', 'sky'), hour = $('button', 'hour'), knobs = $('div', 'knobs'), told = $('p', 'told'), shelf = $('div', 'shelf'), card = $('div', 'card'), book = $('div', 'book'), veil = $('p', 'veil');
   const trail = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); trail.setAttribute('class', 'trail'); trail.innerHTML = '<path/><g></g>';
   told.setAttribute('aria-live', 'polite'); card.hidden = book.hidden = true;
   root.append(sky, trail, hour, knobs, told, card, shelf, book, title, veil);
+  const place_ = () => PLACES[h.sim.s.world] ?? PLACES.home, labelOf = (q) => (q.id === 'pad' ? place_().pad : q.label), hintOf = (id) => place_().hint?.[id] ?? HINT[id];
   let h = null, tool = null, pick = null, marks = [], clock = 0, lastText = 0, seenHour = '', away = null;
 
   // ---------------- small words
@@ -103,14 +110,14 @@ export function createUI({ view, audio, game }) {
     }
     // who they are, each at its own height
     if (clock - nameAt > 1) { nameAt = clock; names = census().sort((a, b) => b.count + 2 * b.on - a.count - 2 * a.on).slice(0, sw < 600 ? 5 : 8).sort((a, b) => a.pitch - b.pitch); }
-    g2.textBaseline = 'middle'; g2.font = `italic ${sw < 600 ? 12 : 14}px Goudy`;
+    g2.shadowColor = dark ? 'rgba(3,18,22,.9)' : 'rgba(236,240,232,.95)'; g2.shadowBlur = 7 * sd; g2.textBaseline = 'middle'; g2.font = `italic ${sw < 600 ? 12 : 14}px Goudy`;
     let last = 1e9;
     for (const n of names) last = n.y = Math.min(staff(n.pitch), last - 15);
     last = -7; for (const n of names.slice().reverse()) last = n.y = Math.max(n.y, last + 15);
-    for (const n of names) { const y = n.y, on = pick?.kind === n.k; g2.globalAlpha = n.on ? 0.95 : 0.45; g2.fillStyle = dark ? ink(n.hue) : '#1d4a50'; g2.fillText(n.name + (sw < 600 ? '' : `  ${n.count}`), right + 12, y); if (on) g2.fillRect(right + 12, y + 9, g2.measureText(n.name).width, 1); if (n.mould > 0.45) { g2.globalAlpha *= 0.8; for (let i = 0; i < 3; i++) { g2.beginPath(); g2.arc(right + 4 - i * 1.5, y - 4 + i * 4, 1, 0, 7); g2.fill(); } } }
-    g2.globalAlpha = 1;
+    for (const n of names) { const y = n.y, on = pick?.kind === n.k; const words = n.name + (sw < 600 ? '' : `  ${n.count}`), lift = lum > 0.09; g2.globalAlpha = n.on || lift ? 1 : 0.65; g2.fillStyle = !dark ? '#12383f' : lift ? '#f6ecd2' : ink(n.hue); g2.fillText(words, right + 12, y); if (lift) g2.fillText(words, right + 12, y); if (on) g2.fillRect(right + 12, y + 9, g2.measureText(n.name).width, 1); if (n.mould > 0.45) { g2.globalAlpha *= 0.8; for (let i = 0; i < 3; i++) { g2.beginPath(); g2.arc(right + 4 - i * 1.5, y - 4 + i * 4, 1, 0, 7); g2.fill(); } } }
+    g2.globalAlpha = 1; g2.shadowBlur = 0;
   }
-  let names = [], nameAt = -9, day = null;
+  let names = [], nameAt = -9, day = false, lum = 0;
   function census() {
     const { f, s } = h.sim, out = s.kinds.map((q, k) => q && { k, name: q.name, hue: q.hue, mould: q.mould, count: 0, on: 0, pitch: 0, listen: 0, warm: 0, fat: 0, males: 0, notes: 0, rate: 0 });
     for (let i = 0; i < f.uid.length; i++) if (f.uid[i]) { const o = out[f.sp[i]]; if (!o) continue; o.count++; o.pitch += f.pitch[i]; o.listen += f.listen[i]; o.warm += f.warm[i]; o.fat += f.fat[i]; o.notes += f.notes[i]; o.rate += f.rate[i]; if (!f.sex[i]) o.males++; if (f.on[i]) o.on++; }
@@ -121,16 +128,16 @@ export function createUI({ view, audio, game }) {
   const slots = new Map(); let shelfSig = '';
   function slot(id, label, name = id) { const b = $('button', 'slot', `${icon(name)}<svg class="ring" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" pathLength="100"/></svg><span></span>`); b.setAttribute('aria-label', label); b.title = label; slots.set(id, b); return b; }
   function buildShelf() {
-    const { s } = h.sim, next = TOOLS.find((q) => q.learn && !s.owned.includes(q.id)), sig = s.owned.join() + next?.id;
+    const { s } = h.sim, next = TOOLS.find((q) => q.learn && !s.owned.includes(q.id)), sig = s.world + s.owned.join() + next?.id;
     if (sig === shelfSig) return; shelfSig = sig; shelf.replaceChildren(); slots.clear();
     const dew = slot('dew', 'Dew', 'drop'); dew.classList.add('dew'); dew.onclick = () => choose({ what: 'dew' }); shelf.append(dew);
-    for (const q of TOOLS) if (q.learn && s.owned.includes(q.id)) { const b = slot(q.id, q.label); b.onclick = () => take(q.id); shelf.append(b); }
+    for (const q of TOOLS) if (q.learn && s.owned.includes(q.id)) { const b = slot(q.id, labelOf(q)); b.onclick = () => (q.id === 'boat' ? choose(pick?.what === 'boat' ? null : { what: 'boat' }) : take(q.id)); shelf.append(b); }
     if (next) { const b = slot('next', `Next: ${next.label}`, next.id); b.classList.add('next'); b.onclick = () => learn(next); shelf.append(b); }
     const bk = slot('book', 'Songbook'); bk.classList.add('bk'); bk.onclick = () => openBook(book.hidden); shelf.append(bk);
   }
   function dressShelf() {
     const { s } = h.sim, acts = h.sim.actions(), set = (el, t) => { const e = el?.lastElementChild; if (e && e.textContent !== t) e.textContent = t; };
-    set(slots.get('dew'), short(s.dew)); set(slots.get('book'), `${s.found}`);
+    set(slots.get('dew'), short(s.dew)); slots.get('dew').classList.toggle('over', s.dew > h.sim.hold()); set(slots.get('book'), `${s.found}`);
     for (const a of acts) {
       if (a.id.startsWith('learn:')) { const b = slots.get('next'); if (!b) continue; const p = clamp(s.dew / a.cost); b.querySelector('circle').style.strokeDasharray = `${p * 100} 100`; if (a.ready && !b.classList.contains('ripe')) say(`Enough dew for ${a.label.toLowerCase()}.`, 2); b.classList.toggle('ripe', a.ready); set(b, short(a.cost)); continue; }
       const b = slots.get(a.id); if (!b) continue;
@@ -138,9 +145,9 @@ export function createUI({ view, audio, game }) {
     }
   }
   function learn(next) {
-    if (h.act('learn:' + next.id)) { audio.engine?.chime(audio.at(), 5); queue.length = 0; sayUntil = 0; told.classList.remove('on'); say(`${next.label}. ${HINT[next.id]}`, 4, 8); buildShelf(); take(next.id); } else say(`${next.label}, for ${short(next.learn)} dew. ${HINT[next.id]}`, 4, 6);
+    if (h.act('learn:' + next.id)) { audio.engine?.chime(audio.at(), 5); queue.length = 0; sayUntil = 0; told.classList.remove('on'); say(`${labelOf(next)}. ${hintOf(next.id)}`, 4, 8); buildShelf(); if (next.id === 'boat') choose({ what: 'boat' }); else take(next.id); } else say(`${labelOf(next)}, for ${short(next.learn)} dew. ${hintOf(next.id)}`, 4, 6);
   }
-  function take(id) { tool = tool === id ? null : id; document.body.classList.toggle('holding', !!tool); view.marker = null; if (tool) { choose(null); if (id !== lastTold) say(HINT[id], 4, 5); lastTold = id; } dressShelf(); }
+  function take(id) { tool = tool === id ? null : id; document.body.classList.toggle('holding', !!tool); view.marker = null; if (tool) { choose(null); if (id !== lastTold) say(hintOf(id), 4, 5); lastTold = id; } dressShelf(); }
   let lastTold = '';
 
   // ---------------- what is under a finger
@@ -179,28 +186,34 @@ export function createUI({ view, audio, game }) {
         return `${head}<p>${j >= 0 ? `She has chosen a ${kindOf(f.sp[j])?.name ?? 'voice'} and is swimming to him.` : env.dark < 0.4 ? 'She sleeps by day.' : f.fat[i] < 0.55 ? 'She is feeding. She will choose when she is fat enough.' : `She listens for a ${['low', 'middling', 'high'][clamp(Math.floor(f.pref[i]), 0, 2)]} voice: loud, clear, unlike the rest.`}</p>${bar('fat', f.fat[i])}`;
       }
       const hears = h.sim.hears(i), with_ = hears.filter((q) => q.k > 0.06 && !q.mask), hide = hears.filter((q) => q.mask); view.focus = { i, uid: p.uid, links: hears };
-      const l = f.listen[i], habit = Math.abs(l) < 0.12 ? 'keeps his own time' : l > 0 ? 'falls in with those he hears' : 'answers in the gaps';
-      const state = env.dark < 0.4 ? 'Silent by day.' : f.hush[i] > s.tick / 4 ? 'Startled into silence.' : f.on[i] ? (f.cover[i] < 0.35 ? 'Calling almost alone. A bat would find him first.' : with_.length > 1 ? `Calling, safer among ${with_.length} others.` : 'Calling, with a neighbour close by.') : f.tire[i] > 0.34 ? 'Out of breath.' : f.fat[i] < 0.42 ? 'Too thin to sing. Feeding.' : 'Waiting for company.';
+      const l = f.listen[i], habit = Math.abs(l) < 0.12 ? 'keeps his own time' : l > 0 ? 'falls in with those he hears' : 'sings with those near him and answers those far off';
+      const state = env.dark < 0.4 ? 'Silent by day.' : f.hush[i] > s.tick / 4 ? 'Startled into silence.' : f.on[i] ? (f.cover[i] < 0.35 ? `Calling almost alone. ${place_().one} would find him first.` : with_.length > 1 ? `Calling, safer among ${with_.length} others.` : 'Calling, with a neighbour close by.') : f.tire[i] > 0.34 ? 'Out of breath.' : f.fat[i] < 0.42 ? 'Too thin to sing. Feeding.' : 'Waiting for company.';
       return `${head}<p>A ${high} voice of ${plural(Math.max(1, Math.round(f.notes[i])), 'note')}; ${habit}.</p><p>${state}${hide.length && f.on[i] ? ` ${plural(hide.length, 'neighbour')} on his pitch ${hide.length > 1 ? 'blur' : 'blurs'} him.` : ''}</p>${bar('fat', f.fat[i])}${bar('breath', 1 - f.tire[i])}${bar('clear', f.clar[i])}${bar('cover', f.cover[i])}`;
     }
     if (p.what === 'kind') {
       const n = census().find((q) => q.k === p.kind), q = kindOf(p.kind); if (!n || !q || q.id !== p.id) return null;
-      const like = 10.5 + 13 * n.warm;
-      return `<h2>${q.name}</h2><p class="sub">${plural(n.count, 'frog')}, ${n.on} singing${q.from ? `; came of ${q.from}` : ''}</p><p>${env.night > q.born ? `Here ${plural(env.night - q.born, 'night')}` : 'New tonight'}. ${n.listen > 0.12 ? 'They follow each other.' : n.listen < -0.12 ? 'They answer each other.' : 'They hardly listen.'} They like ${like < 15 ? 'cold' : like < 19 ? 'mild' : 'warm'} nights${Math.abs(like - env.temp) < 3 ? ', such as this' : ''}.</p>${bar('fat', n.fat)}${bar('mould', q.mould, q.mould > 0.45 ? 'too many of them' : '')}`;
+      const L = h.sim.land, like = L.like[0] + L.like[1] * n.warm;
+      return `<h2>${q.name}</h2><p class="sub">${plural(n.count, 'frog')}, ${n.on} singing${q.from ? `; came of ${q.from}` : ''}</p><p>${env.night > q.born ? `Here ${plural(env.night - q.born, 'night')}` : 'New tonight'}. ${n.listen > 0.12 ? 'They follow each other.' : n.listen < -0.12 ? 'They answer each other.' : 'They hardly listen.'} They like ${like < L.temp - 2 ? 'cold' : like < L.temp + 2 ? 'mild' : 'warm'} nights${Math.abs(like - env.temp) < 3 ? ', such as this' : ''}.</p>${bar('fat', n.fat)}${bar('mould', q.mould, q.mould > 0.45 ? 'too many of them' : '')}`;
     }
-    if (p.what === 'pad') { const q = s.pads.find((a) => a.id === p.id); if (!q) return null; const n = [...f.pad].filter((v, i) => f.uid[i] && v === q.id).length; return `<h2>Lily pad</h2><p class="sub">${q.age < 1.2 ? 'still opening' : `${plural(Math.floor(q.age), 'night')} old, of ${Math.round(q.life)}`}</p><p>${n ? `${plural(n, 'frog')} on it. ` : ''}A voice carries further from here. Drag it where you want a stage.</p>${pull('stage', 'shade', s.pads.length / 44)}`; }
+    if (p.what === 'pad') { const q = s.pads.find((a) => a.id === p.id); if (!q) return null; const n = [...f.pad].filter((v, i) => f.uid[i] && v === q.id).length; const w = s.world; return `<h2>${place_().pad}</h2><p class="sub">${w === 'cave' ? 'here for good' : w === 'tarn' ? 'melts from the edge when it warms' : q.age < 1.2 ? 'still opening' : `${plural(Math.floor(q.age), 'night')} old, of ${Math.round(q.life)}`}</p><p>${n ? `${plural(n, 'frog')} on it. ` : ''}A voice carries further from here. Drag it where you want a stage.</p>${w === 'home' ? pull('stage', 'shade', s.pads.length / 44) : ''}`; }
     if (p.what === 'tadpoles') return s.clutches.includes(p.c) ? `<h2>Tadpoles</h2><p class="sub">${kindOf(p.c[0])?.name ?? ''}, ${Math.round(p.c[2] * 100)}% grown</p><p>${plural(Math.max(1, Math.round(p.c[1])), 'mouth')} on the algae.</p>${pull('algae', 'mouths', 1 - s.algae)}` : null;
     if (p.what === 'koi') return s.koi.length ? `<h2>Koi</h2><p>Follows the thickest tadpoles in open water. ${s.koi[0].fed < 3 ? 'Hungry; it will leave soon.' : 'Well fed.'}</p>` : null;
-    if (p.what === 'reeds') return '<h2>Reeds</h2><p>Bats cannot reach in, the heron seldom looks, koi do not come. Ripples die here.</p>';
-    if (p.what === 'lantern') { const l = s.lanterns.find((q) => q.id === p.id); return l ? `<h2>Lantern</h2><p class="sub">${l.left > 360 ? `${plural(Math.ceil(l.left / 360), 'night')} of oil` : 'burning low'}</p><p>Insects gather, frogs come to eat, bats come for the frogs.</p>${pull('food', 'bats', clamp(s.bats / 6))}` : null; }
+    if (p.what === 'reeds') return `<h2>Reeds</h2><p>${place_().foe === 'bats' ? 'Bats cannot' : `${place_().one} cannot`} reach in${s.world === 'home' ? ', the heron seldom looks, koi do not come' : ''}. Ripples die here.</p>`;
+    if (p.what === 'lantern') { const l = s.lanterns.find((q) => q.id === p.id); return l ? `<h2>Lantern</h2><p class="sub">${l.left > 360 ? `${plural(Math.ceil(l.left / 360), 'night')} of oil` : 'burning low'}</p><p>Insects gather, frogs come to eat, and are found there.</p>${pull('food', place_().foe, clamp(s.bats / 6))}` : null; }
     if (p.what === 'owl') return s.owl ? `<h2>Owl</h2><p>${s.bats < 0.8 ? 'Few bats left to frighten.' : `About ${plural(Math.round(s.bats), 'bat')} about; it scares some off.`} A loud chorus tempts it.</p>` : null;
     if (p.what === 'bamboo') return s.bamboo ? `<h2>Bamboo</h2><p>It fills, tips and knocks${env.humid > 0.7 ? ', faster in this wet' : ''}. Whoever the ring reaches starts over.</p>${bar('water', 1 - (s.bamboo.next - s.tick / 4) / 14)}` : null;
     if (p.what === 'cricket') return s.crickets ? '<h2>Cricket</h2><p>A pulse that quickens with warmth. Followers lean on it.</p>' : null;
     if (p.what === 'heron') return s.heron ? `<h2>Heron</h2><p class="sub">${s.heron.got ? `${s.heron.got} taken` : 'nothing yet'}</p><p>Looks for the thin and the exposed. A good morning brings it back.</p>` : null;
     if (p.what === 'moon') { const q = quarterOf(env.moon), toFull = Math.round(((0.5 - env.moon + 1) % 1) * 29); return `<h2>${MOONS[q]}</h2><p class="sub">night ${env.night + 1}${q !== 2 ? `, full in ${toFull}` : ''}</p><p>${s.raining ? 'Behind the rain.' : env.moonlight > 0.5 ? 'Bright: bats keep to the trees.' : 'Dark: bats hunt.'} The pond's scale turns with each quarter.</p>`; }
-    if (p.what === 'dew') { const m = h.sim.metrics(); return `<h2>Dew</h2><p>Settles while the pond sings: more for many voices, for different kinds, for clear calls, for a form.</p><p class="sub">${s.callers} singing, ${m.voices.toFixed(1)} kinds, ${Math.round(m.clarity * 100)}% clear, ${s.form || 'no form'}</p>`; }
-    const m = h.sim.metrics();
-    return `<h2>${['Dusk', 'Night', 'Blue hour', 'Morning'][env.tau < 0.1 ? 0 : env.tau < 0.76 ? 1 : env.tau < 0.88 ? 2 : 3]}</h2><p class="sub">${env.wind > 0.6 ? 'windy, they hear badly' : env.wind > 0.3 ? 'a light wind' : 'still, they hear well'}; ${env.temp.toFixed(0)}°, ${env.tempo > 1.06 ? 'quick' : env.tempo < 0.94 ? 'slow' : 'even'}</p>${pull('insects', 'hunger', 1 - m.insects / 1.5)}${pull('chorus', 'bats', s.bats * 14 / (s.bats * 14 + s.callers + 4))}${pull('clear', 'masked', 1 - m.clarity)}${pull('algae', 'tadpoles', 1 - s.algae)}${pull('many kinds', 'mould', Math.max(0, ...s.kinds.map((q) => q?.mould ?? 0)) / 1.2)}${pull('together', 'in turns', 0.5 - 0.5 * m.unison)}`;
+    if (p.what === 'dew') { const m = h.sim.metrics(), most = h.sim.hold(); return `<h2>Dew</h2><p>Settles while the water sings: more for many voices, for different kinds, for clear calls, for a form.</p><p class="sub">${s.callers} singing, ${m.kinds.toFixed(1)} kinds, ${Math.round(m.clarity * 100)}% clear, ${s.form || 'no form'}</p><p>The leaves hold ${short(most)}. Of anything above it, the sun takes half each morning.</p>`; }
+    if (p.what === 'boat') {
+      const known = h.sim.waters;
+      return `<h2>Paper boat</h2><p>${known.length > 1 ? 'Row to any water you have sung in.' : 'Fold a leaf of the songbook and send it to another water. Its voices will be the first to sing there.'}</p>${Object.entries(PLACES).map(([k, q]) => { const here = k === s.world, been = known.includes(k); return `<div class="water${here ? ' here' : ''}"><b>${q.name}</b><span>${here ? 'you are here' : been ? 'as you left it' : q.about}</span>${here ? '' : `<button data-go="${k}">${been ? 'Row there' : `Fold a leaf <em>${short(VOYAGE)}</em>`}</button>${been && k !== 'home' ? `<button data-anew="${k}">Begin again <em>${short(VOYAGE)}</em></button>` : ''}`}</div>`; }).join('')}`;
+    }
+    const m = h.sim.metrics(), w = s.world, foe = place_().foe;
+    const head = w === 'cave' ? (env.dark < 0.4 ? 'Light in the shaft' : 'Dark') : ['Dusk', 'Night', 'Blue hour', 'Morning'][env.tau < 0.1 ? 0 : env.tau < 0.76 ? 1 : env.tau < 0.88 ? 2 : 3];
+    const air = w === 'cave' ? (s.raining ? 'the stream is loud' : 'the far wall answers') : env.wind > 0.6 ? 'windy, they hear badly' : env.wind > 0.3 ? 'a light wind' : 'still, they hear well';
+    return `<h2>${head}</h2><p class="sub">${air}; ${env.temp.toFixed(0)}\u00b0, ${env.tempo > 1.06 ? 'quick' : env.tempo < 0.94 ? 'slow' : 'even'}</p>${pull('insects', 'hunger', 1 - m.insects / 1.5)}${pull('chorus', foe, s.bats * 14 / (s.bats * 14 + s.callers + 4))}${pull('clear', 'masked', 1 - m.clarity)}${pull('algae', 'tadpoles', 1 - s.algae)}${pull('many kinds', 'mould', Math.max(0, ...s.kinds.map((q) => q?.mould ?? 0)) / 1.2)}${pull('together', 'in turns', 0.5 - 0.5 * s.uni)}${w === 'tarn' ? pull('water', 'ice', s.ice) : ''}`;
   }
   function choose(p) {
     pick = p; view.focus = null; if (!p) { card.hidden = true; return; }
@@ -211,7 +224,7 @@ export function createUI({ view, audio, game }) {
     if (p.what === 'frog') { const q = view.frogs.get(p.i); return q ? view.toScreen(q.x, q.y + 0.15, q.z) : [w / 2, hh / 2]; }
     if (p.what === 'pad') { const q = s.pads.find((a) => a.id === p.id); return q ? view.toScreen(q.x + q.r * 0.6, 0, q.y) : [w / 2, hh / 2]; }
     if (p.what === 'kind') return [w - 40, 30 + (names.find((n) => n.k === p.kind)?.y ?? 60)];
-    if (p.what === 'dew') { const b = slots.get('dew').getBoundingClientRect(); return [b.left, b.top - 40]; }
+    if (p.what === 'dew' || p.what === 'boat') { const b = slots.get(p.what).getBoundingClientRect(); return [b.left, b.top - 40]; }
     if (p.what === 'moon') { const m = view.palette.moon; return view.toScreen(m[0], m[1], 16.4); }
     if (p.what === 'owl' && s.owl) return view.toScreen(s.owl.x, 2.4, s.owl.y);
     if (p.what === 'heron' && s.heron) return view.toScreen(s.heron.x, 1.3, s.heron.y);
@@ -224,28 +237,42 @@ export function createUI({ view, audio, game }) {
   function cardStep() {
     if (!pick) return;
     if (clock - lastText > 0.5) { lastText = clock; const t = describe(pick); if (!t) { if (pick.what === 'frog') say('Gone.', 2, 2); choose(null); return; } if (card.dataset.t !== t) { card.dataset.t = t; card.innerHTML = t; } }
-    const [ax, ay] = anchor(pick), w = card.offsetWidth, hh = card.offsetHeight, small = innerWidth < 600;
+    const [ax, ay] = anchor(pick), w = card.offsetWidth, hh = card.offsetHeight, small = innerWidth <= 760;
     let x = ax + 44, y = ay - hh * 0.5; if (x + w > innerWidth - 22) x = ax - w - 44; if (x < 22) { x = clamp(ax - w / 2, 22, innerWidth - w - 22); y = ay - hh - 56; if (y < 20) y = ay + 50; }
+    // On a phone it lies across, on the half that was not touched.
+    if (small) { x = 0; const top = 116, low = innerHeight - hh - 172; y = pick.what === 'dew' || pick.what === 'boat' || ay < innerHeight * 0.42 ? low : top; }
     y = clamp(y, small ? 20 : 26, innerHeight - hh - (small ? 104 : 96)); card.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
   }
 
+  card.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.anew || !h.sim.waters.includes(b.dataset.go)) { if (!h.sim.s.book.length) return refuse('The songbook is empty.'); if (h.sim.s.dew < VOYAGE) return refuse(`Another water needs ${short(VOYAGE)} dew.`); openBook(true, b.dataset.go ?? b.dataset.anew, !!b.dataset.anew); } else cross(b.dataset.go); });
+  function cross(world, leaf, anew) {
+    if (!h.act('travel', { world, leaf, anew })) return refuse('The boat will not go.');
+    choose(null); if (tool) take(tool); if (!book.hidden) openBook(false); marks.length = 0; names = []; nameAt = -9; queue.length = 0; sayUntil = 0; told.classList.remove('on');
+    say(PLACES[world].arrive, 5, 6); h.save();
+  }
+
   // ---------------- songbook
-  let bookSig = '';
-  function openBook(open) { book.hidden = !open; if (open) { choose(null); if (tool) take(tool); bookSig = ''; drawBook(); book.scrollTop = 0; } }
+  let bookSig = '', bound = null;   // bound: the water a leaf is being chosen for
+  function openBook(open, to = null, anew = false) { bound = to && { to, anew }; book.hidden = !open; if (open) { choose(null); if (tool) take(tool); bookSig = ''; drawBook(); book.scrollTop = 0; } }
   const leafName = (b) => { const [n] = FORM[FORMS[b.f]], who = b.by.map((q) => q[0]); return who.length ? `${n} of ${list(who)}` : n; };
   const leafSub = (b) => [`night ${b.t + 1}`, MOONS[b.q].toLowerCase(), b.x.includes('r') && 'rain', b.x.includes('b') && 'bamboo', b.x.includes('c') && 'crickets', b.x.includes('l') && 'lantern light'].filter(Boolean).join(', ');
   function drawBook() {
-    const { s } = h.sim, sig = s.book.map((b) => b.n + (b.kept ? 'k' : '')).join(); if (sig === bookSig) return; bookSig = sig;
+    const { s } = h.sim, sig = (bound?.to ?? '') + s.book.map((b) => b.n + (b.kept ? 'k' : '')).join(); if (sig === bookSig) return; bookSig = sig;
     const seen = new Set(s.book.map((b) => FORMS[b.f]));
-    const head = $('header', '', `<h2>Songbook</h2><p>${s.found ? `${plural(s.found, 'leaf', 'leaves')} written${s.found > s.book.length ? `, ${s.book.length} kept here. Pin the ones you want to stay.` : '. Touch one to hear it.'}` : 'Empty. When the pond holds a form for a while, it is written down here.'}</p><p class="forms">${Object.entries(FORM).map(([k, [n, d]]) => `<span class="${seen.has(k) ? 'on' : ''}"><b>${n}</b> ${d}</span>`).join('')}</p>`);
-    const shut = $('button', 'shut', 'Close'); shut.onclick = () => openBook(false); head.append(shut);
+    const head = $('header', '', bound ? `<h2>${PLACES[bound.to].name}</h2><p>${PLACES[bound.to].about} Choose the leaf to fold: up to three voices in it will be the first to sing there.${bound.anew ? ' What lives there now will be gone.' : ''}</p>` : `<h2>Songbook</h2><p>${s.found ? `${plural(s.found, 'leaf', 'leaves')} written${s.found > s.book.length ? `, ${s.book.length} kept here. Pin the ones you want to stay.` : '. Touch one to hear it.'}` : 'Empty. When the pond holds a form for a while, it is written down here.'}</p><p class="forms">${Object.entries(FORM).map(([k, [n, d]]) => `<span class="${seen.has(k) ? 'on' : ''}"><b>${n}</b> ${d}</span>`).join('')}</p>`);
+    const shut = $('button', 'shut', 'Close'); shut.onclick = () => openBook(false); head.append(shut); const answer = $('p', 'answer'); head.append(answer);
     const grid = $('div', 'leaves');
     for (const b of s.book.slice().reverse()) {
       const el = $('div', 'leaf'), c = $('canvas'), play = $('button', 'play'), pin = $('button', b.kept ? 'pin on' : 'pin', icon('pin'));
       play.setAttribute('aria-label', `Play ${leafName(b)}`); play.append(c, $('h3', '', leafName(b)), $('p', '', leafSub(b))); pin.setAttribute('aria-label', b.kept ? 'Unpin' : 'Pin'); pin.setAttribute('aria-pressed', !!b.kept);
       play.onclick = () => { audio.start(); const notes = readScore(b.s); audio.engine?.leaf(notes, b.by.map((q) => q[2] / 35.01), b.by.map((q) => q[1] / 99), audio.at() + 0.1, b.q); sweep(el, c, b, notes); };
       pin.onclick = () => { h.act('keep', { n: b.n }); bookSig = ''; drawBook(); };
-      el.append(play, pin); grid.append(el); paintLeaf(c, b, -1);
+      el.append(play, pin);
+      if (bound) { const go = $('button', 'do', `Fold this one <em>${short(VOYAGE)}</em>`), { to, anew } = bound; go.onclick = () => cross(to, b.n, anew); el.append(go); } else if (s.owned.includes('spawn')) {
+        const gone = b.by.map((q) => q[0]).filter((n) => !s.kinds.some((k) => k?.name === n));
+        if (gone.length) { const back = $('button', 'do', `Sing ${gone[0]} back <em>${short(RECALL)}</em>`); back.onclick = () => { if (h.act('recall', { n: b.n })) { openBook(false); audio.engine?.chime(audio.at(), 4); } else { answer.textContent = h.sim.s.dew < RECALL ? `Singing back needs ${RECALL} dew.` : 'No room for another kind now.'; book.scrollTop = 0; } }; el.append(back); }
+      }
+      grid.append(el); paintLeaf(c, b, -1);
     }
     book.replaceChildren(head, grid);
   }
@@ -272,7 +299,7 @@ export function createUI({ view, audio, game }) {
     if (fingers.size === 2) { drag = null; const [a, b] = [...fingers.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); return; }
     const at = what(e.clientX, e.clientY), { s, f } = h.sim, under = at.what === 'frog' && s.pads.find((q) => q.id === f.pad[at.i]);
     const from = at.what === 'pad' ? at : under && { x: under.x, z: under.y };
-    drag = { from, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, at, moved: false, mode: tool === 'whistle' ? 'whistle' : tool ? 'place' : from ? 'pad' : 'slide', path: [[e.clientX, e.clientY]] };
+    drag = { from, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, at, moved: false, mode: tool === 'whistle' ? 'whistle' : tool && !(from && tool === 'pad') ? 'place' : from ? 'pad' : 'slide', path: [[e.clientX, e.clientY]] };
   });
   canvas.addEventListener('pointermove', (e) => {
     if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [e.clientX, e.clientY]);
@@ -290,7 +317,7 @@ export function createUI({ view, audio, game }) {
     fingers.delete(e.pointerId); if (fingers.size < 2) pinch = 0; const d = drag; drag = null; trace([]);
     if (!d || e.type === 'pointercancel') { view.marker = null; return; }
     if (d.mode === 'whistle') return whistle(d);
-    if (d.mode === 'place') { place(e.clientX, e.clientY); if (e.pointerType === 'touch') view.marker = null; return; }
+    if (d.mode === 'place') { place(e.clientX, e.clientY, d); if (e.pointerType === 'touch') view.marker = null; return; }
     view.marker = null;
     if (d.mode === 'pad' && d.moved) { const w = view.toWorld(e.clientX, e.clientY); if (w && h.act('drag', { ...world01(d.from.x, d.from.z), x2: clamp(w[0] / W), y2: clamp(w[1] / D) })) { view.splash(w[0], w[1], 0.5); } else refuse('It will not go there.'); return; }
     if (d.moved) return;
@@ -313,10 +340,10 @@ export function createUI({ view, audio, game }) {
     canvas.style.cursor = 'crosshair';
     const w = view.toWorld(px, py); view.marker = w && { x: w[0], z: w[1], r: { pad: h.sim.room(w[0], w[1]) || 0.5, reed: 1.15, whistle: 2.6, lantern: 1.6 }[tool] ?? 0.6, ok: fits(w[0], w[1]) };
   }
-  function place(px, py) {
+  function place(px, py, d) {
     const w = view.toWorld(px, py), q = TOOLS.find((a) => a.id === tool); if (!w || !q) return;
-    if (h.sim.s.dew < q.use) { refuse(`${q.label} needs ${q.use} dew.`); return; }
-    if (!h.act(tool, world01(w[0], w[1]))) { refuse(FLOATS.has(tool) && shore(w[0], w[1]) < 0.45 ? 'It needs open water.' : tool === 'rain' ? 'It is raining.' : 'No room there.'); return; }
+    if (h.sim.s.dew < q.use) { refuse(`${labelOf(q)} needs ${q.use} dew.`); return; }
+    if (!h.act(tool, world01(w[0], w[1]))) { if (!d.moved && !['water', 'bank', 'sky', 'reeds'].includes(d.at.what)) { take(tool); choose(d.at); return; } refuse(FLOATS.has(tool) && shore(w[0], w[1]) < 0.45 ? 'It needs open water.' : tool === 'rain' ? 'It is raining.' : 'No room there.'); return; }
     view.splash(w[0], w[1], 0.9); audio.engine?.pebble(w[0], w[1], audio.at(), audio.ear, 0.5);
     if (tool !== 'pad' && tool !== 'reed') take(tool); dressShelf();
   }
@@ -354,25 +381,27 @@ export function createUI({ view, audio, game }) {
   hour.onclick = () => choose(pick?.what === 'pond' ? null : { what: 'pond', px: 1, py: innerHeight - 120 });
 
   // ---------------- each frame
-  let dressed = -9, shown = 0;
+  let dressed = -9, shown = 0, returned = false;
   return {
     events(ev) {
       for (const e of ev) {
-        if (e.type === 'bat') { const { f } = h.sim; marks.push({ t: scroll, bat: 1, p: f.pitch[e.slot] ?? 1.5 }); if (pick?.what === 'frog' && pick.i === e.slot && e.hit) { choose(null); say('A bat took him.', 3, 3); } }
+        if (e.type === 'bat') { const { f } = h.sim; marks.push({ t: scroll, bat: 1, p: f.pitch[e.slot] ?? 1.5 }); if (pick?.what === 'frog' && pick.i === e.slot && e.hit) { choose(null); say(`${place_().one} took him.`, 3, 3); } }
         if (e.type === 'song') { const b = slots.get('book'); b?.classList.remove('new'); void b?.offsetWidth; b?.classList.add('new'); if (!book.hidden) drawBook(); }
-        const t = TOLD[e.type]?.(e); if (t && h.speed < 4) say(t, WEIGHT[e.type] ?? 1);
+        const t = TOLD[e.type]?.(e, h.sim.s.world); if (t && h.speed < 4) say(t, WEIGHT[e.type] ?? 1);
       }
     },
     frame(host, calls, { dt, now }) {
       h = host; clock = now; const { env, s } = h.sim;
-      if (h.catchup) { away ??= { night: env.night, found: s.found, kinds: new Map(s.kinds.filter(Boolean).map((k) => [k.id, k.name])) }; veil.textContent = h.catchup.total > 1000 ? `${plural(Math.floor(h.catchup.done / 360), 'night')} pass` : ''; veil.classList.add('on'); return; }
+      if (h.catchup) { returned = true; away ??= { night: env.night, found: s.found, kinds: new Map(s.kinds.filter(Boolean).map((k) => [k.id, k.name])) }; veil.textContent = h.catchup.total > 1000 ? `${plural(Math.floor(h.catchup.done / 360), 'night')} pass` : ''; veil.classList.add('on'); return; }
       if (away) { veil.classList.remove('on'); const n = env.night - away.night, now_ = new Map(s.kinds.filter(Boolean).map((k) => [k.id, k.name])), came = [...now_].filter(([k]) => !away.kinds.has(k)).map((q) => q[1]), left = [...away.kinds].filter(([k]) => !now_.has(k)).map((q) => q[1]), songs = s.found - away.found; if (n > 1) say([`${plural(n, 'night')} went by.`, came.length && `${list(came.slice(0, 3))} came.`, left.length && `${list(left.slice(0, 3))} ${left.length > 1 ? 'are' : 'is'} gone.`, songs && `${plural(songs, 'new leaf', 'new leaves')}.`].filter(Boolean).join(' '), 5, 9); away = null; }
-      buildShelf(); if (now - dressed > 0.25) { dressed = now; dressShelf(); const t = `Night ${env.night + 1}<i>${MOONS[quarterOf(env.moon)].split(' ')[0].toLowerCase()}</i>`; if (t !== seenHour) { seenHour = t; hour.innerHTML = t; } dressKnobs(); }
-      const m = view.palette?.mist, d = m ? 0.3 * m[0] + 0.6 * m[1] + 0.1 * m[2] > (day ? 0.27 : 0.33) : false; if (d !== day) { day = d; document.body.classList.toggle('day', d); }
+      buildShelf(); if (now - dressed > 0.25) { dressed = now; dressShelf(); const t = `Night ${env.night + 1}<i>${s.world === 'home' ? MOONS[quarterOf(env.moon)].toLowerCase() : PLACES[s.world].name.toLowerCase()}</i>`; if (t !== seenHour) { seenHour = t; hour.innerHTML = t; } dressKnobs(); }
+      const a = view.palette?.top, b = view.palette?.low; lum = !a ? 0 : 0.2 * s.glow + (s.world === 'cave' ? 0.1 : 0) + [0.3, 0.6, 0.1].reduce((v, k, i) => v + k * (0.6 * a[i] + 0.4 * b[i]), 0); day = lum > (day ? 0.24 : 0.30);
       for (const c of calls) { const k = s.kinds[c.sp]; if (k) marks.push({ t: scroll + c.wait, p: names.find((q) => q.k === c.sp)?.pitch ?? c.pitch, x: c.x / W, hue: k.hue, loud: c.loud, n: Math.min(6, c.notes), hide: 1 - c.clar }); }
       if (marks.length > 900) marks.splice(0, marks.length - 900);
       drawSky(dt); cardStep(); sayStep();
-      if ((shown += dt) > 14) title.classList.add('off');
+      // The name is for a first visit. After that the pond comes straight up.
+      if (!shown) { if (s.score < 2 && !touched && !returned) title.classList.remove('off'); else if (!audio.on) say('Touch the water to hear it.', 1, 3); }
+      if ((shown += dt) > 12) title.classList.add('off');
     },
   };
 }

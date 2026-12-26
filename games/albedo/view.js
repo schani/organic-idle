@@ -8,7 +8,7 @@ import { makeBeasts } from './view/beasts.js';
 import { makeSky } from './view/sky.js';
 import { makePost } from './view/post.js';
 import { petalColours } from './view/palette.js';
-import { CELL_W, CELL_H, SLOTS } from './view/glsl.js';
+import { CELL_W, CELL_H, SLOTS, PULSES } from './view/glsl.js';
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const mix = (a, b, t) => a + (b - a) * t;
@@ -20,52 +20,61 @@ export function createView(canvas, h) {
   const g = grid(), N = g.n;
   const camera = new THREE.PerspectiveCamera(26, 1, 0.05, 30);
   const sunCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 6);
-  const SH = 2048;
+  const SH = 2048, KIND = { home: 0, everdawn: 1, driftmead: 2 };
   const shadow = new THREE.WebGLRenderTarget(SH, SH, { depthTexture: new THREE.DepthTexture(SH, SH, THREE.UnsignedIntType) });
   shadow.depthTexture.compareFunction = THREE.LessEqualCompare; shadow.depthTexture.minFilter = shadow.depthTexture.magFilter = THREE.LinearFilter;
 
   const data = (w, hgt) => { const t = new THREE.DataTexture(new Float32Array(w * hgt * 4), w, hgt, THREE.RGBAFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.NearestFilter; return t; };
-  const cellA = data(CELL_W, CELL_H), cellB = data(CELL_W, CELL_H), linT = data(SLOTS, 6);
+  const cellA = data(CELL_W, CELL_H), cellB = data(CELL_W, CELL_H), cellC = data(CELL_W, CELL_H), linT = data(SLOTS, 6);
+  const dice = new THREE.Data3DTexture(Uint16Array.from({ length: 64 ** 3 }, () => THREE.DataUtils.toHalfFloat(Math.random())), 64, 64, 64);
+  Object.assign(dice, { format: THREE.RedFormat, type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, wrapR: THREE.RepeatWrapping, needsUpdate: true });
   const uniforms = {
+    uNoise: { value: dice },
     uSun: { value: new THREE.Vector3(0, 0, 1) }, uEye: { value: new THREE.Vector3() }, uTime: { value: 0 }, uNear: { value: 0 }, uFar: { value: 1 }, uHaze: { value: 0 },
-    uCellA: { value: cellA }, uCellB: { value: cellB }, uLin: { value: linT }, uSea: { value: 1 },
+    uCellA: { value: cellA }, uCellB: { value: cellB }, uCellC: { value: cellC }, uLin: { value: linT }, uSea: { value: 1 }, uBack: { value: null }, uPixel: { value: new THREE.Vector2(1, 1) },
+    uPulse: { value: Array.from({ length: PULSES }, () => new THREE.Vector4()) }, uPulseTint: { value: Array.from({ length: PULSES }, () => new THREE.Vector4()) },
     uShadow: { value: shadow.depthTexture }, uShadowM: { value: new THREE.Matrix4() }, uTexel: { value: 1 / SH },
   };
   const post = makePost(renderer);
 
   let world = null; // everything built from one sim
   function build(sim) {
-    if (world) for (const s of [world.scene, world.shadowScene]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
-    const scene = new THREE.Scene(), shadowScene = new THREE.Scene(), sky = makeSky(uniforms); scene.add(sky.mesh);
-    const ground = makeGround(sim), ctx = { ground, scene, shadowScene, uniforms, sim: () => h.sim };
-    world = { sim, scene, shadowScene, sky, ground, planet: makePlanet(ctx), flora: makeFlora(ctx), clouds: makeClouds(ctx), beasts: makeBeasts(ctx), heat: new Float32Array(9), uid: new Int32Array(SLOTS).fill(-1), shown: new Int16Array(N).fill(-2) };
+    if (world) { for (const s of [world.scene, world.shadowScene]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); world.sky.dispose(); }
+    const defines = { WORLD: KIND[sim.state.world] ?? 0 }, scene = new THREE.Scene(), shadowScene = new THREE.Scene(), sky = makeSky(uniforms, defines); scene.add(sky.mesh);
+    const ground = makeGround(sim), ctx = { ground, scene, shadowScene, uniforms, defines, sim: () => h.sim };
+    world = { of: sim.world, scene, shadowScene, sky, ground, planet: makePlanet(ctx), flora: makeFlora(ctx), clouds: makeClouds(ctx), beasts: makeBeasts(ctx), heat: new Float32Array(9), uid: new Int32Array(SLOTS).fill(-1), shown: new Int16Array(N).fill(-2), turf: ground.turf };
     sync(10);
     let best = -1;
     for (let i = 0; i < 36; i++) {
       const lon = (i / 36) * 2 * Math.PI, x = Math.sin(lon), z = Math.cos(lon), y = 0.25; let v = 0;
-      for (let c = 0; c < N; c++) if (sim.world.elev[c] > 0) { const d = g.pos[c * 3] * x + g.pos[c * 3 + 1] * y + g.pos[c * 3 + 2] * z; if (d > 0.3) v += d * (1 + 2 * sim.world.B[c]) * (1 - sim.world.ice[c]); }
+      for (let c = 0; c < N; c++) if (sim.world.dry(c)) { const d = g.pos[c * 3] * x + g.pos[c * 3 + 1] * y + g.pos[c * 3 + 2] * z; if (d > 0.3) v += d * (1 + 2 * sim.world.B[c]) * (1 - sim.world.ice[c]); }
       if (v > best) { best = v; cam.lon = lon - 0.15; }
+    }
+    if (sim.world.locked) { // stand where light meets ice, over the greener shore of the two
+      const green = [1.2, -1.2].map((lon) => { let v = 0; for (let c = 0; c < N; c++) v += sim.world.dry(c) ? sim.world.B[c] * Math.max(0, g.pos[c * 3] * Math.sin(lon) + g.pos[c * 3 + 2] * Math.cos(lon)) : 0; return v; });
+      cam.lon = green[0] >= green[1] ? 1.2 : -1.2;
     }
   }
 
   // What is shown trails what is: blossoms fade before another kind takes the ground.
   function sync(dt) {
-    const w = world, W = h.sim.world, a = cellA.image.data, b = cellB.image.data, k = 1 - Math.exp(-dt * 1.6), slow = 1 - Math.exp(-dt * 0.8), shown = w.shown, sea = W.seaLevel();
+    const w = world, W = h.sim.world, a = cellA.image.data, b = cellB.image.data, m = cellC.image.data, k = 1 - Math.exp(-dt * 1.6), slow = 1 - Math.exp(-dt * 0.8), shown = w.shown;
     for (let i = 0; i < SLOTS; i++) {
       const l = W.lineages[i];
       if (!l || w.uid[i] === l.uid) continue;
       w.uid[i] = l.uid; paint(linT.image.data, i, l); linT.needsUpdate = true;
     }
     for (let c = 0, o = 0; c < N; c++, o += 4) {
-      const dry = W.elev[c] + W.cone[c] > sea, L = dry ? W.lin[c] : -1;
-      if (shown[c] === -2) { shown[c] = L; a[o] = W.B[c]; a[o + 1] = Math.max(0, L); a[o + 2] = W.ice[c]; b[o] = W.T[c]; b[o + 1] = W.W[c]; }
+      const dry = W.dry(c), L = dry ? W.lin[c] : -1;
+      if (shown[c] === -2) { shown[c] = L; a[o] = W.B[c]; a[o + 1] = Math.max(0, L); a[o + 2] = W.ice[c]; b[o] = W.T[c]; b[o + 1] = W.W[c]; m[o] = W.cone[c]; }
       if (dry && L !== shown[c] && L >= 0) { a[o] -= dt * 1.4; if (a[o] <= 0.02) { a[o] = 0; shown[c] = L; a[o + 1] = L; } }
       else a[o] += (W.B[c] - a[o]) * k;
+      if (W.raft) { m[o] += (W.cone[c] - m[o]) * slow; w.turf[o] = m[o]; }
       a[o + 2] += (W.ice[c] - a[o + 2]) * slow; a[o + 3] += (W.wood[c] - a[o + 3]) * slow;
       b[o] += (W.T[c] - b[o]) * slow; b[o + 1] += (W.W[c] - b[o + 1]) * slow;
       b[o + 2] += ((W.fire[c] ? 1 : 0) - b[o + 2]) * k; b[o + 3] += (Math.max(0, W.rot[c]) - b[o + 3]) * k;
     }
-    cellA.needsUpdate = cellB.needsUpdate = true;
+    cellA.needsUpdate = cellB.needsUpdate = cellC.needsUpdate = true;
   }
   function paint(d, i, l) {
     const c = petalColours(l), f = l.f, put = (row, v) => d.set(v, (row * SLOTS + i) * 4);
@@ -82,10 +91,10 @@ export function createView(canvas, h) {
     width = canvas.clientWidth; height = canvas.clientHeight; portrait = height > width;
     const dpr = Math.min(2, devicePixelRatio) * scale;
     renderer.setPixelRatio(1); renderer.setSize(Math.round(width * dpr), Math.round(height * dpr), false);
-    post.size(Math.round(width * dpr), Math.round(height * dpr));
-    camera.aspect = width / height; camera.updateProjectionMatrix(); 
+    post.size(Math.round(width * dpr), Math.round(height * dpr), dpr > 1.6); uniforms.uPixel.value.set(1 / Math.round(width * dpr), 1 / Math.round(height * dpr));
+    camera.aspect = width / height; camera.updateProjectionMatrix();
   }
-  let scale = 1;
+  let scale = 1, lamp = null;
 
   function moveCamera(dt) {
     const c = cam;
@@ -102,16 +111,18 @@ export function createView(canvas, h) {
     F.set(Math.cos(c.lat) * Math.sin(c.lon), Math.sin(c.lat), Math.cos(c.lat) * Math.cos(c.lon));
     E.set(Math.cos(c.lon), 0, -Math.sin(c.lon)); Nn.crossVectors(F, E);
     R.copy(E).multiplyScalar(Math.cos(c.roll)).addScaledVector(Nn, Math.sin(c.roll)); U.copy(Nn).multiplyScalar(Math.cos(c.roll)).addScaledVector(E, -Math.sin(c.roll));
-    const far = portrait ? (4.95 * height) / width / 1.18 : 6.15, dist = Math.exp(mix(Math.log(far), Math.log(0.62), c.zoom)), pitch = 1.02 * ease(clamp((c.zoom - 0.25) / 0.75, 0, 1));
+    const far = portrait ? (4.95 * height) / width / 1.04 : 6.5, dist = Math.exp(mix(Math.log(far), Math.log(0.62), c.zoom)), pitch = 1.02 * ease(clamp((c.zoom - 0.25) / 0.75, 0, 1));
     target.copy(F).multiplyScalar(1.015 * ease(clamp(c.zoom * 1.6, 0, 1)));
     camera.position.copy(target).addScaledVector(F, Math.cos(pitch) * dist).addScaledVector(U, -Math.sin(pitch) * dist);
     camera.up.copy(U).multiplyScalar(Math.cos(pitch)).addScaledVector(F, Math.sin(pitch));
     camera.lookAt(target);
     camera.near = Math.max(0.02, dist * 0.08); camera.far = dist + 8;
-    camera.setViewOffset(width, height, 0, (portrait ? 0.02 : 0.042) * height * (1 - z), width, height); camera.updateMatrixWorld();
-    // The lamp hangs over your left shoulder; the season moves it north and south.
-    const sun = uniforms.uSun.value; sun.copy(F).multiplyScalar(0.56).addScaledVector(R, -0.62).addScaledVector(U, 0.46).normalize();
-    sun.y = mix(sun.y, Math.sin((s.decl ?? 0) * 1.3), 0.35); sun.normalize();
+    camera.setViewOffset(width, height, 0, (portrait ? 0.03 : 0.052) * height * (1 - z), width, height); camera.updateMatrixWorld();
+    // The lamp hangs over your left shoulder; the season moves it north and south. On Everdawn it hangs where it hangs.
+    const sun = uniforms.uSun.value;
+    if (s.star) sun.lerp(tmp.set(...s.star), Math.min(1, dt * 2 + (sun.lengthSq() < 0.9 || !lamp ? 1 : 0))).normalize(); else sun.copy(F).multiplyScalar(0.56).addScaledVector(R, -0.62).addScaledVector(U, 0.46).normalize();
+    if (!s.star) { sun.y = mix(sun.y, Math.sin((s.decl ?? 0) * 1.3), 0.35); sun.normalize(); }
+    lamp = s.star;
     uniforms.uFar.value = dist + 0.15; uniforms.uEye.value.copy(camera.position); uniforms.uNear.value = z;
     post.u.uNear.value = z;
   }
@@ -133,9 +144,10 @@ export function createView(canvas, h) {
     if (late >= 5 && scale > 0.6) { late = 0; scale = Math.max(0.6, scale - 0.15); resize(); }
   }
 
-  let time = 0;
+  let time = 0, odd = 0;
+  const vents = [];
   function frame(dt, alpha = 1) {
-    if (!world || world.sim !== h.sim) { build(h.sim); resize(); }
+    if (!world || world.of !== h.sim.world) { build(h.sim); resize(); }
     time += dt * (h.speed > 0 ? 1 : 0); pace(dt);
     const w = world, s = h.sim.state;
     uniforms.uTime.value = time; post.u.uTime.value = time;
@@ -143,15 +155,21 @@ export function createView(canvas, h) {
     uniforms.uHaze.value += (s.haze * 2 - uniforms.uHaze.value) * Math.min(1, dt);
     sync(dt);
     moveCamera(dt);
-    s.sites.forEach((v, i) => { w.heat[i] += ((v.on > 0 ? 1 : 0) - w.heat[i]) * Math.min(1, dt * 1.2); const d = w.ground.siteDir[i]; w.planet.sites[i].set(d[0], d[1], d[2], w.heat[i]); });
+    w.ground.seaR.value = uniforms.uSea.value;
+    s.sites.forEach((v, i) => { // a vent under Driftmead only smokes while it speaks
+      w.heat[i] += ((v.on > 0 ? 1 : 0) - w.heat[i]) * Math.min(1, dt * 1.2); const d = (w.dirs ??= s.sites.map(({ c }) => [g.pos[c * 3], g.pos[c * 3 + 1], g.pos[c * 3 + 2]]))[i];
+      if (!w.ground.raft) w.planet.sites[i].set(d[0], d[1], d[2], w.heat[i]);
+      vents[i] = { dir: d, hot: w.heat[i] < 0.03 ? 0 : w.heat[i], r: w.ground.raft ? 1.02 : 1.03 + w.ground.amp[i], idle: !w.ground.raft && w.ground.amp[i] > 0.02 };
+    });
     const rose = w.ground.updateCones(dt); if (rose.length) { w.planet.refresh(); for (const i of rose) w.flora.lift(w.ground.siteDir[i]); }
-    w.clouds.update(dt, uniforms.uNear.value, w.heat);
+    w.clouds.update(dt, uniforms.uNear.value, vents);
     w.beasts.update(dt * (h.speed > 0 ? 1 : 0), time, alpha, w.heat);
-    w.flora.update(camera, uniforms.uSun.value, uniforms.uNear.value);
+    w.flora.update(camera, uniforms.uSun.value, uniforms.uNear.value, cellA.image.data, w.turf, uniforms.uSea.value);
+    tmp.copy(uniforms.uSun.value).transformDirection(camera.matrixWorldInverse); w.sky.u.uStar.value.copy(tmp);
     w.sky.u.uAspect.value.copy(post.u.uAspect.value); w.sky.u.uTurn.value = cam.lon; w.sky.u.uPitch.value = cam.lat * (1 - uniforms.uNear.value);
     w.sky.u.uWarm.value += (clamp((s.stat.temperature ?? 14) / 24, 0, 1) - w.sky.u.uWarm.value) * dt * 0.2;
     w.sky.paint(renderer, width / height);
-    castShadows();
+    if (odd++ % 2 === 0) castShadows(); // the lamp hardly moves in one frame
     renderer.setRenderTarget(post.main); renderer.clear(); renderer.render(w.scene, camera);
     post.run();
   }
@@ -185,12 +203,22 @@ export function createView(canvas, h) {
       const q = [1.42, 1.06, -1.06, -1.42].map((y) => dot2(0, y, 0)), x = (q[0].x + q[3].x) / 2, y = (q[0].y + q[3].y) / 2, c = Math.cos(by), s = Math.sin(by);
       return q.map((p) => ({ ...p, x: x + (p.x - x) * c - (p.y - y) * s, y: y + (p.x - x) * s + (p.y - y) * c }));
     },
-    touched(id, cell, l) { if (id === 'comet') world.beasts.fall(cell); else world.beasts.scatterMotes(cell, id, l); },
-    moment(e) { if (e.type === 'eruption') world.beasts.scatterMotes(e.c, 'wake'); },
+    touched(id, cell, l) {
+      const b = world.beasts; if (id === 'comet') return b.fall(cell);
+      b.scatterMotes(cell, id, l); if (id === 'herd') b.letDown(cell);
+      const wave = { sow: [[0.5, 0.45, 0.3], 0.19, 1.6], acorn: [[0.25, 0.4, 0.12], 0.18, 1.6], herd: [[0.4, 0.36, 0.2], 0.2, 1.4], whale: [[0.4, 0.6, 0.65], 0.2, 1.8], moth: [[0.7, 0.55, 0.25], 0.16, 1.6] }[id]; if (wave) b.pulse(cell, ...wave);
+    },
+    moment(e) {
+      const b = world.beasts;
+      if (e.type === 'eruption' || e.type === 'pumice') { b.scatterMotes(e.c, 'wake'); b.pulse(e.c, [1.3, 0.5, 0.15], 0.5, 2.2); }
+      if (e.type === 'landfall') { b.scatterMotes(e.c, 'pod'); b.pulse(e.c, [0.7, 0.7, 0.5], 0.4, 2.4); }
+    },
     turn(dx, dy, dt) { const k = (mix(1, 0.16, cam.zoom) * 2.6) / Math.min(width, height); cam.lon -= dx * k; cam.lat += dy * k; if (dt > 0) { cam.vLon = mix(cam.vLon, (-dx * k) / dt, 0.4); cam.vLat = mix(cam.vLat, (dy * k) / dt, 0.4); } cam.idle = 0; },
     zoom(d) { cam.zoomTo = clamp(cam.zoomTo + d, 0, 1); cam.idle = 0; },
     face(c) { const lon = Math.atan2(g.pos[c * 3], g.pos[c * 3 + 2]); let d = lon - cam.lon; d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI; cam.vLon = d * 1.9; cam.vLat = (g.lat[c] * 0.8 - cam.lat) * 1.9; cam.idle = 0; },
     goto(c) { cam.lon = Math.atan2(g.pos[c * 3], g.pos[c * 3 + 2]); cam.lat = clamp(g.lat[c], -1.2, 1.2); cam.vLon = cam.vLat = 0; },
+    // How light the sky is toward one side, on a world where that differs.
+    skyLight(side) { const u = world?.sky.u.uStar.value; return h.sim.state.star && u ? 0.42 + (side * 0.7 * u.x + 0.35 * u.y) * 0.85 + u.z * 0.25 : 1; },
     parts: () => ({ world, renderer, post }),
     setScale(s) { scale = s; resize(); },
   };

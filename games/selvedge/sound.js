@@ -16,7 +16,10 @@ export function createSound() {
   const play = (f) => (...a) => { if (ctx && !muted && ctx.state === 'running') f(ctx.currentTime, ...a); };
   addEventListener('pointerdown', start, { once: false, passive: true });
   return {
-    beat: play((t) => { tone(t, 118, 62, 0.13, 0.20); hiss(t, 0.05, 900, 0.8, 0.10); hiss(t + 0.012, 0.09, 260, 1, 0.12); }),
+    beat: play((t, world) => {
+      if (world === 'round') { for (let i = 0; i < 6; i++) hiss(t + i * 0.055, 0.012, 3400 + i * 130, 6, 0.05); tone(t, 210, 190, 0.05, 0.025); return; }
+      if (world === 'ikat') { hiss(t, 0.10, 1500, 0.7, 0.05); tone(t + 0.02, 330, 210, 0.06, 0.09, 'triangle'); hiss(t + 0.02, 0.04, 1900, 1.4, 0.10); return; }
+      tone(t, 118, 62, 0.13, 0.20); hiss(t, 0.05, 900, 0.8, 0.10); hiss(t + 0.012, 0.09, 260, 1, 0.12); }),
     pluck: play((t, x = 0.5) => { const f = 150 * 2 ** (Math.round(x * 14) / 7); tone(t, f, f * 0.995, 0.9, 0.13, 'triangle'); tone(t, f * 2.01, f * 2, 0.4, 0.04); hiss(t, 0.03, 3000, 1, 0.05); }),
     snip: play((t) => { for (const d of [0, 0.16, 0.34]) { hiss(t + d, 0.07, 5200, 2.5, 0.14); hiss(t + d + 0.06, 0.025, 2600, 5, 0.22); } }),
     pour: play((t) => { for (let i = 0; i < 9; i++) tone(t + i * 0.055 + Math.random() * 0.03, 260 + Math.random() * 240, 620 + Math.random() * 300, 0.07, 0.05); hiss(t, 0.5, 700, 0.7, 0.05); }),

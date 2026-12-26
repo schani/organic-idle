@@ -6,14 +6,15 @@ export const F = 128, FM = 127;                // plants: 2-cell squares
 
 export const L = {
   refill: 1 / 55,   // share of the missing water that seeps back each year
+  spring: 8,        // lakes are fed from below
   seep: 0.16,       // spread sideways each pass
-  tamReach: 6.5, palmReach: 2.9,   // how deep their roots find water
+  tamReach: 3.3, palmReach: 2.9,   // how deep their roots find water
   tamDrink: 0.06, palmDrink: 0.14,
-  climb: 3, lee: 0.8, scour: 4, // a thicket stills the sand beside it; a lone seedling is dug out
+  climb: 2.4, lee: 0.32, scour: 4, // a thicket stills the sand beside it; a lone seedling is dug out
 };
 
-export function makeLand(s, rng, off) {
-  const { H, B, T, Z, tam, palm, seen, hold, wear, cost } = s;
+export function makeLand(s, rng, off, lakes) {
+  const { H, B, T, Z, tam, palm, seen, pin, hold, wear, cost } = s;
 
   function water(r) { // one row a tick: a pass takes about a year
     const up = ((r - 1) & GM) * G, dn = ((r + 1) & GM) * G, o = r * G;
@@ -21,7 +22,7 @@ export function makeLand(s, rng, off) {
     for (let x = 0; x < G; x++) {
       const i = o + x, t = T[i];
       const lap = T[o + ((x + 1) & GM)] + T[o + ((x - 1) & GM)] + T[up + x] + T[dn + x] - 4 * t;
-      T[i] = t + refill * (Z[i] - t) + L.seep * lap;
+      T[i] = t + (lakes && Z[i] > B[r * K * N + N + x * K + 1] ? L.spring * refill : refill) * (Z[i] - t) + L.seep * lap;
     }
   }
 
@@ -32,36 +33,40 @@ export function makeLand(s, rng, off) {
       const h = (H[a] + H[b] + H[c] + H[d]) * 0.25, g = (r >> 1) * G + (x >> 1), deep = h - T[g];
       const rise = h - seen[i]; seen[i] = h;
       let q = tam[i], p = palm[i];
-      if (q > 0 || p > 0 || deep < 5) {
+      if (q > 0 || p > 0 || deep < 3) {
         const l = o + ((x - 1) & FM), e = o + ((x + 1) & FM), u = ((r - 1) & FM) * F + x, w = ((r + 1) & FM) * F + x;
         const wet = 0.4 + 0.6 * s.rain, old = off.roots ? 0 : q, reach = L.tamReach + L.climb * old; // an old bush climbs through its own mound
+        const open = 1 - pin[i]; // flying sand cuts down whatever stands alone; a thicket breaks the wind for itself
         if (deep < reach) {
-          const near = tam[l] + tam[e] + tam[u] + tam[w], fit = Math.min(1, (reach - deep) / 2.5);
-          if (q === 0 && near > 0.8 && rng.next() < 0.02 * near * wet * fit) q = 0.05;
-          q += q * (0.42 * wet * fit * (1 - q - p * 0.6) - 0.05);
+          const near = tam[l] + tam[e] + tam[u] + tam[w], fit = Math.min(1, (reach - deep) / 2);
+          if (q === 0 && near > 0.6 && rng.next() < 0.035 * near * wet * fit) q = 0.05;
+          q += q * (0.78 * wet * fit * (1 - q - p * 0.6) - 0.05 - 0.32 * open);
         } else q *= 0.8;
         if (deep < L.palmReach) {
           const near = palm[l] + palm[e] + palm[u] + palm[w];
           if (p === 0 && near > 0.6 && rng.next() < 0.015 * near) p = 0.05;
-          p += p * (0.2 * (1 - p) - 0.03);
+          p += p * (0.32 * (1 - p) - 0.03 - 0.16 * open);
         } else p *= off.burial ? 1 : 0.72;
         if (!off.burial) {
-          if (rise > 0.5 + 1.5 * old) q *= 0.55; else if (rise < -0.04) q *= Math.max(0.35, 1 + L.scour * rise);
-          if (rise > 0.3) p *= 0.6;
+          if (rise > 0.2 + 1.8 * old) q *= 0.55; else if (rise < -0.03) q *= Math.max(0.3, 1 + L.scour * rise);
+          if (rise > 0.16) p *= 0.5;
         }
-        if (deep < 5 && q === 0 && rng.next() < (deep < 2.2 ? 0.012 : 0.004) * wet) q = 0.06; // seed on the wind
+        if (deep < 3 && q === 0 && rng.next() < (deep < 1.6 ? 0.007 : 0.0012) * wet) q = 0.06; // seed on the wind
         if (deep < 1.6 && p === 0 && rng.next() < 0.00005 * wet) p = 0.06;
+        if (deep < -0.1) { q *= 0.5; p *= 0.5; } // under water
         if (q < 0.02) q = 0;
         if (p < 0.02) p = 0;
         T[g] -= (q * L.tamDrink + p * L.palmDrink) * 0.25;
         tam[i] = q; palm[i] = p; sum += q + p;
       }
       const near = tam[o + ((x - 1) & FM)] + tam[o + ((x + 1) & FM)] + tam[((r - 1) & FM) * F + x] + tam[((r + 1) & FM) * F + x];
-      const k = off.roots ? 0 : Math.min(0.96, q * 1.15 + p * 0.5 + near * L.lee);
-      if (hold[a] !== k) hold[a] = hold[b] = hold[c] = hold[d] = k;
+      const k = off.roots ? 0 : Math.fround(0.96 * Math.min(1, q * q * 1.3 + p * 1.1 + near * L.lee));
+      if (pin[i] !== k) { pin[i] = k; pinDown(i); }
     }
     s.leaves[0] += sum; if (r === FM) { s.leaves[1] = s.leaves[0]; s.leaves[0] = 0; }
   }
+
+  function pinDown(i) { const a = ((i / F) | 0) * 2 * N + (i % F) * 2; hold[a] = hold[a + 1] = hold[a + N] = hold[a + N + 1] = pin[i]; }
 
   function footing(r) { // how hard each square is to cross
     const o = r * G;
@@ -74,7 +79,7 @@ export function makeLand(s, rng, off) {
       cost[i] = (1 + 0.5 * soft + 0.9 * steep) * (1 - 0.55 * wear[i] / (wear[i] + 1.5));
     }
   }
-  return { water, plants, footing };
+  return { water, plants, footing, pinDown };
 }
 
 // Shortest way over the squares, for a caravan that knows the country.

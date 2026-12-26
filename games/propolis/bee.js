@@ -109,6 +109,7 @@ const COMMON = `
 layout(location=0) in vec3 aP;layout(location=1) in vec3 aN;layout(location=2) in vec4 aK;
 layout(location=3) in vec4 iA;layout(location=4) in vec4 iB;layout(location=5) in vec4 iC;layout(location=6) in vec4 iD;
 uniform vec2 uRes;uniform vec4 uCam;uniform float uTime,uFlat;
+// iD.w: whole part how far she is flipped over, in 63rds; fraction, whether she carries a mite
 // iA x,y,heading,size  iB gait,stride,type,fan  iC load rgb,amount  iD hue,layer,paint,mite+alarm
 const vec3 HIP[3]=vec3[3](vec3(.15,.062,-.055),vec3(.085,.08,-.065),vec3(.02,.072,-.055));
 const vec3 FOOT[3]=vec3[3](vec3(.315,.155,-.17),vec3(.10,.265,-.17),vec3(-.235,.235,-.17));
@@ -131,6 +132,9 @@ void tube(vec3 a,vec3 b,vec3 c,vec3 d,out vec3 p,out vec3 n){
   n=s*aP.y+u*aP.z;p=ce+n*aN.x;
 }
 vec3 bodyShape(vec3 p,float part){
+  if(iB.z==4.){if(part==1.){p.x=-.035+(p.x+.035)*1.08;p.yz*=.98;}if(part==3.||part==4.){p.x=.26+(p.x-.26)*1.25;p.yz*=1.34;}}
+  if(iB.z==5.){if(part==1.){p.x=(p.x+.24)*(.74+.5*iC.w);p.yz*=1.5+.9*iC.w;}else{p.x-=.16;p*=.72;}}
+  if(part==1.&&iD.w>=1.){float a=floor(iD.w)/63.*1.2,x=p.x+.035,c=cos(a),s=sin(a);p.x=-.035+x*c+p.z*s;p.z=p.z*c-x*s;}
   if(iB.z==2.&&part==1.){p.x=-.035+(p.x+.035)*1.42;p.yz*=.94;} // the queen is all abdomen
   if(iB.z==1.){if(part==1.){p.x=-.035+(p.x+.035)*.92;p.yz*=1.24;p.y*=1.08;}if(part==2.){p-=vec3(.085,0,.018);p*=1.16;p+=vec3(.085,0,.018);}if(part==4.){p.y*=.72;p.z+=.028;p*=vec3(1.02,1.35,1.25);}}
   return p;
@@ -154,8 +158,9 @@ void main(){
     float len=iB.z==1.?1.25:1.;c=b+(c-b)*len;tube(a,b,c,c+vec3(.01,0,-.01),p,n);
   }
   else if(bone==11||bone==12){vec3 a,b,c,d;legPose(bone==11?4:5,a,b,c,d);p=mix(b,c,.55)+aP*(.45+.75*iC.w)+vec3(0.,bone==11?.016:-.016,.012);n=aN;hide=iC.w<.02;}
-  else if(bone==13){p=aP;n=aN;hide=fract(iD.w)<.25;}
+  else if(bone==13){p=aP;n=aN;hide=fract(iD.w)<.25||iB.z>3.;}
   else{p=bodyShape(aP,part);n=aN;if(part==1.)p.yz*=1.+.018*sin(uTime*(3.+3.*iB.w)+iD.x*50.);}
+  if(iB.z==5.&&part==6.)hide=true;
   vB=p;vK=aK;vC=iC;vD=iD;vType=iB.z;
   vec3 w=place(p);vN=turn(n);vW=w;
   if(uFlat>.5)w.z*=.2;
@@ -182,7 +187,7 @@ vec3 toLin(vec3 c){return c*c;}
 `;
 
 export const BODY_FS = LIGHT + `
-in vec3 vN;in vec3 vB;in vec4 vK;in vec4 vC;in vec4 vD;in vec3 vW;flat in float vType;out vec4 o;uniform sampler2D uNoise;uniform float uFlat;
+in vec3 vN;in vec3 vB;in vec4 vK;in vec4 vC;in vec4 vD;in vec3 vW;flat in float vType;out vec4 o;uniform sampler2D uNoise;uniform float uFlat,uLand,uTime;
 const float SEG[7]=float[7](0.,.17,.33,.49,.65,.81,1.);
 const vec3 PAINT[6]=vec3[6](vec3(0),vec3(.95,.95,.92),vec3(.95,.72,.04),vec3(.80,.06,.05),vec3(.10,.55,.22),vec3(.08,.30,.80));
 void main(){
@@ -196,45 +201,54 @@ void main(){
   vec4 t=texture(uNoise,vB.xy*1.7+vD.x*7.);
   if(part==1.){
     float s=vK.y;int k=0;for(int i=1;i<6;i++)if(s>SEG[i])k=i;float u=(s-SEG[k])/(SEG[k+1]-SEG[k]);
-    float dark=smoothstep(.46,.60,u+.10*(t.x-.5)+(float(k)-2.)*.13*(1.4-gold)+(.42-gold*.62));
+    float dark=smoothstep(.50,.62,u+.10*(t.x-.5)+(float(k)-2.)*.11*(1.4-gold)+(.30-gold*.62));
     if(k==0)dark=mix(.85,dark,.3);if(k>=4)dark=1.;
     if(vType==2.)dark=mix(.10,.55,smoothstep(.6,.9,u))*(1.2-gold*.6);if(vType==1.)dark=mix(.72,1.,smoothstep(.2,.4,u));if(vType==3.)dark=max(dark,.86);
-    vec3 am=mix(vec3(.34,.145,.045),vec3(.70,.35,.10),gold);if(vType==2.)am=mix(vec3(.42,.13,.04),vec3(.66,.28,.07),gold);
-    alb=mix(am,vec3(.050,.028,.018),dark);
+    vec3 am=mix(vec3(.50,.20,.045),vec3(.86,.44,.10),gold);if(vType==2.)am=mix(vec3(.42,.13,.04),vec3(.66,.28,.07),gold);
+    if(uLand==1.&&vType<2.){dark=k==0?.35:1.;am=vec3(.80,.42,.10);}
+    if(uLand==2.&&vType<4.)dark=vType==2.?.35:1.;
+    if(vType==4.){dark=smoothstep(.40,.48,u)*(1.-smoothstep(.90,.96,u));am=vec3(.95,.40,.03);}
+    alb=mix(am,uLand==2.?vec3(.050,.036,.028):vec3(.070,.032,.014),dark);
     float felt=smoothstep(.0,.06,u)*smoothstep(.30,.10,u)*(k>0&&k<5?1.:0.)*(vType==2.?.12:1.);
-    alb=mix(alb,vec3(.62,.50,.34),.42*felt*(.5+.7*t.w));
+    if(uLand==1.&&vType<2.)felt=smoothstep(.10,.16,u)*smoothstep(.44,.34,u)*(k>0?1.4:0.);if(vType>3.)felt=0.;alb=mix(alb,uLand>0.?vec3(.86,.80,.68):vec3(.80,.56,.26),(uLand==2.?.10:.40)*felt*(.5+.7*t.w));
     alb*=1.-.55*smoothstep(.96,1.,u)-.35*smoothstep(.05,.0,u);
-    gloss=vType==2.?.55:.40;trans=mix(1.15,.10,dark)*(1.-.5*felt);
-  }else if(part==2.){alb=mix(vec3(.24,.16,.08),vec3(.42,.29,.14),smoothstep(.98,.5,n.z)*.7+.3*t.x);if(vType==3.)alb*=.6;gloss=.05;}
+    gloss=vType==2.?.55:.40;trans=mix(1.9,.22,dark)*(1.-.4*felt);
+  }else if(part==2.){alb=mix(vec3(.30,.17,.06),vec3(.56,.34,.12),smoothstep(.98,.5,n.z)*.7+.3*t.x);if(vType==3.)alb*=.6;gloss=.05;}
   else if(part==3.){alb=mix(vec3(.05,.035,.025),vec3(.30,.21,.11),.5*t.x+.25*smoothstep(.26,.30,vB.x));gloss=.12;}
   else if(part==4.){alb=vType==1.?vec3(.055,.035,.03):vec3(.022,.015,.014);gloss=.9;}
   else if(part==5.){float j=vK.y*3.;alb=mix(vec3(.085,.045,.022),vec3(.22,.11,.045),smoothstep(1.8,2.8,j)*.7+.25*gold);if(vType==2.)alb=mix(alb,vec3(.42,.19,.06),.65);gloss=.30;trans=.32*smoothstep(1.2,2.6,j);}
   else if(part==6.){alb=vec3(.05,.03,.02);gloss=.2;}
   else if(part==9.){alb=vC.rgb*vC.rgb*(.75+.5*t.w);trans=.10;}
   else{alb=vec3(.34,.09,.035);gloss=.8;}
+  if(vType==4.){if(part==2.)alb=vec3(.10,.035,.012);if(part==3.)alb=vec3(.92,.36,.03);if(part==5.)alb=vec3(.42,.13,.02);gloss=max(gloss,.45);}
+  if(vType==5.){alb=part==1.?mix(vec3(.050,.022,.012),vec3(.62,.20,.035),vC.w):vec3(.045,.02,.012);gloss=part==1.?.8+.8*vC.w:.4;trans=part==1.?1.4*vC.w:0.;}
   if(part==2.&&vD.z>.5){float r=length(vB.xy-vec2(.085,0.));float m=smoothstep(.062,.052,r+.008*(t.x-.5))*step(0.,vB.z);alb=mix(alb,PAINT[int(vD.z+.5)],m);gloss=mix(gloss,.6,m);}
   c=alb*(uFront*(.34*(.35+.65*nz)+1.05*dif)*(1.-.55*under)+G*(.20+.55*edge*edge));
   // amber plates let the comb light through where they are thin
-  c+=trans*alb*G*(1.35*pow(edge,1.4)+.42);
+  c+=trans*alb*G*(1.35*pow(edge,1.4)+.50);
   c+=gloss*uFront*(pow(sp,26.)*.62+pow(sp,140.)*1.6*gloss);
-  c+=G*pow(edge,4.)*.30*(part==4.?.3:1.);
+  c+=G*vec3(1.,.72,.36)*pow(edge,3.)*.55*(part==4.?.3:1.);
+  if(vD.w>=1.)c+=floor(vD.w)/63.*(part==1.?1.:.25)*(uFront*vec3(.78,.62,.38)*(.35+.9*dif)+G*.35); // the pale underside, shown for a moment
   o=vec4(c,1.);
 }`;
 
 export const HAIR_FS = LIGHT + `
-in vec3 vN;in float vT;in vec4 vD;in vec3 vW;in float vPart;in float vR;flat in float vType;out vec4 o;
+in vec3 vN;in float vT;in vec4 vD;in vec3 vW;in float vPart;in float vR;flat in float vType;out vec4 o;uniform float uLand;
 void main(){
+  if(vType==5.)discard;
   vec3 G=glowAt(vW);vec3 n=normalize(vN);float edge=1.-max(0.,n.z);
-  vec3 a=mix(vec3(.46,.28,.10),vec3(.92,.68,.33),vR*.6+.4*vT);a=mix(a,vec3(.44,.31,.18),(1.-vD.x)*.5);if(vPart>1.5)a=mix(a,vec3(.74,.63,.44),.6);
+  vec3 a=mix(vec3(.55,.30,.08),vec3(1.,.69,.27),vR*.6+.4*vT);a=mix(a,vec3(.50,.31,.13),(1.-vD.x)*.4);if(vPart>1.5)a=mix(a,vec3(.92,.70,.38),.6);
+  if(uLand==1.&&vPart<1.5)a=mix(vec3(.80,.50,.16),vec3(1.,.82,.44),vR);if(uLand==2.)a=vec3(.20,.17,.14)*(.6+.8*vR);if(vType==4.)a*=.4;
   if(vType==2.)a*=.62;if(vType==3.)a*=.35;
   float d=.42+.75*max(0.,dot(n,KEY));
-  vec3 c=a*(uFront*d*(.55+.55*vT)+G*(.24+1.25*edge*edge*(.4+.6*vT)));
+  vec3 c=a*(uFront*d*(.55+.55*vT)+G*(.30+1.9*edge*edge*(.4+.6*vT)));
   o=vec4(c,1.);
 }`;
 
 export const WING_VS = COMMON + `
 out vec2 vU;out vec3 vW;out vec3 vN;out float vHind;out float vFan;out float vHue;out float vBlur;uniform float uPass;
 void main(){
+  if(iB.z==5.){gl_Position=vec4(2.,2.,2.,1.);return;}
   int w=int(aK.w+.5);float sd=(w&1)==0?1.:-1.;bool hd=w>=2;
   float a=aK.y,b=aK.z;
   vec2 sz=hd?vec2(.36,.13):vec2(.50,.165);if(iB.z==1.)sz*=1.16;
@@ -246,7 +260,7 @@ void main(){
   vec3 p=vec3(.105,.058*sd,.108-(hd?.008:0.));if(hd)p.x-=.05;
   float ch=(b-.30)*sz.y;
   p.xy+=d*a*sz.x-e*ch*-1.*-1.;
-  p.z+=.035*a-.060*a*a+.012*sin(a*9.)*(b-.3)-(hd?.006:0.)+fan*.10*a*(beat-.5)*2.+.012*sin(b*3.14)*(1.-fan);
+  p.z+=floor(iD.w)/63.*.34*a+.035*a-.060*a*a+.012*sin(a*9.)*(b-.3)-(hd?.006:0.)+fan*.10*a*(beat-.5)*2.+.012*sin(b*3.14)*(1.-fan);
   if(sd<0.)p.z+=.007;
   vU=vec2((hd?.5:0.)+a*.498,b);vec3 n=normalize(vec3(-.08*cos(a*9.+b*4.)-.10,(.22*(b-.4)+.05*sin(a*13.))*sd,1.));vN=turn(n);
   vHind=hd?1.:0.;vFan=fan;vHue=iD.x;vec3 wp=place(p);vW=wp;gl_Position=project(wp);
@@ -260,10 +274,10 @@ void main(){
   vec3 H=normalize(KEY+vec3(0,0,1));float s=max(0.,dot(n,H));float sheen=pow(s,60.);
   float ph=dot(vU,vec2(9.,5.))+n.x*8.+vHue*6.;vec3 iri=.5+.5*cos(ph+vec3(0.,2.1,4.2));
   float gr=pow(1.-max(0.,n.z),2.);
-  vec3 c=uFront*(.10+.22*gr+1.1*sheen*mix(vec3(1.),iri,.55))+G*.07;
-  float al=.17+.35*sheen+.2*gr;
+  vec3 c=uFront*vec3(1.,.86,.62)*(.06+.16*gr+1.2*sheen*mix(vec3(1.),iri,.45))+G*.08;
+  float al=.09+.30*sheen+.14*gr;
   vec3 vc=vec3(.16,.085,.035)*(uFront*.5+G*.6);
-  c=mix(c,vc,vein*.85);al=mix(al,.72,vein);
+  c=mix(c,vc,vein*.85);al=mix(al,.55,vein);
   float bl=mix(1.,.34,vFan);
   o=vec4(c*m*bl,al*m*bl);
 }`;

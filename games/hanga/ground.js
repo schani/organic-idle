@@ -1,0 +1,162 @@
+// The ground: banks, what grows low on them, beach, lava, bamboo, and what lies about.
+import { WORLD, YEAR, CELLS, G, rise, leafFall, toward } from './sim.js';
+import { rgba, raw } from './press.js';
+import { STAMPS } from './blocks.js';
+import { leafInks, groundInks, mix, smooth, clamp01 } from './inks.js';
+import { hash } from './trees.js';
+
+const WHITE = [250, 248, 242];
+const BARE = { home: [[150, 128, 96], [196, 176, 138]], iso: [[196, 180, 146], [232, 220, 190]], kazan: [[72, 64, 68], [122, 110, 106]], take: [[104, 92, 66], [160, 146, 104]] };
+const SEA = 3;                   // where on a coast the water comes right in
+const RELIEF = { home: 0.026, iso: 0.022, kazan: 0.042, take: 0.036 };
+export const soft = (f, wx) => { const q = (((wx % WORLD) + WORLD) % WORLD) / (WORLD / CELLS) - 0.5, i = Math.floor(q), t = q - i; return f[(i + CELLS) % CELLS] * (1 - t) + f[(i + 1) % CELLS] * t; };
+const wide = (f, wx) => (soft(f, wx - 6) + 2 * soft(f, wx - 3) + 3 * soft(f, wx) + 2 * soft(f, wx + 3) + soft(f, wx + 6)) / 9;
+export const across = (L, cam, r, wx) => L.W * 0.5 + toward(cam, wx) * L.U * L.rows[r].s;
+// The bay opens wider the further off the bank.
+export const beach = (world, wx, r = 3) => (world === 'iso' ? 1 - smooth(...[[0, 1], [10, 40], [8, 30], [5, 24]][r], Math.abs(toward(SEA, wx))) : 0);
+
+export function groundY(L, land, r, wx) {
+  const a = (wx / WORLD) * Math.PI * 2, dip = beach(L.world, wx, r);
+  return L.H * (L.rows[r].y - rise(land, wx) * RELIEF[L.world] * (1 - dip) - 0.007 * Math.sin(a * (7 + r) + r * 2.1) - 0.0024 * Math.sin(a * 23 + r * 4) + dip * [0, 0.42, 0.32, 0.045][r]);
+}
+
+export function createGround(brush) {
+  const { put, stamp, beast, quad, mist, glow, limb, sx, sy, sr } = brush;
+
+  // Land across the water: a cape, or an unbroken plain when `land` is near 1.
+  function far(sc, L) {
+    const { W, H, dpr } = L, row = L.rows[0], S = L.U * row.s, D = L.D; if (D.land < 0.04) return;
+    const [gd, gl] = groundInks(sc.ph, sc.snow), a = rgba(sc.dye(mix(gd, [52, 84, 66], 0.45), 0)), b = rgba(sc.dye(mix(gl, [120, 146, 104], 0.4), 0), 0.75), cap = rgba(sc.dye(WHITE, 0, 0, 0.6), smooth(0.03, 0.4, sc.snow) * 0.7), step = W / 90; let px = 0, py = 0, pb = 0, was = 0;
+    for (let x = -step; x <= W + step; x += step) {
+      const wx = sc.cam + (x - W * 0.5) / S, h = coast(L, sc.land, wx), base = H * row.y, y = base - Math.min(1, h) * H * 0.02 - H * 0.004 * Math.sin(wx * 0.19), low = base + Math.max(0, h) ** 0.5 * H * 0.008 + smooth(0.72, 1, D.land) * H * (L.rows[1].y - row.y + 0.04);
+      if (was > 0 && h > 0) { const o = quad(); if (o < 0) return; const m = raw(3, 0.3, 0, 120); put(o, 0, px, py - 1.5, px, -1.5, a, b, cap, m); put(o, 1, x, y - 1.5, x, -1.5, a, b, cap, m); put(o, 2, px, pb, px, pb - py, a, b, cap, m); put(o, 3, x, low, x, low - y, a, b, cap, m); }
+      px = x; py = y; pb = low; was = h;
+    }
+    void dpr;
+  }
+  const coast = (L, land, wx) => { const a = (wx / WORLD) * Math.PI * 2; return L.D.land * 2.6 - 1.15 + 0.62 * Math.sin(a * 2 + land[1]) + 0.36 * Math.sin(a * 5 + land[2]) + 0.12 * Math.sin(a * 13); };
+  const farY = (L, land, wx) => { const h = coast(L, land, wx); return h < 0.12 ? null : L.H * L.rows[0].y - Math.min(1, h) * L.H * 0.02 - L.H * 0.004 * Math.sin(wx * 0.19) + L.H * 0.003; };
+
+  function bank(sc, L, r) {
+    const { W, H, dpr, world } = L, S = L.U * L.rows[r].s, turf = { kazan: [[88, 78, 74], 0.34], take: [[74, 98, 54], 0.4] }[world], step = Math.max(6 * dpr, W / 150), bottom = r < 3 && world !== 'iso' ? H * (L.rows[r + 1].y + (world === 'home' ? 0.05 : 0.075)) : H + 4, [gd, gl] = groundInks(sc.ph, sc.snow), bare = BARE[world], snow = smooth(0.03, 0.4, sc.snow), dry = sc.ph > 0.5 ? 1 : 0.5, snowInk = sc.dye(WHITE, r, 0, 0.6);
+    let pc0, pc1, pe0, pe1, pcap, py;
+    for (let x = -step; x <= W + step; x += step) {
+      const wx = sc.cam + (x - W * 0.5) / S, y = Math.min(bottom, groundY(L, sc.land, r, wx)), sand = world === 'iso' ? 1 - smooth(12, 26, Math.abs(toward(SEA, wx)) + 3 * Math.sin(wx * 0.7)) : 0;
+      const poor = Math.max(sand, sc.soil ? 1 - smooth(world === 'kazan' ? 0.12 : 0.05, world === 'kazan' ? 0.7 : 0.26, wide(sc.soil, wx)) : 0) * (1 - snow), sco = sc.scorch ? wide(sc.scorch, wx) * (1 - snow) : 0, lit = (sc.litter ? clamp01(soft(sc.litter, wx) * 0.5 - 0.1) * dry : 0) * (1 - snow) * (1 - sand), dim = sc.floor ? 1 - wide(sc.floor, wx) : 0.4;
+      let a = mix(mix(gd, bare[0], poor * 0.85), [142, 100, 56], lit * 0.62), b = mix(mix(gl, bare[1], poor * 0.85), [186, 146, 88], lit * 0.55); if (turf) { a = mix(a, turf[0], turf[1] * (1 - snow)); b = mix(b, turf[0].map((v) => v * 1.6), turf[1] * (1 - snow)); } a = mix(a, [30, 52, 44], dim * 0.4 * (1 - snow * 0.7)); b = mix(b, [70, 96, 62], dim * 0.42 * (1 - snow * 0.7));
+      const lamp = sc.lampAt(x, y, r), e0 = rgba(sc.dye(a, r, lamp * 0.5)), e1 = rgba(sc.dye(b, r, lamp * 0.5), 0.75); a = sc.dye(mix(a, [60, 50, 46], sco * 0.8), r, lamp); b = sc.dye(mix(b, [60, 50, 46], sco * 0.7), r, lamp);
+      const c0 = rgba(a), c1 = rgba(b, 0.75), cap = rgba(snowInk, snow * 0.8 * (1 - L.rows[r].haze * 0.6)), shift = sc.cam * S;
+      if (x > -step) { const o = quad(); if (o < 0) return; const m = raw(3, L.rows[r].line, 0, 255 * (1 - L.rows[r].haze)), X0 = x - step; put(o, 0, X0, py - 1.5, X0 + shift, -1.5, pc0, pc1, pcap, m); put(o, 1, x, y - 1.5, x + shift, -1.5, c0, c1, cap, m); put(o, 2, X0, bottom, X0 + shift, bottom - py, pe0, pe1, pcap, m); put(o, 3, x, bottom, x + shift, bottom - y, e0, e1, cap, m); }
+      pc0 = c0; pc1 = c1; pe0 = e0; pe1 = e1; pcap = cap; py = y;
+    }
+    if (sc.lava) flows(sc, L, r);
+    growth(sc, L, r, gd, gl, snow);
+  }
+
+  // Lava: a glowing tongue under slabs that close over it as it cools.
+  function flows(sc, L, r) {
+    const S = L.U * L.rows[r].s, cw = WORLD / CELLS, deep = (r < 3 ? L.rows[r + 1].y - L.rows[r].y : 0.095) * L.H, half = L.W * 0.5 / S + 4, i0 = Math.floor((sc.cam - half) / cw), i1 = Math.ceil((sc.cam + half) / cw), at = (i) => sc.lava[((i % CELLS) + CELLS) % CELLS], line = L.rows[r].line;
+    for (let i = i0; i <= i1; i++) {
+      if (at(i) < 0.03) continue; let j = i; while (j < i1 && at(j + 1) >= 0.03) j++;
+      const m = j - i + 1, hot = smooth(0.3, 0.95, at((i + j) >> 1)), wide = deep * (0.2 + 0.2 * Math.min(1, m / 9)), y = (wx) => groundY(L, sc.land, r, wx) + deep * 0.06 + wide, beat = 0.5 + 0.5 * Math.sin(sc.time * 0.8 + i), fire = mix([224, 62, 26], [250, 128, 44], 0.4 + 0.4 * beat), taper = (c) => Math.sqrt(clamp01((c - i + 0.6) / 2.4) * clamp01((j - c + 0.6) / 2.4));
+      if (hot > 0.05) glow(L.W * 0.5 + ((i + j + 1) / 2 * cw - sc.cam) * S, y((i + j) / 2 * cw), m * cw * S * 0.6 + S * 4, deep * 1.2, [255, 96, 36], (0.1 + 0.35 * sc.inks.night) * hot);
+      for (let from = i; from <= j; from += 40) { const to = Math.min(j, from + 40), n = Math.max(3, Math.min(60, to - from + 2)); for (let z = 0; z < n; z++) { const c = from - 0.3 + (to - from + 0.6) * z / (n - 1), wx = (c + 0.5) * cw; sx[z] = L.W * 0.5 + (wx - sc.cam) * S; sy[z] = y(wx); sr[z] = Math.max(0.6, wide * taper(c) * (0.92 + 0.12 * Math.sin(wx * 0.8))); } limb(n, 3, rgba(mix(sc.dye([66, 56, 60], r), fire, hot)), rgba(mix(sc.dye([104, 92, 92], r), [255, 190, 84], hot), 0.2), 0, raw(2, line * (1 - hot * 0.7), 0, 1), S); }
+      const slab = rgba(mix(sc.dye([44, 38, 44], r), [70, 26, 28], hot * 0.6)), top = rgba(mix(sc.dye([104, 92, 94], r), [150, 62, 48], hot * 0.6), 0.6);
+      for (let row = 0; row < 4; row++) for (let c = i; c <= j; c++) for (let k = 0; k < 2; k++) { const q = c * 29 + row * 7 + k * 3 + r * 101, h = hash(q), h2 = hash(q + 1), t = taper(c); if (h2 > 1.05 - 0.55 * hot) continue; const wx = (c + (k + h) / 2) * cw, s = wide * (0.22 + 0.16 * h2) * t * (1.25 - 0.25 * hot); stamp(0, STAMPS.stone[(q & 3)], L.W * 0.5 + (wx - sc.cam) * S, y(wx) + wide * t * (-0.62 + 0.42 * row + 0.15 * h) - s * 0.5, (h > 0.5 ? s : -s) * 1.7, s, 0, slab, top, 0, raw(0, line, 0, 0)); }
+      i = j;
+    }
+  }
+
+  // What grows low depends on how much light the crowns let down.
+  function growth(sc, L, r, gd, gl, snow) {
+    const { W, H, dpr, world } = L, S = L.U * L.rows[r].s, every = r === 3 ? 2 : 2.5, half = W * 0.5 / S + 3, i0 = Math.floor((sc.cam - half) / every), i1 = Math.ceil((sc.cam + half) / every), N = Math.round(WORLD / every), dry = sc.ph > 0.55 || sc.ph < 0.04, cap = sc.snow > 0.05 ? sc.cap(r) : 0, line = L.rows[r].line * 0.85, deep = (r < 3 ? L.rows[r + 1].y - L.rows[r].y : 0.095) * H;
+    for (let layer = 0; layer < (r === 1 ? 2 : 3); layer++) for (let i = i0; i <= i1; i++) {
+      const k = ((i % N) + N) % N + (r - 1) * 1000 + layer * 5000, h1 = hash(k), h2 = hash(k + 77), h3 = hash(k + 9), wx = i * every + (h1 - 0.5) * every, x = W * 0.5 + (wx - sc.cam) * S;
+      if (beach(world, wx, r) > 0.35 || (sc.lava && soft(sc.lava, wx) > 0.02)) continue;
+      const shade = sc.floor ? 1 - soft(sc.floor, wx) : 0.4, rich = sc.soil ? clamp01(soft(sc.soil, wx) * 2.2) : 1, lush = ((sc.grass ? soft(sc.grass, wx) * 2.4 : 0.8) + shade * 0.8 + (layer === 2 ? 0.3 : 0)) * (1 - (sc.scorch ? soft(sc.scorch, wx) : 0)) * rich;
+      let type = h1 < (world === 'kazan' ? 0.3 : 0.07) ? 'stone' : shade > 0.5 + 0.3 * (h2 - 0.5) ? (h1 < 0.38 ? 'fern' : h1 < 0.66 ? 'sasa' : h1 < 0.8 ? 'bush' : h1 < 0.87 ? 'sprig' : h1 < 0.92 ? 'shroom' : 'fern') : h1 < 0.5 ? 'grass' : h1 < 0.62 ? 'bush' : h1 < 0.7 ? 'fern' : h1 < 0.86 ? (sc.ph > 0.42 || sc.ph < 0.05 ? 'reed' : 'grass') : h1 < 0.93 ? 'sasa' : 'grass';
+      if (type === 'shroom' && !(sc.ph > 0.4 && sc.ph < 0.75)) type = 'fern'; if (type !== 'stone' && h2 > lush + 0.1) continue; if (sc.snow > 0.5 && (type === 'grass' || type === 'fern' || type === 'shroom')) continue;
+      const down = deep * (0.02 + 0.3 * layer + 0.26 * h2), y = groundY(L, sc.land, r, wx) + down + 3 * dpr, tall = { fern: 0.95, reed: 1.8, bush: 1.35, sasa: 1.1, sprig: 1.2, shroom: 0.42, stone: world === 'kazan' ? 1.1 : 0.85, grass: 0.8 }[type], s = S * tall * (0.55 + 0.7 * h3) * (1 + layer * 0.16), cells = STAMPS[type];
+      let a = mix(gd, [36, 62, 46], 0.66 - 0.06 * layer), b = mix(gl, [124, 150, 84], 0.4);
+      if (type === 'bush' || type === 'sprig' || type === 'sasa') { a = [38, 70, 48]; b = type === 'sasa' ? [150, 172, 96] : [112, 144, 82]; if (sc.ph > 0.5 && sc.ph < 0.78 && type === 'bush' && h3 > 0.5) { a = [150, 56, 38]; b = [214, 116, 66]; } } else if (type === 'shroom') { a = [168, 96, 56]; b = [226, 184, 134]; } else if (dry) { a = mix(gd, [120, 88, 48], 0.6); b = mix(gl, [206, 176, 112], 0.5); }
+      if (type === 'stone') { a = world === 'kazan' ? [52, 46, 52] : [96, 104, 100]; b = world === 'kazan' ? [116, 104, 104] : mix([172, 172, 160], [132, 152, 96], shade * 0.7); }
+      const lamp = sc.lampAt(x, y - s, r); a = sc.dye(a, r, lamp); b = sc.dye(b, r, lamp);
+      stamp(0, cells[k % cells.length], x, y - s * 0.9, h1 * 91 % 1 > 0.5 ? s : -s, s, type === 'stone' || type === 'shroom' ? 0 : sc.wind * (type === 'bush' ? 0.05 : 0.16) + 0.03 * Math.sin(sc.time * 1.4 + i), rgba(a), rgba(b, 0.6), type === 'shroom' ? rgba(sc.dye([238, 230, 212], r, lamp), 1) : cap, raw(0, line, 0, 0));
+      flowers(sc, L, r, k, wx, x, y, s, S, type, snow, h3);
+    }
+  }
+  // Flowers come in drifts: rape in spring, azalea after it, iris in early summer, bush clover in autumn.
+  function flowers(sc, L, r, k, wx, x, y, s, S, type, snow, h) {
+    const ph = sc.ph; if (snow > 0.05 || ph < 0.05 || ph > 0.66) return; const patch = hash(Math.floor(wx / 9) * 3 + r * 50); let ink = null, n = 4;
+    if (type === 'bush' && ph > 0.16 && ph < 0.34 && h > 0.35) { ink = patch > 0.5 ? [[196, 52, 74], [238, 130, 144]] : [[206, 84, 132], [244, 178, 200]]; n = 9; }
+    else if (type === 'grass' && patch > 0.45 && r > 1 && L.world !== 'kazan') ink = ph < 0.24 ? [[232, 190, 54], [248, 222, 110]] : ph < 0.42 ? [[84, 74, 150], [168, 156, 206]] : [[176, 84, 120], [226, 160, 180]];
+    if (!ink) return; const c0 = rgba(sc.dye(ink[0], r, 0, 0.3)), c1 = rgba(sc.dye(ink[1], r, 0, 0.3));
+    for (let q = 0; q < n; q++) { const h3 = hash(k * 5 + q), h4 = hash(k * 9 + q), up = type === 'bush' ? 0.35 + 1.05 * h4 * (1 - (h3 * 2 - 1) ** 2 * 0.6) : 0.55 + 0.9 * h4; beast('petal', 0, x + (h3 - 0.5) * s * 1.7, y - s * up, S * (0.3 + 0.16 * h3), h3 > 0.5, c0, c1, 0, 0.45, 0, 0, h3 * 6); }
+  }
+
+  // What has come down from a tree and not yet rotted.
+  function carpet(sc, T, L) {
+    const p = T.p, g = p.g, ph = sc.ph, r = T.row, flowers = T.form === 'sakura' || T.form === 'ume', on = 0.05 + 0.1 * g[G.flush], off = leafFall(g); if (g[G.hold] > 0.5 || p.top < 4 || sc.snow > 0.25) return;
+    const petals = flowers ? smooth(on, on + 0.05, ph) * (1 - smooth(on + 0.12, on + 0.2, ph)) : 0, leaves = smooth(off - 0.01, off + 0.08, ph) * (1 - smooth(0.88, 0.99, ph)), much = Math.max(petals, leaves); if (much < 0.03) return;
+    const [a, b] = leafInks(T.form, g[G.hue], ph, 1, petals > leaves ? 1 : 0, 0, false), S = L.U * L.rows[r].s, n = Math.min(40, p.all * 1.6) * much, id = p.id ?? 1, d0 = rgba(sc.dye(a, r)), d1 = rgba(sc.dye(b, r)), c1 = rgba(sc.dye(b, r), 0.4), deep = (r < 3 ? L.rows[r + 1].y - L.rows[r].y : 0.09) * L.H * 0.55;
+    for (let i = 0; i < n; i++) { const h1 = hash(id * 53 + i * 7), h2 = hash(id * 31 + i * 13), h3 = hash(id + i * 91), x = T.x + (p.lo - 1 + h1 * (p.hi - p.lo + 2)) * S, y = T.y + (h2 - 0.15) * deep, s = S * (0.17 + 0.13 * h3), c0 = h3 > 0.5 ? d0 : d1; if (petals > leaves) beast('petal', 0, x, y, s * 1.5, h1 > 0.5, c0, c1, 0, 0.3, 0, 0, h2 * 6); else stamp(0, STAMPS.fan[0], x, y, s, s * 0.6, h2 * 6, c0, c1, 0, raw(0, 0.5, 0, 0)); }
+  }
+
+  // Things so near that the frame crops them.
+  function foreground(sc, L) {
+    const { W, H, world } = L, S = L.U * 1.75, every = 13, half = W * 0.5 / S + 6, i0 = Math.floor((sc.cam - half) / every), i1 = Math.ceil((sc.cam + half) / every), N = Math.floor(WORLD / every), dry = sc.ph > 0.55 || sc.ph < 0.05, cap = sc.snow > 0.05 ? sc.cap(4) : 0;
+    const wood = L.D.wood > 0.5 || world === 'take';
+    for (let i = i0; i <= i1; i++) {
+      const q = ((i % N) + N) % N + 9000, h1 = hash(q); if (h1 > 0.66 || beach(world, i * every) > 0.1) continue; const x = W * 0.5 + (i * every + h1 * 9 - sc.cam) * S;
+      if (h1 < 0.26) stamp(0, STAMPS.stone[q % 4], x + S * 1.8, H * 0.99 - S * 1.1, S * 1.7, S * 1.7, 0, rgba(sc.dye([74, 82, 80], 4)), rgba(sc.dye([140, 146, 132], 4), 0.7), cap, raw(0, 1, 0, 0));
+      if (world === 'kazan' && h1 > 0.26) continue;
+      const kind = wood ? (h1 > 0.4 ? 'sasa' : 'fern') : h1 > 0.5 ? 'reed' : h1 > 0.3 ? 'grass' : 'sasa', n = 2 + (h1 * 30 | 0) % 3, brown = dry && kind !== 'sasa', a = rgba(sc.dye(brown ? [74, 58, 40] : [22, 46, 40], 4)), b = rgba(sc.dye(brown ? [176, 142, 86] : [84, 124, 80], 4), 0.6);
+      for (let j = 0; j < n; j++) { const h2 = hash(q * 7 + j), s = S * ({ reed: 2.7, grass: 1.7, sasa: 1.9, fern: 1.7 }[kind]) * (0.75 + 0.5 * h2); stamp(0, STAMPS[kind][(q + j) % STAMPS[kind].length], x + (j - n / 2) * S * 1.5 + h2 * S, H * 1.015 - s * 0.9, h2 > 0.5 ? s : -s, s, sc.wind * 0.2 + 0.035 * Math.sin(sc.time * 1.1 + i + j), a, b, cap, raw(0, 1, 0, 0)); }
+    }
+  }
+
+  const GREEN = [[[70, 104, 52], [156, 184, 96]], [[60, 100, 66], [138, 176, 116]], [[104, 122, 48], [192, 200, 100]]];
+  function bamboo(sc, L, r) {
+    if (!sc.bam) return; const { W, H, dpr } = L, S = L.U * L.rows[r].s, cw = WORLD / CELLS, half = W * 0.5 / S + 3, i0 = Math.floor((sc.cam - half) / cw), i1 = Math.ceil((sc.cam + half) / cw), line = L.rows[r].line, snow = sc.cap(r), deep = (r < 3 ? L.rows[r + 1].y - L.rows[r].y : 0.08) * H;
+    for (let layer = 0; layer < 2; layer++) for (let i = i0; i <= i1; i++) {
+      const c = ((i % CELLS) + CELLS) % CELLS, b = sc.bam[c]; if (b < 0.05) continue;
+      const clan = sc.clans?.[sc.clan[c]], id = sc.clan[c], dying = clan?.ends ? smooth(0, YEAR * 0.7, sc.t - clan.ends) : 0, [ga, gb] = GREEN[id % 3], ca = mix(ga, [150, 122, 66], dying), cb = mix(gb, [222, 196, 128], dying), lamp = sc.lampAt(across(L, sc.cam, r, (c + 0.5) * cw), H * L.rows[r].y - S * 4, r), dark = layer ? 1 : 0.76;
+      const c0 = rgba(sc.dye([ca[0] * dark, ca[1] * dark, ca[2] * dark], r, lamp)), c1 = rgba(sc.dye(cb, r, lamp), 0.35), l0 = rgba(sc.dye([ca[0] * 0.8 * dark, ca[1] * 0.82 * dark, ca[2] * 0.8 * dark], r, lamp)), l1 = rgba(sc.dye(mix(ca, cb, layer ? 0.9 : 0.5), r, lamp), 0.6);
+      for (let k = 0; k < 2; k++) {
+        const q = c * 13 + r * 997 + layer * 31 + k * 7, h1 = hash(q), h2 = hash(q + 3); if (hash(q + 5) > b * 1.3) continue;
+        const wx = (i + (k + h1) / 2) * cw, x = W * 0.5 + (wx - sc.cam) * S, y = groundY(L, sc.land, r, wx) + deep * (0.05 + 0.3 * layer + 0.2 * h2), tall = 24 * Math.sqrt(b) * (0.82 + 0.4 * h2) * S, sway = (sc.wind * 0.16 + 0.02 * Math.sin(sc.time * 0.7 + wx * 0.3) + (h1 - 0.5) * 0.16) * tall, w = S * (0.17 + 0.09 * h1) * Math.sqrt(b);
+        for (let z = 0; z < 5; z++) { const u = z / 4; sx[z] = x + sway * u * u * (1 + u * 0.4); sy[z] = y - tall * (u - 0.05 * u ** 3 * Math.abs(sway) / tall * 4); sr[z] = Math.max(0.5 * dpr, w * (1 - 0.72 * u)); }
+        limb(5, 2, c0, c1, snow, raw(2, line, 0, 4), S * 0.8);
+        const n = dying > 0.85 ? 2 : r === 1 ? 4 : 6; for (let z = 0; z < n; z++) { const u = 0.42 + 0.58 * (z + h2) / n, s = S * (1.9 + 0.9 * hash(q + z)) * (1 - 0.3 * (u - 0.4)), side = z % 2 ? 1 : -1; stamp(0, STAMPS.bamboo[(q + z) % 5], x + sway * u * u * (1 + u * 0.4) + side * s * 0.55, y - tall * u + s * 0.2, side * s, s, sc.wind * 0.15 + 0.05 * Math.sin(sc.time * 1.2 + z + q), l0, l1, snow, raw(0, line * 0.8, 0, 0)); }
+      }
+      // shoots in spring
+      if (sc.ph > 0.03 && sc.ph < 0.22 && layer && !dying && hash(c * 7 + r) < 0.4) { const wx = (i + 0.5) * cw, x = W * 0.5 + (wx - sc.cam) * S, y = groundY(L, sc.land, r, wx) + deep * 0.5, h = S * 2.6 * smooth(0.03, 0.2, sc.ph); sx[0] = x; sy[0] = y; sr[0] = S * 0.42; sx[1] = x + 1; sy[1] = y - h * 0.6; sr[1] = S * 0.3; sx[2] = x; sy[2] = y - h; sr[2] = 0.5; limb(3, 2, rgba(sc.dye([92, 66, 44], r)), rgba(sc.dye([190, 156, 98], r), 0.35), 0, raw(2, line, 0, 3), S); }
+    }
+  }
+
+  // The sea running up a beach, and what it does in a gale.
+  function surf(sc, L, r) {
+    if (L.world !== 'iso') return; const { W, H, dpr } = L, S = L.U * L.rows[r].s, mid = across(L, sc.cam, r, SEA), foam = sc.dye(WHITE, r, 0, 0.72), rough = clamp01(0.25 + Math.abs(sc.wind) * 0.5 + sc.surge), reach = S * 12;
+    if (mid < -reach * 1.6 || mid > W + reach * 1.6) return;
+    if (r === 3) {
+      const base = H * (L.rows[3].y + 0.05);
+      for (let k = 0; k < 4; k++) {
+        const u = (sc.time * 0.055 + k / 4) % 1, y = base + H * (-0.055 + 0.085 * Math.sin(u * Math.PI * 0.62) + 0.02 * sc.surge), al = Math.sin(u * Math.PI) ** 0.6;
+        for (let z = 0; z < 24; z++) { const t = z / 23 * 2 - 1; sx[z] = mid + t * reach * 1.25; sy[z] = y + H * (0.006 * Math.sin(z * 0.6 + k * 2 + sc.time * 0.2) + 0.003 * Math.sin(z * 1.25 + k)) - H * 0.03 * t * t; sr[z] = Math.max(0.6, (1 - t * t) * S * (0.11 + 0.14 * al)); }
+        limb(24, 2, rgba(foam, al * 0.95), rgba(foam, 0.3), 0, raw(2, 0, 0, 3), S);
+      }
+      return;
+    }
+    // breakers, larger as they near
+    const n = 13, y0 = L.hz + H * 0.03, y1 = H * L.rows[3].y;
+    const list = []; for (let k = 0; k < n; k++) { const h = hash(k * 31 + 5), u = (sc.time * 0.016 * (1 + rough) + h + k / n) % 1; list.push([u, h, k]); }
+    list.sort((a, b) => a[0] - b[0]);
+    for (const [u, h, k] of list) {
+      const y = y0 + (y1 - y0) * u ** 1.5, s = S * (0.8 + 3.4 * u) * (0.55 + 1.1 * rough) * (0.75 + 0.5 * h), x = mid + (hash(k * 7 + 1) * 2 - 1) * reach * (1.5 - 0.75 * u), rise = Math.min(1, u * 5) * (1 - smooth(0.9, 1, u));
+      beast('wave', 0, x, y + s * 0.12, s * (0.5 + 0.5 * rise), h > 0.5, rgba(sc.dye([26, 78, 116], 2, 0, 0.45), rise), rgba(sc.dye([110, 172, 188], 2, 0, 0.45)), rgba(foam, 1), 1);
+      mist(x - (h > 0.5 ? -1 : 1) * s * 0.1, y + s * 0.09, s * 0.85, s * 0.09, foam, 0.55 * rise, 0);
+    }
+    void dpr; void glow;
+  }
+  return { far, farY, bank, bamboo, carpet, foreground, surf };
+}

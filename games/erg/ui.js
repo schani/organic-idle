@@ -1,7 +1,9 @@
 // Hands and paper. Reads h.sim to write its documents; changes it only through h.act().
 import { TOOL, RELIC, KINDS, mark } from './marks.js';
 import { makeSound } from './sound.js';
-import { describe, locate, makePast, num, yr, heading, toward } from './describe.js';
+import { describe, locate, makePast, num, yr, toward } from './describe.js';
+import { makeLetter, makeRoad } from './papers.js';
+import { WORLDS, FARE } from './sim.js';
 
 const N = 256, YEAR = 60, PACE = [1, 5, 20], clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const el = (tag, props = {}, ...kids) => { const e = document.createElement(tag); for (const k in props) k in e ? (e[k] = props[k]) : e.setAttribute(k, props[k]); e.append(...kids); return e; };
@@ -16,6 +18,7 @@ const BEAMS = [
   { k: 'wells', a: 'Towns drink', b: 'Water seeps back', now: (v) => `Wells stand ${Math.max(0, v).toFixed(0)} m below their rest` },
   { k: 'people', a: 'Water, dates and shovels', b: 'Sand at the door', now: (v, s) => `${num(v)} people in ${s.towns.length} towns` },
   { k: 'prices', a: 'Want makes things dear', b: 'Caravans make them cheap', now: (v, s) => `Goods from away cost ${v.toFixed(1)} times their worth. ${s.caravans.length} caravans out` },
+  { k: 'fates', a: 'Sand and thirst take towns', b: 'People come back, and build', now: (v) => `${v.toFixed(0)} towns lost, founded or found again in a hundred years` },
 ];
 
 function torn(w, h, seed) { // an uneven paper edge
@@ -28,11 +31,11 @@ export function makeUI(h, view) {
   const root = document.getElementById('ui'), canvas = document.getElementById('view'), fade = document.getElementById('fade'), rig = view.rig, past = makePast(() => h.sim), phone = () => innerWidth <= 700 || innerHeight <= 520;
   const S = () => h.sim.state, edges = new ResizeObserver((l) => { for (const e of l) { const b = e.target; b.style.setProperty('--torn', torn(b.offsetWidth, b.offsetHeight, 11 + b.id.length * 997 + b.className.length)); } });
   const paper = (id, ...kids) => { const e = el('div', { id, className: 'paper' }, ...kids); edges.observe(e); return e; };
-  let still = 0, armed = null, sel = null, book = null, say = 0, seenTools = new Set(['cairn']), lastPace = 1, waterOn = false, drag = null, coinT = 0;
+  let still = 0, armed = null, sel = null, book = null, say = 0, seenTools = new Set(['cairn', 'clear']), lastPace = 1, waterOn = false, drag = null, coinT = 0;
 
   // ——— purse and charter
   const sum = el('b'), rate = el('div', { className: 'rate' }), deed = el('button', { id: 'deed' }), purse = paper('purse', el('div', { className: 'sum' }, sum, el('span', { textContent: 'silver' })), rate, el('hr'), deed);
-  deed.onclick = () => { if (h.act('charter')) { const id = S().charters.at(-1); arm(id); pulse(); } };
+  deed.onclick = () => { if (S().charters.includes('road')) return open('road'); if (h.act('charter')) { const id = S().charters.at(-1); if (id === 'road') open('road'); else arm(id); pulse(); } };
   // ——— wind, year, pace, books
   const rose = el('div'), year = el('div', { className: 'y' }), wind = el('div', { className: 'w' }), pace = el('div', { className: 'pace' }), books = el('div', { className: 'books' });
   const speeds = [0, 1, 2, 3].map((i) => { const b = el('button', { textContent: ['॥', 'I', 'II', 'III'][i], title: i ? `Pace ${i} (${i})` : 'Pause (Space)' }); b.setAttribute('aria-label', b.title); b.onclick = () => setPace(i); pace.append(b); return b; });
@@ -60,8 +63,8 @@ export function makeUI(h, view) {
 
   function drawPurse() {
     const s = S(), next = h.sim.actions().find((a) => a.id === 'charter'); sum.textContent = num(Math.floor(s.silver)); put(rate, income.length > 1 ? `about ${num(gain())} a year` : h.sim.state.score < 30 ? 'the ledger opens' : 'counting');
-    if (!next) { put(deed, '<span class="t">All charters sealed</span><span class="n">What is left is to look after it.</span>'); deed.disabled = true; deed.classList.remove('ready'); return; }
-    put(deed, `<span class="t">${next.label.replace('Charter: ', 'Charter of the ').replace('the Guest-right', 'Guest-right').replace('the Tamarisk', 'Tamarisk')}</span><span class="n">${next.note.replace(/^[^.]*\. /, '')}</span><span class="bar"><span style="width:${(clamp(s.silver / next.cost, 0, 1) * 100).toFixed(0)}%"></span></span><span class="cost"><span>${next.ready ? 'Ready for the seal' : 'Sealed for'}</span><span>${next.ready ? '' : num(next.cost)}</span></span><span class="wax">Seal</span>`);
+    if (!next) { const on = s.silver >= FARE; put(deed, `<span class="t">The Long Road</span><span class="n">A caravan to another desert. It can carry one thing.</span><span class="bar"><span style="width:${(clamp(s.silver / FARE, 0, 1) * 100).toFixed(0)}%"></span></span><span class="cost"><span>${on ? 'Camels are waiting' : 'Leaves for'}</span><span>${on ? '' : num(FARE)}</span></span><span class="wax">Send</span>`); deed.disabled = false; deed.classList.toggle('ready', on); return; }
+    put(deed, `<span class="t">${next.label.replace('Charter: ', '')}</span><span class="n">${next.note}</span><span class="bar"><span style="width:${(clamp(s.silver / next.cost, 0, 1) * 100).toFixed(0)}%"></span></span><span class="cost"><span>${next.ready ? 'Ready for the seal' : 'Sealed for'}</span><span>${next.ready ? '' : num(next.cost)}</span></span><span class="wax">Seal</span>`);
     deed.disabled = !next.ready; deed.classList.toggle('ready', next.ready);
   }
   const income = []; const gain = () => { const a = income[0], b = income.at(-1); return b.t > a.t ? ((b.v - a.v) / (b.t - a.t)) * YEAR : 0; };
@@ -71,9 +74,9 @@ export function makeUI(h, view) {
     for (const a of h.sim.actions()) {
       if (a.id === 'charter') continue; let b = buttons.get(a.id);
       if (!b) { b = el('button', { className: 'tool', title: a.label }); b.innerHTML = mark(TOOL[a.id], 1.45) + '<span class="c"></span>'; b.setAttribute('aria-label', a.label); b.onclick = () => arm(a.id); buttons.set(a.id, b); row.append(b); requestAnimationFrame(() => { row.scrollLeft = 1e4; fitLog(); }); }
-      b.querySelector('.c').innerHTML = a.cost ? num(a.cost) : '<i>gift</i>'; b.classList.toggle('poor', !a.ready); b.classList.toggle('on', armed === a.id); if (a.cost && a.id !== 'cairn') seenTools.add(a.id); b.classList.toggle('new', !seenTools.has(a.id));
+      b.querySelector('.c').innerHTML = a.cost ? num(a.cost) : '<i>gift</i>'; b.classList.toggle('poor', !a.ready); b.classList.toggle('on', armed === a.id); if (a.cost && a.id !== 'cairn' && a.id !== 'clear') seenTools.add(a.id); b.classList.toggle('new', !seenTools.has(a.id));
     }
-    for (const [id, b] of buttons) if (id !== 'cairn' && !S().charters.includes(id)) { b.remove(); buttons.delete(id); }
+    for (const [id, b] of buttons) if (id !== 'cairn' && id !== 'clear' && !S().charters.includes(id)) { b.remove(); buttons.delete(id); }
   }
 
   function fitLog() { if (phone()) { log.style.width = log.style.marginBottom = ''; return; } const room = tools.offsetLeft - tools.offsetWidth / 2 - 44; log.style.width = `${clamp(room, 260, 330)}px`; log.style.marginBottom = room < 260 ? '94px' : ''; }
@@ -93,7 +96,7 @@ export function makeUI(h, view) {
     if (ev.length && book === 'annals') drawBook();
     if (ev.some((e) => e.type === 'relic') && book === 'cabinet') drawBook();
   }
-  function visit(e) { if (e.x === 0.5 && e.y === 0.5) return; if (phone()) open(null); rig.fly({ x: e.x * N, z: e.y * N, dist: 22, tilt: 0.42 }, 3); view.mark.set(e.x * N, e.y * N, 3); }
+  function visit(e) { if (e.x === 0.5 && e.y === 0.5) return; if (phone()) open(null); view.visit(e.x * N, e.y * N, 22); view.mark.set(e.x * N, e.y * N, 3); }
 
   // ——— books
   let shown = null;
@@ -119,10 +122,17 @@ export function makeUI(h, view) {
       }
       body.append(el('div', { className: 'foot', innerHTML: 'The heavier pan is winning just now; the faint line is how it has gone. <span class="keys">Drag to turn, scroll to come near, double-click to go there, right-drag or arrows to travel. Space, 1, 2, 3 keep time. H hides the papers, W shows the water, M mutes, V lets the eye wander.</span>' }));
       sheet.replaceChildren(...head('Reckoning', 'What leans on what.'), body);
-    }
+    } else if (book === 'road') { road.draw(); return sheet.replaceChildren(...head('The Long Road', `${WORLDS[s.world].title}, ${yr(s.t)}`), road.body); }
     body.scrollTop = old;
   }
   const memory = []; let mem = -1e9;
+
+  const road = makeRoad(h, () => open(null)), letter = makeLetter(h, view, paper, { arm, armed: () => armed, tell, select: (q) => select(q) }); root.insertBefore(letter.box, sheet);
+  function arrived() { // another desert
+    const s = S(); world = s.world; first = false; select(null); past.clear(); income.length = memory.length = trail.length = 0; mem = -1e9; for (const e of names.values()) e.remove(); names.clear(); while (lines.length) lines.shift().remove();
+    const w = WORLDS[world], e = el('div', { id: 'arrival' }); e.innerHTML = `<div><h1>${w.title}</h1><p>${w.desc}</p></div>`; root.append(e); fade.style.transition = 'none'; fade.style.background = '#d6b286'; fade.style.opacity = 1; requestAnimationFrame(() => requestAnimationFrame(() => { fade.style.transition = 'opacity 3.5s ease-in-out'; fade.style.opacity = 0; e.classList.add('on'); })); setTimeout(() => { e.classList.remove('on'); setTimeout(() => e.remove(), 1600); }, 7000);
+  }
+  let world = null, first = true;
 
   // ——— tapping things
   const where = (kind, o) => {
@@ -162,7 +172,7 @@ export function makeUI(h, view) {
 
   // ——— hands
   const fingers = new Map(); let moved = 0, downAt = 0, pinch = 0, mid = null;
-  const at = (e) => rig.pick(e.clientX / innerWidth, e.clientY / innerHeight), LINE = { tamarisk: 26, wall: 18, qanat: 60, wind: 40 };
+  const at = (e) => rig.pick(e.clientX / innerWidth, e.clientY / innerHeight), LINE = { clear: 14, tamarisk: 26, wall: 18, qanat: 60, wind: 40 };
   canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture?.(e.pointerId); fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); rig.held = true; wake(); if (fingers.size === 1) { moved = 0; downAt = performance.now(); drag = null; if (armed && LINE[armed] && e.button === 0) { const g = at(e); if (g) drag = { a: g, b: g }; } } else { drag = null; view.line.off(); moved = 99; pinch = 0; } });
   canvas.addEventListener('pointermove', (e) => {
     const f = fingers.get(e.pointerId); if (!f) { if (armed && e.pointerType === 'mouse') { const g = at(e); if (g) view.mark.set(g.x, g.z, REACH[armed] ?? 1); } return; } const dx = e.clientX - f.x, dy = e.clientY - f.y; f.x = e.clientX; f.y = e.clientY; moved += Math.abs(dx) + Math.abs(dy); const k = 1 / innerHeight; wake();
@@ -172,7 +182,7 @@ export function makeUI(h, view) {
   });
   const end = (e) => {
     const f = fingers.get(e.pointerId); fingers.delete(e.pointerId); if (fingers.size) { pinch = 0; return; } rig.release(); if (!f || e.type === 'pointercancel') { drag = null; view.line.off(); return; }
-    if (drag) { const a = drag.a, g = at(e) ?? drag.b, s = S(); let b = g; view.line.off(); drag = null; if (Math.hypot(toward(a.x, b.x), toward(a.z, b.z)) < 1.5 && armed !== 'qanat') { const w = armed === 'wind' ? [s.cos, s.sin] : [-s.sin, s.cos]; const l = armed === 'wall' ? 5 : 7; if (armed !== 'wind') return use({ x: a.x - w[0] * l, z: a.z - w[1] * l }, { x: a.x + w[0] * l, z: a.z + w[1] * l }); b = { x: a.x + w[0] * 9, z: a.z + w[1] * 9 }; } return use(a, b); }
+    if (drag) { const a = drag.a, g = at(e) ?? drag.b, s = S(); let b = g; view.line.off(); drag = null; if (Math.hypot(toward(a.x, b.x), toward(a.z, b.z)) < 1.5 && armed !== 'qanat') { const w = armed === 'wind' ? [s.cos, s.sin] : [-s.sin, s.cos]; const l = armed === 'wall' || armed === 'clear' ? 5 : 7; if (armed !== 'wind') return use({ x: a.x - w[0] * l, z: a.z - w[1] * l }, { x: a.x + w[0] * l, z: a.z + w[1] * l }); b = { x: a.x + w[0] * 9, z: a.z + w[1] * 9 }; } return use(a, b); }
     if (moved > 7 || performance.now() - downAt > 600 || e.button) return;
     if (!title.gone) return dismiss();
     if (armed) { const g = at(e); if (g) use(g, g); return; }
@@ -186,9 +196,9 @@ export function makeUI(h, view) {
     const id = armed, ok = h.act(id, { x: a.x / N, y: a.z / N, x2: b.x / N, y2: b.z / N }), now = h.sim.actions().find((q) => q.id === id);
     if (!ok) return tell(!now.ready ? (S().silver < now.cost ? `That costs ${num(now.cost)} silver.` : 'Enough of those for now.') : NO[id] ?? NO.any, 1e9);
     view.mark.ping((a.x + a.x + toward(a.x, b.x)) / 2, (a.z + a.z + toward(a.z, b.z)) / 2, LINE[id] ? 4 : REACH[id] ?? 2); drawPurse();
-    if (!h.sim.actions().find((q) => q.id === id)?.ready || !['tamarisk', 'cairn', 'wall'].includes(id)) { arm(id); tell(DONE[id], 5); } else { drawTools(); tell(DONE[id], 1e9); }
+    if (!h.sim.actions().find((q) => q.id === id)?.ready || !['tamarisk', 'cairn', 'wall', 'clear'].includes(id)) { arm(id); tell(DONE[id], 5); } else { drawTools(); tell(DONE[id], 1e9); }
   }
-  const DONE = { cairn: 'Caravans will bend towards it.', tamarisk: 'It will take a few years to root.', well: 'Four years of digging. Then someone will come.', dig: 'They set out in the morning.', wall: 'The next dune will meet it.', nomads: 'Smoke, and goats.', inn: 'The gate is open.', qanat: 'The water starts walking.', fair: 'Word goes out along the roads.', rain: 'Somewhere else goes without.', wind: 'The wind turns its head.' };
+  const DONE = { clear: 'They will carry it a hundred paces off.', cairn: 'Caravans will bend towards it.', tamarisk: 'It will take a few years to root.', well: 'Four years of digging. Then someone will come.', dig: 'They set out in the morning.', wall: 'The next dune will meet it.', nomads: 'Smoke, and goats.', inn: 'The gate is open.', qanat: 'The water starts walking.', fair: 'Word goes out along the roads.', rain: 'Somewhere else goes without.', wind: 'The wind turns its head.' };
 
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return; const k = e.key.toLowerCase(), step = 0.045; wake();
@@ -205,7 +215,7 @@ export function makeUI(h, view) {
   function drawLabels() {
     const s = S(), far = view.eye.dist, want = new Set(), W = innerWidth, H = innerHeight, show = far > 15 || armed, taken = [[0, 0, purse.offsetWidth + 24, purse.offsetHeight + 24], [W - corner.offsetWidth - 30, 0, W, corner.offsetHeight + 24]];
     const one = (key, x, y, z, text, lost, kind, id) => { const p = rig.project(x, y, z); if (!p.seen || !show) return; let e = names.get(key); const X = p.x * W, Y = p.y * H - 14, hw = (e?.w ?? 110) / 2 - 4; if (taken.some((q) => X + hw > q[0] && X - hw < q[2] && Y + 9 > q[1] && Y - 9 < q[3])) return; taken.push([X - hw, Y - 9, X + hw, Y + 9]); want.add(key); if (!e) { e = el('button', { className: 'label' + (lost ? ' lost' : '') }); e.onclick = () => { if (armed) { const o = locate(S(), { kind, id }); if (o) use({ x: o.x, z: o.y }, { x: o.x, z: o.y }); } else select({ kind, id }); }; labels.append(e); names.set(key, e); e.style.opacity = 0; } put(e, text); e.w ??= e.offsetWidth; e.style.transform = `translate(${(p.x * W - e.w / 2).toFixed(1)}px,${(p.y * H - 30).toFixed(1)}px)`; e.style.opacity = clamp(1.25 - p.d / Math.max(150, far * 1.7), 0, 1) * (lost ? 0.75 : 1); };
-    const c = view.cam.position, dist = (t) => Math.hypot(toward(c.x, t.x), toward(c.z, t.y)); for (const t of s.towns.slice().sort((a, b) => dist(a) - dist(b))) one('t' + t.id, t.x + 0.5, t.floor + 2.4, t.y + 0.5, t.name + (t.fair > s.t ? '<small>fair</small>' : ''), false, 'town', t.id);
+    const c = view.cam.position, dist = (t) => Math.hypot(toward(c.x, t.x), toward(c.z, t.y)); for (const t of s.towns.slice().sort((a, b) => dist(a) - dist(b))) one('t' + t.id, t.x + 0.5, t.floor + 2.4, t.y + 0.5, t.name + (s.ask?.town === t.id ? '<small class="asks">asks for help</small>' : t.ill > 0 ? '<small>fever</small>' : t.fair > s.t ? '<small>fair</small>' : ''), false, 'town', t.id);
     if (far > 45 || armed === 'dig') for (const r of s.ruins) if (r.kind === 'town' && r.relics.length) one('r' + r.id, r.x + 0.5, view.land.height(r.x, r.y) + 0.6, r.y + 0.5, `${r.name} †`, true, 'ruin', r.id);
     for (const [k, e] of names) if (!want.has(k)) { e.style.opacity = 0; e.idle = (e.idle ?? 0) + 1; if (e.idle > 40) { e.remove(); names.delete(k); } } else e.idle = 0;
   }
@@ -222,20 +232,21 @@ export function makeUI(h, view) {
   drawPace(); let slow = 0, begun = false, tips = 0, age = 0;
 
   return {
-    events(ev) { chronicle(ev); if (ev.some((e) => e.type === 'charter')) { drawTools(); drawPurse(); } },
+    events(ev) { chronicle(ev); view.heard(ev); if (ev.some((e) => e.type === 'charter')) { drawTools(); drawPurse(); } },
     frame(dt) {
       if (h.catchup) { const c = h.catchup, s = S(); before ??= { year: yr(s.t), towns: s.towns.map((t) => t.name), silver: s.silver, found: s.found, real: c.limit !== Infinity }; was = true; wait.style.opacity = 1; wait.textContent = `The sand moves on. ${yr(s.t)}`; return false; }
       if (was) { was = false; if (before.real) away(); before = null; }
       if (!begun) { begun = true; wait.style.opacity = 0; setTimeout(() => wait.remove(), 900); if (S().charters.length === 0 && S().score < 30 && !new URLSearchParams(location.search).has('x')) { title.style.opacity = 1; root.classList.add('titled'); } else dismiss(); }
+      if (S().world !== world) { if (first && S().world === 'home') { world = 'home'; first = false; } else arrived(); }
       age += dt; still += dt; if (age > 9) dismiss();
       const s = S(), idle = still > 24 && !armed && !sel && !book; view.busy = !!(armed || sel || book); root.classList.toggle('rest', idle); if (idle && caption.last !== (rig.showing?.say ?? '')) put(caption, rig.showing?.say ?? '');
       view.water = waterOn || armed === 'well' || armed === 'qanat' ? 1 : 0;
       if (say > 0 && (say -= dt) <= 0) hint.classList.remove('on');
-      if (say <= 0 && s.charters.length === 0 && !armed) { if (tips === 0 && age > 11) { tips = 1; tell(phone() ? 'Drag to look round, pinch to travel. Tap anything to ask about it.' : 'Drag to look round, scroll to travel. Tap anything to ask about it.', 8); } else if (tips === 1 && deed.classList.contains('ready')) { tips = 2; tell('Enough silver for the first charter. Press the seal.', 14); } }
+      if (say <= 0 && s.charters.length === 0 && !armed) { if (tips === 0 && age > 11) { tips = 1; tell(`Drag to look round, ${phone() ? 'pinch' : 'scroll'} to travel. Tap anything to ask about it.`, 8); } else if (tips === 1 && deed.classList.contains('ready')) { tips = 2; tell('Enough silver for the first charter. Press the seal.', 14); } }
       slow += dt; if (slow > 0.25) {
         slow = 0; past.note(); if (!income.length || s.t - income.at(-1).t >= YEAR || s.t < income.at(-1).t) { if (income.length && s.t < income.at(-1).t) income.length = 0; income.push({ t: s.t, v: s.score }); if (income.length > 14) income.shift(); trail.push(Math.atan2(s.sin, s.cos)); if (trail.length > 16) trail.shift(); }
         if (s.t - mem > 90) { mem = s.t; memory.push({ ...s.vitals }); if (memory.length > 160) memory.shift(); if (book === 'reckoning') drawBook(); }
-        drawPurse(); drawTools(); drawRose(); drawPace(); if (sel) writeTag(); const now = performance.now(); for (const b of lines) b.style.opacity = now - b.at > 26000 ? 0 : 1;
+        drawPurse(); letter.draw(); drawTools(); drawRose(); drawPace(); if (sel) writeTag(); const now = performance.now(); for (const b of lines) b.style.opacity = now - b.at > 26000 ? 0 : 1;
       }
       sound.frame(dt); if (sel) placeTag(dt); if (!idle) drawLabels(); coins(); return true;
     },

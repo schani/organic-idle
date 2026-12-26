@@ -2,6 +2,7 @@
 import { N, M } from './sand.js';
 import { G, GM, K, F, FM } from './land.js';
 import { placeName, thing, keepsake, GOODS } from './names.js';
+import { WORLDS, CUSTOMS } from './worlds.js';
 
 export const YEAR = 60;            // ticks
 export const NEED = [0.17, 0.35, 0.12, 0.08];     // per hundred people and year: salt, dates, cloth, copper
@@ -11,7 +12,7 @@ const STEP = 8;                    // ticks between visits to a town
 const DT = STEP / YEAR;
 export const C = {
   draw: 0.0042,       // water one person lifts in a year
-  spade: 2.6, spades: 0.009,   // sand a town can carry off: a few always dig, the rest by head
+  spade: 2.2, spades: 0.0062,   // sand a town can carry off: a few always dig, the rest by head
   bury: 2,            // sand over the floor that ends a town
   birth: 0.11,
 };
@@ -30,7 +31,7 @@ export function price(t, g) {
 }
 
 export function makePeople(s, rng, off, land, say) {
-  const { H, B, T, tam, palm, wear, wet } = s;
+  const { H, B, T, Z, tam, palm, wear, wet } = s, { custom: native, brine, lakes } = WORLDS[s.world];
   const town = (id) => s.towns.find((t) => t.id === id);
   const names = () => new Set([...s.towns, ...s.ruins].map((t) => t.name));
   const ground = (x, y) => H[cell(x, y)];
@@ -51,12 +52,13 @@ export function makePeople(s, rng, off, land, say) {
   // ——— settling
   function site(x, y) { // how good a place to live, 0 if none
     const water = rockAt(x, y, 2) - T[square(x, y)];
-    if (water > 2.4) return 0;
+    if (water > 2.4 || water < 0.15) return 0;
     const sand = sandAt(x, y, 4);
     if (sand > 0.7) return 0;
     for (const t of s.towns) if (dist(t, x, y) < 30) return 0;
     let dune = 0; for (let k = 8; k <= 20; k += 4) dune += sandAt(x - s.cos * k, y - s.sin * k, 2); // what is on its way
-    return (2.6 - water) * (1 - sand) / (1 + dune * 0.25);
+    let beach = 0; if (lakes) for (let k = 0; k < 8; k++) { const u = wrap(x + Math.cos(k * 0.785) * 14), v = wrap(y + Math.sin(k * 0.785) * 14); if (T[square(u, v)] > H[cell(u, v)]) beach++; }
+    return (2.6 - water) * (1 - sand) * (1 + 0.8 * beach) / (1 + dune * 0.25);
   }
   function seek(x, y, far) {
     let best = null, top = 0;
@@ -66,7 +68,7 @@ export function makePeople(s, rng, off, land, say) {
     }
     return best;
   }
-  function found(x, y, pop, from) {
+  function found(x, y, pop, from, own = {}) {
     const old = s.ruins.find((r) => r.kind === 'town' && dist(r, x, y) < 7 && !r.hidden);
     if (old) { x = old.x; y = old.y; }
     x = Math.round(wrap(x)) & M; y = Math.round(wrap(y)) & M;
@@ -77,25 +79,45 @@ export function makePeople(s, rng, off, land, say) {
       const v = fit[g] * MAKE[g] / NEED[g] / (0.6 + 4 * s.towns.filter((t) => t.make === g).length) * (0.8 + 0.4 * rng.next());
       if (v > top) { top = v; make = g; }
     }
+    make = own.make ?? make; s.turns++;
     const t = {
-      id: s.nextId++, name: old ? old.name : placeName(rng, names()), x, y, floor, make, pop, peak: pop, born: s.t, well: Math.max(1.5, deep + 1),
+      id: s.nextId++, name: own.name ?? (old ? old.name : placeName(rng, names(), s.world)), x, y, floor, make, pop, peak: pop, born: s.t, well: Math.max(1.5, deep + 1),
       stock: NEED.map((n) => n * pop / 100 * 12), from: ['', '', '', ''], sat: [0.7, 0.7, 0.7, 0.7], know: {}, water: 1, load: 0, ease: 0.7, out: 0, fair: 0, news: s.t,
+      customs: own.customs?.slice() ?? (rng.chance(0.4) ? [native] : []), ill: 0, spared: 0, graves: old?.graves ?? 0, ...(own.kin ? { kin: own.kin, art: own.art, vow: own.vow } : {}),
     };
     if (old) { s.ruins.splice(s.ruins.indexOf(old), 1); t.relics = old.relics; }
     s.towns.push(t);
-    if (old) say('return', `${t.name} is lived in again, ${Math.max(1, Math.round((s.t - old.lost) / YEAR))} years on.`, x, y);
-    else say('founded', `${t.name} is founded${from ? ` by people of ${from}` : ' by strangers'}, on ${GOODS[make]}.`, x, y);
+    if (own.moved) say('moved', `${t.name} is standing again, on clear ground upwind of the dune.`, x, y);
+    else if (old) say('return', `${t.name} is lived in again, ${Math.max(1, Math.round((s.t - old.lost) / YEAR))} years on.`, x, y);
+    else if (!own.quiet) say('founded', `${t.name} is founded${from ? ` by people of ${from}` : ' by strangers'}, on ${GOODS[make]}.`, x, y);
     return t;
   }
   function abandon(t, why) {
-    s.towns.splice(s.towns.indexOf(t), 1);
+    s.towns.splice(s.towns.indexOf(t), 1); s.turns++;
     const relics = t.relics ?? [];
     for (let g = 0; g < 4; g++) if (t.stock[g] > 0.3 && relics.length < 5 && rng.chance(0.7)) relics.push({ what: thing(rng, g), maker: g === t.make ? t.name : t.from[g] || t.name, good: g, lost: s.t });
     relics.push({ what: keepsake(rng), maker: t.name, good: -1, lost: s.t });
-    s.ruins.push({ id: s.nextId++, name: t.name, x: t.x, y: t.y, floor: t.floor, make: t.make, peak: t.peak, born: t.born, lost: s.t, kind: 'town', relics: relics.slice(-6), load: t.load, whole: 1, hidden: false, since: s.t, why });
-    say(why === 'sand' ? 'buried' : 'forsaken', why === 'sand' ? `${t.name} is lost to the sand.` : `The wells of ${t.name} are dry. The last families go.`, t.x, t.y);
+    s.ruins.push({ id: s.nextId++, name: t.name, x: t.x, y: t.y, floor: t.floor, make: t.make, peak: t.peak, born: t.born, lost: s.t, kind: 'town', relics: relics.slice(-6), load: t.load, whole: 1, hidden: false, since: s.t, why, graves: t.graves, ...(t.vow ? { vow: true } : {}), ...(s.ask?.town === t.id ? { asked: s.ask.help } : t.let ? { asked: 0 } : {}) });
+    say(why === 'thirst' ? 'forsaken' : why === 'sand' ? 'buried' : 'drowned', why === 'sand' ? `${t.name} is lost to the sand.` : why === 'water' ? `The lake has come up over ${t.name}. The last boats go.` : `The wells of ${t.name} are dry. The last families go.`, t.x, t.y);
     if (t.pop > 8) wander(t, t.pop);
     for (const o of s.towns) delete o.know[t.id];
+  }
+  function flit(t) { // pack the town up and carry it upwind, past the dune
+    const i = s.towns.indexOf(t), up = Math.atan2(-s.push.y, -s.push.x); let best = null, top = 0; s.towns.splice(i, 1);
+    for (let k = 0; k < 50; k++) { const a = up + rng.gauss() * 0.8, r = rng.range(12, 42), X = wrap(t.x + Math.cos(a) * r), Y = wrap(t.y + Math.sin(a) * r), v = site(X, Y) * (1 - r / 90); if (v > top) { top = v; best = { x: X, y: Y }; } }
+    if (!best || !depart({ kind: 'folk', from: t, x: t.x, y: t.y, to: best, toId: 0, n: Math.min(16, 6 + (t.pop / 14 | 0)), pop: t.pop * 0.9, home: t.id, homeName: t.name, keep: { name: t.name, make: t.make, customs: t.customs, kin: t.kin, art: t.art, vow: t.vow, moved: true } })) { s.towns.splice(i, 0, t); return false; }
+    s.turns++; for (const o of s.towns) delete o.know[t.id];
+    s.ruins.push({ id: s.nextId++, name: `Old ${t.name.replace(/^Old /, '')}`, x: t.x, y: t.y, floor: t.floor, make: t.make, peak: t.peak, born: t.born, lost: s.t, kind: 'town', relics: [...(t.relics ?? []), { what: thing(rng, t.make), maker: t.name, good: t.make, lost: s.t }].slice(-5), load: t.load, whole: 0.8, hidden: false, since: s.t, why: 'moved', graves: t.graves });
+    say('moving', `${t.name} takes up its doors and beams, and leaves its walls to the dune.`, t.x, t.y);
+    return true;
+  }
+  function learn(t, from, customs) { // ways of living go along the roads with the goods
+    for (const c of customs ?? []) if (!t.customs.includes(c) && rng.chance(0.03)) { t.customs.push(c); say('custom', `${t.name} has learned from ${from} ${CUSTOMS[c].how}.`, t.x, t.y); }
+  }
+  function sicken(t, from) {
+    if (t.ill > 0 || t.spared > s.t) return;
+    t.ill = 2.4 + rng.next(); t.shut = rng.chance(0.35);
+    say('fever', from ? `Fever has come to ${t.name} with the caravan from ${from}.` : `Fever in ${t.name}. ${t.shut ? 'The gates are shut.' : 'The caravans have already left.'}`, t.x, t.y);
   }
   function wander(t, pop) { // people on the move
     let to = seek(t.x, t.y, 45), join = null;
@@ -107,14 +129,15 @@ export function makePeople(s, rng, off, land, say) {
   // ——— town life
   function live(t) {
     const g = square(t.x, t.y), p = t.pop / 100, R = radius(t);
-    if (!off.thirst) T[g] -= t.pop * C.draw * DT;
+    const thrift = t.customs.includes('measure') ? 0.45 + 0.55 * Math.max(0, Math.min(1, 1 - (Z[g] - T[g]) / 1.4)) : 1;
+    if (!off.thirst) T[g] -= t.pop * C.draw * thrift * DT;
     const deep = t.floor - T[g];
     t.water = Math.max(0, Math.min(1, (t.well - deep) / 0.8));
-    if (t.water < 0.95 && t.well < 4.6) t.well += 0.05 * DT;
+    if (t.water < 0.95 && t.well < brine) t.well += 0.05 * DT;
     const green = gardens(t);
     t.green = green;
     for (let k = 0; k < 4; k++) {
-      let made = k === t.make ? MAKE[k] * p * t.water : 0;
+      let made = k === t.make ? MAKE[k] * p * t.water * (t.art ?? 1) : 0;
       if (k === 1) made += Math.min(green * 0.05, 0.5 * p);
       t.stock[k] += made * DT * (1 / (1 + t.stock[k] / (NEED[k] * p * 160 + 3)));
       const want = NEED[k] * p * DT, use = Math.min(want, t.stock[k]);
@@ -125,19 +148,29 @@ export function makePeople(s, rng, off, land, say) {
     t.load = load(t, R);
     let grow = C.birth * (t.ease - 0.55);
     if (!off.burial) grow -= Math.max(0, t.load - 0.3) * 0.35;
+    if (thrift < 1) grow -= C.birth * 0.12;
     t.pop += t.pop * grow * DT;
+    if (t.ill > 0) { const dead = t.pop * 0.21 * DT; t.pop -= dead; t.graves += dead; if ((t.ill -= DT) <= 0) { t.ill = 0; t.spared = s.t + 30 * YEAR; say('well', `The fever has left ${t.name}.`, t.x, t.y); } }
     if (t.pop > t.peak) t.peak = t.pop;
     if (rng.chance(0.4) && green < 14 && deep < 2.4) { // gardens
       const a = rng.range(0, 6.283), r = R + rng.range(0, 3), i = (((t.y + Math.sin(a) * r) >> 1) & FM) * F + (((t.x + Math.cos(a) * r) >> 1) & FM);
       if (palm[i] < 0.1) palm[i] = 0.12;
     }
+    if (t.customs.includes('hedge') && rng.chance(0.1)) { // tamarisk to windward
+      const l = Math.hypot(s.push.x, s.push.y) + 1e-6, c = s.push.x / l, n = s.push.y / l, d = R + rng.range(3.5, 6), w = rng.range(-8, 8), i = (((t.y - n * d + c * w) >> 1) & FM) * F + (((t.x - c * d - n * w) >> 1) & FM);
+      if (tam[i] < 0.3) tam[i] = 0.3;
+    }
+    if (t.customs.length && rng.chance(0.0005)) { const c = rng.pick(t.customs); if (s.towns.some((o) => o !== t && o.customs.includes(c))) t.customs = t.customs.filter((q) => q !== c); }
     shovel(t, R);
+    if (!off.burial && t.load > 1 && t.pop > 40 && t.customs.includes('flit') && flit(t)) return;
+    if (lakes && lapped(t) > 2) { if (t.pop > 60) { const go = t.pop * 0.7; t.pop -= go; wander(t, go); } return abandon(t, 'water'); }
     if (t.pop < 14 || (!off.burial && t.load > C.bury)) return abandon(t, t.load > 0.5 ? 'sand' : 'thirst');
     if (t.load > 0.8 && !off.burial && t.pop > 60 && s.t - (t.fled ?? -9e9) > 12 * YEAR) { t.fled = s.t; const go = t.pop * 0.6; t.pop -= go; wander(t, go); say('leaving', `Sand is over the thresholds of ${t.name}. Most of its people take to the road.`, t.x, t.y); }
     if (t.ease < 0.35 && t.pop > 90 && rng.chance(0.004)) { const go = t.pop * 0.35; t.pop -= go; wander(t, go); say('leaving', `Families are leaving ${t.name}: ${t.water < 0.5 ? 'the well is low' : t.sat[1] < 0.4 ? 'there is nothing to eat' : 'hard years'}.`, t.x, t.y); }
     if (t.pop > 200 && t.ease > 0.68 && rng.chance(0.007)) { const to = seek(t.x, t.y, 50); if (to) { t.pop -= 60; depart({ kind: 'folk', from: t, x: t.x, y: t.y, to, toId: 0, n: 8, pop: 60, home: t.id, homeName: t.name }); } }
-    if (!off.trade && t.out < 1 + t.pop / 130 && t.pop > 30 && rng.chance(s.storm > 0 ? 0.03 : 0.14)) trade(t); // nobody sets out into a storm
+    if (!off.trade && !(t.ill > 0 && t.shut) && t.out < 1 + t.pop / 130 && t.pop > 30 && rng.chance(s.storm > 0 ? 0.03 : 0.14)) trade(t); // nobody sets out into a storm
   }
+  function lapped(t) { let n = 0; for (let k = 0; k < 8; k++) if (T[square(wrap(t.x + Math.cos(k * 0.785) * 9), wrap(t.y + Math.sin(k * 0.785) * 9))] > t.floor + 0.1) n++; return n; } // sides on which the lake is at the walls
   function shovel(t, R) { // carry sand to the lee of the town
     let left = C.spade + t.pop * C.spades, moved = 0;
     const x = Math.round(t.x + s.cos * (R + 3)), y = Math.round(t.y + s.sin * (R + 3));
@@ -171,8 +204,9 @@ export function makePeople(s, rng, off, land, say) {
   function depart(c) {
     const r = s.route(square(c.x, c.y), square(c.to.x, c.to.y), s.ease);
     if (!r || r.path.length < 2) return false;
-    const from = c.from; delete c.from;
-    s.caravans.push({ id: s.nextId++, dir: 0, ...c, to: { x: c.to.x, y: c.to.y, name: c.to.name }, path: r.path, k: 0, f: 0, born: s.t, plan: s.t + 80, rest: 0 });
+    const from = c.from; delete c.from; if (from.ill > 0 && rng.chance(0.6)) c.sick = true; if (from.customs?.includes('night')) c.night = true;
+    if (c.kind === 'folk') c.customs = from.customs?.slice();
+    s.caravans.push({ id: s.nextId++, ...c, to: { x: c.to.x, y: c.to.y, name: c.to.name }, path: r.path, k: 0, f: 0, born: s.t, plan: s.t + 80, rest: 0 });
     if (c.kind === 'trade') road(from, c.to, r.path);
     return true;
   }
@@ -184,7 +218,7 @@ export function makePeople(s, rng, off, land, say) {
       if (same < 0.62) {
         const i = path.find((q) => !near2.has(q)) ?? path[path.length >> 1];
         const m = path[path.indexOf(i) + 2] ?? i;
-        if (s.t - s.saidRoad > 4 * YEAR) { s.saidRoad = s.t; say('road', `Sand has closed the road from ${a.name} to ${b.name}. The caravans find a way round.`, (m % G) * K + 2, (m / G | 0) * K + 2); }
+        if (s.t - s.saidRoad > 4 * YEAR) { s.saidRoad = s.t; say('road', `Sand has closed the road from ${a.name} to ${b.name}. The caravans find a way round.`, (m % G) * K + 2, (m / G | 0) * K + 2); self.asks.closed((m % G) * K + 2, (m / G | 0) * K + 2, a, b); }
         s.roads[key] = { path: path.slice(), at: s.t };
       }
     } else if (!old) s.roads[key] = { path: path.slice(), at: s.t };
@@ -195,7 +229,7 @@ export function makePeople(s, rng, off, land, say) {
     const a = c.path[c.k], b = c.path[c.k + 1];
     if (b === undefined) return arrive(c);
     const go = 0.3 / (0.55 + 0.45 * s.cost[b]) / ((a % G) !== (b % G) && (a / G | 0) !== (b / G | 0) ? 1.414 : 1);
-    c.f += go * (c.kind === 'folk' ? 0.4 : 0.5);
+    c.f += go * (c.kind === 'folk' ? 0.4 : c.night ? 0.66 : 0.5);
     const ax = (a % G) * K + 2, ay = (a / G | 0) * K + 2;
     const nx = wrap(ax + toward(ax, (b % G) * K + 2) * c.f), ny = wrap(ay + toward(ay, (b / G | 0) * K + 2) * c.f);
     c.x = nx; c.y = ny;
@@ -203,16 +237,17 @@ export function makePeople(s, rng, off, land, say) {
       c.f = 0; c.k++; wear[b] += 0.05 * c.n;
       if (c.k > 1) look(c);
       if (s.t > c.plan && c.path.length - c.k > 3) {
-        c.plan = s.t + 90;
+        c.plan = s.t + 140;
         const r = s.route(b, c.path[c.path.length - 1], s.ease); c.path = r.path; c.k = 0;
       }
     }
     return true;
   }
   function look(c) { // what the passing caravan notices
+    self.asks.passed(c);
     for (const r of s.ruins) {
-      if (dist(r, c.x, c.y) > 6 || r.hidden) continue;
-      if (!r.seen) { r.seen = s.t; const y = Math.round((s.t - r.lost) / YEAR); if (y >= 20) say('found', `The wind has given back ${r.name}, ${y} years under the sand.`, r.x, r.y); }
+      if (r.hidden || dist(r, c.x, c.y) > 6) continue;
+      if (!r.seen) { r.seen = s.t; const y = Math.round((s.t - r.lost) / YEAR); if (y >= 20) say('found', r.why === 'water' ? `The lake has gone down, and there is ${r.name}, ${y} years on.` : `The wind has given back ${r.name}, ${y} years under the sand.`, r.x, r.y); }
       if (r.relics.length && rng.chance(0.02)) unearth(r, `a ${c.homeName} caravan`);
     }
     for (const i of s.inns) if (dist(i, c.x, c.y) < 5 && c.kind === 'trade' && c.inn !== i.id) { c.inn = i.id; c.rest = 24; i.traffic += 1; s.silver += 1.5; s.score += 1.5; i.news ??= {}; Object.assign(i.news, c.news); c.news = { ...i.news, ...c.news }; }
@@ -222,7 +257,7 @@ export function makePeople(s, rng, off, land, say) {
     s.found++;
     const years = Math.round((s.t - x.lost) / YEAR), gem = { ...x, at: r.name, found: s.t, by, years, n: s.found };
     s.relics.push(gem); if (s.relics.length > 240) s.relics.splice(s.relics.findIndex((q) => q.years < 60) >>> 0 < 240 ? s.relics.findIndex((q) => q.years < 60) : 0, 1);
-    const worth = ours ? 25 + Math.min(200, years * 0.6) : 6; s.score += worth; s.silver += worth * 0.6;
+    const worth = ours ? (25 + Math.min(200, years * 0.6)) * (r.asked != null ? 1.5 : 1) : 6; s.score += worth; s.silver += worth * 0.6;
     say('relic', `${by[0].toUpperCase() + by.slice(1)} ${ours ? 'find' : 'finds'} ${/^[aeiou]/.test(x.what) ? 'an' : 'a'} ${x.what} from ${x.maker}, lost at ${r.name} ${years} years ago.`, r.x, r.y);
   }
 
@@ -230,7 +265,7 @@ export function makePeople(s, rng, off, land, say) {
     if (c.kind === 'folk') {
       const t = town(c.toId);
       if (t) t.pop += c.pop;
-      else if (site(c.to.x, c.to.y) > 0) found(c.to.x, c.to.y, c.pop, c.homeName);
+      else if (site(c.to.x, c.to.y) > 0) found(c.to.x, c.to.y, c.pop, c.homeName, c.keep ?? { customs: c.customs });
       else {
         const n = c.tries > 2 ? null : seek(c.x, c.y, 40);
         const r = n && s.route(square(c.x, c.y), square(n.x, n.y), s.ease);
@@ -242,6 +277,8 @@ export function makePeople(s, rng, off, land, say) {
     if (c.kind === 'dig') return dig(c);
     const t = town(c.toId), home = town(c.home);
     if (!t) { if (home && home !== t && !c.back) return turnBack(c, home); return false; }
+    if (c.sick && rng.chance(0.4)) sicken(t, c.homeName); if (t.ill > 0) c.sick = true;
+    learn(t, c.back ? c.host ?? c.homeName : c.homeName, c.back ? c.seen : home?.customs); if (!c.back) { c.seen = t.customs.slice(); c.host = t.name; }
     for (const id in c.news) if (+id !== t.id && town(+id)) t.know[id] = c.news[id];
     t.news = s.t;
     if (c.load > 0) {
@@ -283,10 +320,11 @@ export function makePeople(s, rng, off, land, say) {
 
   // ——— ruins, wanderers, inns
   function weather(r) {
-    r.load = load(r, 3);
-    const was = r.hidden; r.hidden = r.load > 0.95 || (was && r.load > 0.5);
-    if (r.hidden !== was) { if (!r.hidden) r.seen = 0; else r.since = s.t; }
+    r.load = load(r, 3); r.wade = T[square(r.x, r.y)] - r.floor;
+    const was = r.hidden; r.hidden = r.load > 0.95 || r.wade > 0.35 || (was && (r.load > 0.5 || r.wade > 0.1));
+    if (r.hidden !== was) { if (!r.hidden) { r.seen = 0; if (r.asked != null) { r.seen = s.t; say('found', `${r.name} is out of the sand again, ${Math.max(1, Math.round((s.t - r.lost) / YEAR))} years on. Send diggers before the open air has it.`, r.x, r.y); } } else r.since = s.t; }
     if (!r.hidden) r.whole -= (r.relics.length ? 1 : 2.5) * 0.25 / 260; // the open air wears it away; sand keeps it
+    if (r.vow && !r.hidden && r.load < 0.5 && s.t - r.lost > 4 * YEAR && rng.chance(0.02) && site(r.x, r.y) > 0) { const h = s.towns.filter((t) => t.pop > 120).sort((a, b) => dist(a, r.x, r.y) - dist(b, r.x, r.y))[0]; if (h) { h.pop -= 50; found(r.x, r.y, 50, '').vow = true; return; } }
     if (r.whole <= 0) s.ruins.splice(s.ruins.indexOf(r), 1);
   }
   function roam(b) { // nomads follow the green
@@ -315,9 +353,9 @@ export function makePeople(s, rng, off, land, say) {
     return true;
   }
 
-  function lose(p) { // caravans caught in the open
+  function lose(p, all) { // caravans caught in the open
     let told = 0;
-    for (const c of s.caravans) if (c.kind !== 'dig' && rng.chance(p) && !s.towns.some((w) => dist(w, c.x, c.y) < 9) && !s.inns.some((w) => dist(w, c.x, c.y) < 9)) {
+    for (const c of s.caravans) if (c.kind !== 'dig' && rng.chance(p) && (all || (!c.night && !s.towns.some((w) => dist(w, c.x, c.y) < 9) && !s.inns.some((w) => dist(w, c.x, c.y) < 9)))) {
       c.gone = true; const h = town(c.home); if (h) h.out = Math.max(0, h.out - 1);
       const relics = [{ what: 'camel bell', maker: c.homeName, good: 3, lost: s.t }]; if (c.load) relics.push({ what: thing(rng, c.good), maker: c.maker, good: c.good, lost: s.t });
       s.ruins.push({ id: s.nextId++, name: `the ${c.homeName} caravan`, x: Math.round(c.x) & M, y: Math.round(c.y) & M, floor: ground(c.x, c.y), make: 0, peak: 20, born: s.t, lost: s.t, kind: 'camp', relics, load: 0, whole: 1, hidden: false, since: s.t, seen: s.t });
@@ -326,15 +364,8 @@ export function makePeople(s, rng, off, land, say) {
     s.caravans = s.caravans.filter((c) => !c.gone);
   }
 
-  function fever() { // it travels with the caravans, so it finds the busiest years
-    const t = s.towns.slice().sort((a, b) => b.pop - a.pop)[0], met = new Set([t.id]);
-    for (let k = 0; k < 2; k++) for (const c of s.caravans) if (c.toId && (met.has(c.home) || met.has(c.toId))) { met.add(c.home); met.add(c.toId); }
-    for (const o of s.towns) if (met.has(o.id)) o.pop *= o === t ? 0.5 : 0.65;
-    say('fever', `Fever in ${t.name}. ${met.size > 2 ? 'It left with the caravans before anyone knew.' : 'The gates are shut.'}`, t.x, t.y);
-  }
-
-  return {
-    lose, price, town, found, wander, depart, seek, site, unearth, sandAt, rockAt, load, square, cell, ground, disc,
+  const self = {
+    asks: null, brine, spade: (t) => C.spade + t.pop * C.spades, lose, price, town, found, wander, depart, seek, site, unearth, sandAt, rockAt, load, square, cell, ground, disc,
     tick() {
       const t = s.t;
       for (let i = s.towns.length - 1; i >= 0; i--) { const w = s.towns[i]; if (w && (t + w.id) % STEP === 0) live(w); }
@@ -345,7 +376,7 @@ export function makePeople(s, rng, off, land, say) {
       if (s.bands.length && t % 4 === 0) s.bands = s.bands.filter(roam);
       if (t % 60 === 7) {
         if (s.storm > 0) lose(0.05);
-        if (rng.chance(0.025 * Math.pow(s.towns.reduce((n, w) => n + w.pop, 0) / 3000, 4))) fever();
+        if (rng.chance(0.032 * Math.pow(s.towns.reduce((n, w) => n + w.pop, 0) / 3000, 4))) sicken(s.towns.slice().sort((a, b) => b.pop - a.pop).find((w) => w.spared < t) ?? s.towns[0]);
         const folk = s.caravans.filter((c) => c.kind === 'folk').length;
         if (rng.chance(0.8 * Math.exp(-(s.towns.length + folk) / 10))) { const p = seek(rng.range(0, N), rng.range(0, N), 60); if (p) found(p.x, p.y, 70, ''); }
         const ids = new Set(s.towns.map((w) => w.id));
@@ -353,4 +384,5 @@ export function makePeople(s, rng, off, land, say) {
       }
     },
   };
+  return self;
 }

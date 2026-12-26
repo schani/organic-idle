@@ -1,33 +1,37 @@
 # Nocturne
 
-Frogs are heritable pulse-coupled oscillators. `sim.js` is the pond, `view.js` (with `gl`, `backdrop`, `water`, `figures`) the picture, `audio.js` the sound, `ui.js` hands and words.
+Frogs are heritable pulse-coupled oscillators. `sim.js` is the water, `view.js` the picture (`gl`, `backdrop`, `water`; `look.js` colours of hour, moon, season and voice; `paint.js` far shores; `figures.js` the ray-marched atlas), `audio.js` the sound, `ui.js` hands and words.
 
 ## What pushes against what
 
-- Listening pulls neighbours into step (`listen` > 0) or into the gaps (< 0). Exact unison fuses, near misses mask, so a common pitch pays for being common.
-- Calling together hides a frog from bats; calling alone draws them. Bats eat insects too, and starve without them.
+- Listening pulls near neighbours into step, far ones into waves or gaps. Wind and rain drown the beat; a chorus long in step grows deaf to itself.
+- Exact unison fuses, near misses mask, so a common pitch pays for being common.
+- Calling together hides a frog; calling alone draws the hunter. Each strike sends a fright outward at 7 m/s: that is the hush.
 - Calling and eggs burn fat; only insects restore it, and hungry frogs fall silent.
-- Females take the loud, clear, unusual voice near their own pitch, and wait when few are on offer.
+- Females take the loud, clear, unusual voice near their own pitch, mostly on humid nights.
 - Tadpoles share one algae bed, which pads shade. Koi eat them in open water, then leave hungry.
-- Mould follows the square of a kind's numbers, so the commonest falls. Strangers arrive most nights.
-- Warmth sets the tempo and which kinds sing tonight. Wind and rain drown the beat, and locks fall apart.
-- Heron at dawn: takes thin, exposed frogs; returns after a good morning.
+- Mould follows the square of a kind's numbers. Strangers come most nights, more to an empty water.
+- Warmth sets the tempo and which kinds sing tonight. A year is 12 nights, a moon 29.
+- Dew above what the leaves hold is halved each morning, so a night away does not buy everything. Late uses: a new water (4000), singing a leaf back (900).
+
+## Worlds
+
+One water is awake; the others wait as they were left. The paper boat (last unlock) founds a new one from a songbook leaf: its voices, pitch, rhythm and listening, sing there first. Tools, dew, book and score travel. Same law, other `LANDS` numbers.
+- Tarn: ice grows and breaks into drifting floes; aurora silences the chorus and lights it for the owl; low pitches, long reach, few callers.
+- Cave: no moon, almost no weather. Calls return after 1.9 s and pull on the beat; bats feed the pool at dawn; olms hunt under water, stones are safe.
 
 ## Reading it
 
-- Sky: the score. Height is pitch, colour is kind, hollow is masked, red hooks are bats. Within a kind, height is place in the pond, so a unison stands upright and a wave slants. Three dots by a name: mould.
-- Tap a frog: amber lines are voices he follows, blue those he answers, dashed red those that mask him.
-- Tap the hour or the bank for the balances. Dew comes from voices × kinds × clarity × form.
+- Sky: the score. Height is pitch, colour is kind, hollow is masked, hooks are strikes. A unison stands upright, a wave slants. Three dots by a name: mould.
+- Colour of throat, ring and note are the same six hues. Body shape is the voice family: peep, hum, knock, croak, pipe.
+- Tap a frog: amber lines are voices he follows, blue those he answers, dashed red those that mask him. Tap the hour for the balances.
 
-## Controls
+## Sound
 
-Tap water for a pebble (its ring restarts every beat it crosses, until they are used to it). Drag a pad. Take a tool, then tap; draw the whistle (height is pitch, width is pace). Drag sideways to look along the bank, wheel or pinch to come closer. `B` songbook, `Space`, `1 2 3` (×1, ×3, ×10), `H`, `M`, `Esc`.
+`makeFollower(eng, ear)` turns the sim into notes and knows nothing of the browser, so it renders offline. Pitch snaps to a just pentatonic (scale by moon quarter, key by season); a chord lasts 21 s and voices lean to it. With each chord another family steps forward, every fourth is for all. A drone holds the root and stops with the hush. Each world has its own room.
 
 ## Tuning
 
-- One night is 360 s; a frog lives 2.4–5 nights; a moon is 29 nights and turns the scale.
-- Pitch is continuous in the sim and snaps to a just pentatonic in `audio.js`; loudness per frog falls with the size of the chorus; 26 voices at most.
-- Slow drift in `voices` comes from kinds living long. Short weather (380 s) and frequent strangers keep it down.
+- One night is 360 s; a frog lives 2.4–5 nights at home. Times are rebased every 100 nights so 32-bit seconds stay exact; floats are saved as 15 bits.
 - `hears(i)` repeats the coupling formula of `call()`; change both.
-- Times are rebased every 100 nights so 32-bit seconds stay exact. Floats are saved as 15 bits per character.
-- The picture's fireflies are oscillators of their own; their number follows the insects.
+- `accord` is the slowest vital: it follows the genes of the leading kind. It is what fails first in a drift check.

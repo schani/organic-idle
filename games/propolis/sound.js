@@ -11,9 +11,10 @@ export function createSound() {
     const n = ac.createBufferSource(); n.buffer = buf; n.loop = true; const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 300; f.Q.value = 0.6; noiseG = ac.createGain(); noiseG.gain.value = 0; n.connect(f); f.connect(noiseG); noiseG.connect(master); n.start();
   }
   function update(sim, m) {
-    if (!ac) return; const t = ac.currentTime, s = sim.s, crowd = Math.min(1, m.bees / 600), f = 172 + 40 * Math.min(1, m.warmth / 36) + 55 * s.alarm + (s.queen < 0 ? 34 : 0);
-    oscs.forEach((o, k) => o.frequency.setTargetAtTime(f * (k % 3 === 2 ? 0.5 : 1), t, 0.8));
+    if (!ac) return; const t = ac.currentTime, s = sim.s, [pitch, loud] = { home: [1, 1], cliff: [0.78, 1.1], hollow: [1.5, 0.5] }[sim.land], crowd = Math.min(1, m.bees / 600) * loud, f = 172 + 40 * Math.min(1, m.warmth / 36) + 55 * s.alarm + (s.queen < 0 ? 34 : 0);
+    oscs.forEach((o, k) => o.frequency.setTargetAtTime(pitch * f * (k % 3 === 2 ? 0.5 : 1), t, 0.8));
     hum.gain.setTargetAtTime(0.03 + 0.11 * crowd + 0.10 * s.alarm + (s.queen < 0 ? 0.03 : 0), t, 0.7); humF.frequency.setTargetAtTime(330 + 260 * crowd + 900 * s.alarm, t, 0.6); noiseG.gain.setTargetAtTime(0.02 + 0.05 * crowd + 0.12 * Math.min(1, s.rain), t, 1);
+    if (s.wave > 40 && !muted) hiss(t, 0.7, 0.07 * Math.min(1, s.wave / 400), 2600, 0.5, 1100); // a thousand wings at once
   }
   const env = (g, t, a, d, v) => { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); };
   function tone(f, t, a, d, v, type = 'sine', to = f) { const o = ac.createOscillator(), g = ac.createGain(); o.type = type; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(to, t + a + d); env(g, t, a, d, v); o.connect(g); g.connect(master); o.start(t); o.stop(t + a + d + 0.05); }

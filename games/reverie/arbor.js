@@ -1,6 +1,7 @@
 // Shapes of cells. Everything is a strand: points, half-widths, and how late light arrives at each point.
 import { makeRng } from '../../shared/rng.js';
-import { K, N, BORN, PYRAMID, STELLATE, BASKET, FAN } from './sim.js';
+import { K, N, BORN, LARGE, PYRAMID, STELLATE, BASKET, FAN } from './sim.js';
+import { SPREAD } from './worlds.js';
 
 const TAU = Math.PI * 2, UP = -Math.PI / 2;
 export const HERO = 0, MID = 1, SMALL = 2, FAR = 3;
@@ -189,43 +190,29 @@ function axon(i, kind, tier, x, y, lean, ends, somaR, rng) {
 }
 
 // ---- who is large, who is far
-const STAGE = [   // where the eye should rest: x, y, wanted kind, reach, lean
-  [0.17, 0.80, FAN, 0.44, 0.10], [0.47, 0.90, PYRAMID, 0.66, -0.10], [0.70, 0.76, PYRAMID, 0.52, 0.16], [0.885, 0.93, FAN, 0.30, -0.28],
-  [0.33, 0.62, PYRAMID, 0.36, -0.14], [0.88, 0.50, PYRAMID, 0.38, 0.12], [0.58, 0.50, STELLATE, 0.15, 0], [0.06, 0.40, PYRAMID, 0.33, 0.22],
-  [0.42, 0.24, BASKET, 0.12, 0], [0.76, 0.27, FAN, 0.20, 0.35], [0.22, 0.30, STELLATE, 0.12, 0], [0.60, 0.97, STELLATE, 0.13, 0], [0.965, 0.72, PYRAMID, 0.30, -0.2],
-];
-export function grafted(i, x, y) { const rng = makeRng(i * 53 + 9); return { i, kind: FAN, tier: HERO, x, y, R: rng.range(0.16, 0.25), lean: UP + rng.range(-0.4, 0.4) }; }
-export function cast(sim, tall, long) {
-  const { px, py, kind } = sim.mind.A, cells = new Array(N).fill(null);
-  const kx = long / 1.6, at = (i) => (tall ? [py[i], px[i] * kx] : [px[i] * kx, py[i]]), w = tall ? 1 : long, h = tall ? long : 1;
-  const flow = (x, y) => UP + 0.16 * Math.sin(x * 2.3 + 0.6) + 0.1 * Math.cos(y * 3.1);
-  for (const [sx, sy, k, R, tilt] of STAGE) {
-    let best = -1, bd = 1e9;
-    for (let i = 0; i < BORN; i++) { if (kind[i] !== k || cells[i]) continue; const [x, y] = at(i), d = Math.hypot(x / w - sx, (y / h - sy) * 0.8); if (d < bd) { bd = d; best = i; } }
-    if (best >= 0) { const [x, y] = at(best); cells[best] = { i: best, kind: k, tier: HERO, x, y, R: R * (tall ? 0.82 : 1), lean: UP + tilt }; }
-  }
-  const rng = makeRng(4242);
-  for (let i = 0; i < N; i++) {
-    const r = rng.next(), q = rng.next(), z = rng.next();
-    if (cells[i] || px[i] < 0) continue;
-    const [x, y] = at(i);
-    if (i >= BORN) { cells[i] = grafted(i, x, y); continue; }
-    const tier = r < 0.13 ? MID : r < 0.5 ? SMALL : FAR;
-    const R = tier === MID ? (kind[i] === PYRAMID ? 0.17 : kind[i] === FAN ? 0.13 : 0.075) * (0.75 + 0.6 * q) : tier === SMALL ? (kind[i] === PYRAMID ? 0.085 : 0.042) * (0.7 + 0.6 * q) : (kind[i] === PYRAMID ? 0.1 : 0.045) * (0.7 + 0.7 * q);
-    cells[i] = { i, kind: kind[i], tier, x, y, R, lean: flow(x, y) + (z - 0.5) * 0.5 };
-  }
-  // clearings: gold thins into the lacquer behind the great crowns, and here and there of itself
-  const heroes = cells.filter((c) => c?.tier === HERO);
-  for (const c of cells) {
-    if (!c || c.tier < MID) continue;
-    let f = Math.max(0, Math.min(1, 0.5 + 0.55 * Math.sin(c.x * 4.3 + 1.7 * Math.sin(c.y * 3.7) + 0.4) * Math.sin(c.y * 5.1 + 1.3 * Math.sin(c.x * 3.1) + 2.2)));
-    for (const g of heroes) { const u = Math.hypot(c.x - g.x - Math.cos(g.lean) * g.R * 0.5, c.y - g.y - Math.sin(g.lean) * g.R * 0.5) / (g.R * 0.62); if (u < 1) f *= 0.45 + 0.55 * u * u; }
-    c.fade = c.tier === MID ? 0.62 + 0.38 * f : 0.3 + 0.7 * f;
-  }
-  return cells;
+// Bulk makes a crown great; the rest is chance that belongs to the cell.
+const chance = (i, k) => { const x = Math.sin(i * 91.7 + k * 47.3 + 3.1) * 43758.5453; return x - Math.floor(x); };
+export function cell(i, sim, tall, long) {
+  const { A, land, of } = sim.mind, { px, py, kind, bulk, since } = A;
+  if (px[i] < 0) return null;
+  const kx = long / 1.6, x = tall ? py[i] : px[i] * kx, y = tall ? px[i] * kx : py[i], k = kind[i], b = bulk[i];
+  const r = chance(i, since[i] % 97), q = chance(i, 7 + since[i] % 89), z = chance(i, 13 + since[i] % 83);
+  const lean = land.upright ? land.lean(x, y) + (z - 0.5) * 0.5 : ((a) => (tall ? Math.PI / 2 - a : a))(land.lean(px[i], py[i], of[i], z)) + (z - 0.5) * 0.4;
+  const c = { i, kind: k, x, y, lean, seed: i * 7919 + 17 + since[i] * 31, since: since[i], bulk: b };
+  if (b > LARGE) return { ...c, tier: HERO, R: SPREAD[k] * b * (tall ? 0.82 : 1) };
+  c.tier = b > 0.16 || r < (land.mids ?? 0.13) ? MID : r < 0.5 ? SMALL : FAR;
+  c.R = c.tier === MID ? Math.max((k === PYRAMID ? 0.17 : k === FAN ? 0.13 : 0.075) * (0.75 + 0.6 * q) * (land.short ?? 1), SPREAD[k] * b) : c.tier === SMALL ? (k === PYRAMID ? 0.085 : 0.042) * (0.7 + 0.6 * q) * (land.short ?? 1) : (k === PYRAMID ? 0.1 : 0.045) * (0.7 + 0.7 * q) * (land.short ?? 1);
+  return c;
+}
+// clearings: gold thins into the lacquer behind the great crowns, and here and there of itself
+export function fades(c, heroes) {
+  if (c.tier < MID) return 1;
+  let f = Math.max(0, Math.min(1, 0.5 + 0.55 * Math.sin(c.x * 4.3 + 1.7 * Math.sin(c.y * 3.7) + 0.4) * Math.sin(c.y * 5.1 + 1.3 * Math.sin(c.x * 3.1) + 2.2)));
+  for (const g of heroes) { const u = Math.hypot(c.x - g.x - Math.cos(g.lean) * g.R * 0.5, c.y - g.y - Math.sin(g.lean) * g.R * 0.5) / (g.R * 0.62); if (u < 1) f *= 0.45 + 0.55 * u * u; }
+  return c.tier === MID ? 0.62 + 0.38 * f : 0.3 + 0.7 * f;
 }
 
-export function body(c) { const rng = makeRng(c.i * 7919 + 17), d = dendrites(c.kind, c.tier, c.x, c.y, c.R, c.lean, rng); c.somaR = d.somaR; return d.strands; }
+export function body(c) { const rng = makeRng(c.seed), d = dendrites(c.kind, c.tier, c.x, c.y, c.R, c.lean, rng); c.somaR = d.somaR; return d.strands; }
 
 const REACH = [11, 7, 4, 3];
 export function wire(c, cells, sim) {
@@ -247,8 +234,24 @@ export function wire(c, cells, sim) {
 }
 
 // trees that belong to no cell: far ink behind everything
-export function inkwood(w, h) {
+export function inkwood(w, h, world) {
   const rng = makeRng(99), out = [];
+  if (world === 'octopus') {   // currents
+    for (let q = 0; q < 46; q++) {
+      const y0 = h * (q + rng.next()) / 46, x0 = rng.range(-0.1, 0.5) * w, n = 60 + rng.int(60), p = [], hw = [], s = [], ph = rng.next() * 6;
+      for (let k = 0; k < n; k++) { const f = k / (n - 1), x = x0 + f * w * 0.75; p.push(x, y0 + 0.02 * Math.sin(x * 5 + ph) + 0.035 * Math.sin(x * 2.1 + q * 0.35)); hw.push(0.0026 * Math.sin(f * Math.PI) * (0.3 + rng.next() * 0.2 + (q % 3 === 0 ? 0.7 : 0))); s.push(0); }
+      out.push({ p, h: hw, s });
+    }
+    return out;
+  }
+  if (world === 'bird') {   // reeds along the foot of the screen
+    for (let q = 0; q < 130; q++) {
+      const c = Math.floor(q / 13), x = w * ((c + 0.5) / 10 + 0.05 * Math.sin(c * 2.4)) + (rng.next() - 0.5) * 0.13, L = h * rng.range(0.08, 0.27), bend = rng.range(-0.5, 0.5), p = [], hw = [], s = [];
+      for (let k = 0; k <= 16; k++) { const f = k / 16; p.push(x + bend * L * f * f, h * 1.01 - L * f * (1 - 0.18 * Math.abs(bend) * f)); hw.push(0.0032 * (1 - f) + 0.0002); s.push(0); }
+      out.push({ p, h: hw, s });
+    }
+    return out;
+  }
   for (let q = 0; q < 26; q++) {
     const x = (q + rng.range(0.1, 0.9)) / 26 * w, y = h * rng.range(0.62, 1.08), R = rng.range(0.45, 0.95) * Math.min(1, h);
     const t = new Tree(x, y), step = 0.014;

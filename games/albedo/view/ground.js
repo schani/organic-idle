@@ -4,7 +4,7 @@ import { grid, icosphere, noise3 } from '../globe.js';
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 export function makeGround(sim) {
-  const g = grid(), N = g.n, P = g.pos, elev = sim.world.elev, sites = sim.state.sites;
+  const g = grid(), N = g.n, P = g.pos, elev = sim.world.elev, raft = sim.world.raft, sites = raft ? [] : sim.state.sites;
   const n1 = noise3(sim.state.seed + 101), n2 = noise3(sim.state.seed + 202);
   const fbm = (x, y, z, k, o) => { let s = 0, a = 1, t = 0; for (let i = 0; i < o; i++) { s += a * n1(x * k + i * 7.1, y * k, z * k); t += a; a *= 0.5; k *= 2.1; } return s / t; };
 
@@ -43,6 +43,12 @@ export function makeGround(sim) {
     for (const j of ring[c]) { const dx = P[j * 3] - x, dy = P[j * 3 + 1] - y, dz = P[j * 3 + 2] - z, w = Math.exp(-(dx * dx + dy * dy + dz * dz) * 420); s += w * elev[j]; t += w; }
     return s / t;
   };
+  // Cells are read a little to one side, so no edge follows the grid.
+  const [a1, k1, a2] = raft ? [0.05, 11, 0.02] : [0.03, 9, 0.012];
+  const weigh = (x, y, z, hint) => {
+    const wx = x + a1 * n1(x * k1, y * k1, z * k1) + a2 * n2(x * 31, y * 31, z * 31), wy = y + a1 * n1(x * k1 + 40, y * k1, z * k1) + a2 * n2(x * 31, y * 31 + 9, z * 31), wz = z + a1 * n1(x * k1, y * k1 + 40, z * k1), l = Math.hypot(wx, wy, wz);
+    return locate(wx / l, wy / l, wz / l, hint);
+  };
   const siteDir = sites.map((v) => [P[v.c * 3], P[v.c * 3 + 1], P[v.c * 3 + 2]]);
   const amp = new Float32Array(sites.length);
   const CONE = 0.2;
@@ -59,6 +65,7 @@ export function makeGround(sim) {
   };
   // Elevation to radius: shelf, beach or cliff, terraces, peaks.
   const staticR = (x, y, z, c) => {
+    if (raft) return 0.952 + 0.022 * fbm(x, y, z, 2.6, 3) + 0.008 * n2(x * 9, y * 9, z * 9);
     const e = elevAt(x, y, z, c) + 0.035 * fbm(x, y, z, 7, 3);
     if (e < 0) return 1 - 0.055 * (-e) ** 0.75;
     const m = smooth(-0.12, 0.22, n2(x * 2.6, y * 2.6, z * 2.6)); // cliff coast or beach coast
@@ -70,6 +77,16 @@ export function makeGround(sim) {
     return 1 + 0.0035 * smooth(0, 0.03, e) + lift + 0.03 * e + step + peak + 0.005 * fbm(x, y, z, 13, 2) * smooth(0.05, 0.2, e);
   };
 
+  // Floating turf: how much of it lies in each cell as shown, and how high it stands.
+  const turf = new Float32Array(raft ? N * 4 : 0), seaR = { value: 1 };
+  const turfAt = (m) => seaR.value - 0.004 + 0.021 * smooth(0.4, 0.62, m) + 0.006 * smooth(0.6, 1.05, m);
+  const surface = (x, y, z, c) => {
+    const r = staticR(x, y, z, c) + coneAt(x, y, z);
+    if (!raft) return r;
+    weigh(x, y, z, c); const m = turf[bary[0] * 4] * bary[3] + turf[bary[1] * 4] * bary[4] + turf[bary[2] * 4] * bary[5];
+    return m > 0.45 ? turfAt(m) : r;
+  };
+
   const { pos: dir, faces, n } = icosphere(7);
   const cells = new Float32Array(n * 3), weights = new Float32Array(n * 3), base = new Float32Array(n), radius = new Float32Array(n);
   const position = new Float32Array(n * 3), normal = new Float32Array(n * 3), info = new Float32Array(n * 2);
@@ -78,9 +95,7 @@ export function makeGround(sim) {
     const x = dir[i * 3], y = dir[i * 3 + 1], z = dir[i * 3 + 2];
     const c = (hint = nearest(x, y, z, hint));
     base[i] = staticR(x, y, z, c);
-    const k = 9, a = 0.03, wx = x + a * n1(x * k, y * k, z * k) + 0.012 * n2(x * 31, y * 31, z * 31), wy = y + a * n1(x * k + 40, y * k, z * k) + 0.012 * n2(x * 31, y * 31 + 9, z * 31), wz = z + a * n1(x * k, y * k + 40, z * k);
-    const l = Math.hypot(wx, wy, wz);
-    locate(wx / l, wy / l, wz / l, c);
+    weigh(x, y, z, c);
     for (let q = 0; q < 3; q++) { cells[i * 3 + q] = bary[q]; weights[i * 3 + q] = bary[q + 3]; }
   }
   const near = siteDir.map(() => []), nearFaces = siteDir.map(() => []), mark = new Int8Array(n).fill(-1);
@@ -110,8 +125,8 @@ export function makeGround(sim) {
   for (let i = 0; i < n; i++) { info[i * 2] = radius[i]; info[i * 2 + 1] = (radius[i] - blur[i]) * 160; }
 
   return {
-    n, dir, faces, cells, weights, position, normal, info, radius, locate, bary, nearest, siteDir, amp,
-    heightAt: (x, y, z, c) => staticR(x, y, z, c) + coneAt(x, y, z),
+    n, dir, faces, cells, weights, position, normal, info, radius, weigh, bary, nearest, siteDir, amp, raft, turf, turfAt, seaR,
+    heightAt: surface,
     seaRadius: () => 1 - 0.055 * Math.max(0, -sim.world.seaLevel()) ** 0.75,
     // Grow or wear down cones; returns the sites that changed enough to redraw.
     updateCones(dt) {

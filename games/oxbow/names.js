@@ -10,8 +10,11 @@ const s = (n) => (/s$/.test(n) ? `${n}’` : `${n}’s`);
 
 export const riverName = (r) => r.pick(RIVER);
 export const boatName = (r) => r.pick(BOAT);
-export const lakeName = (r) => {
-  const k = r.next(), end = r.pick(LAKE);
+const STILL = { forks: ['Pool', 'Pool', 'Tarn', 'Water', 'Kettle', 'Mere'], mouths: ['Bayou', 'Lagoon', 'Lake', 'Slough', 'Water', 'Sink'] };
+export const branchName = (r) => { const k = r.next(), end = r.pick(['Branch', 'Fork', 'Run', 'Beck', 'Thread', 'Burn']); return k < 0.4 ? `${s(r.pick(WHO))} ${end}` : k < 0.75 ? `${r.pick(HOW)} ${end}` : `${r.pick(WHAT)} ${end}`; };
+export const passName = (r) => { const k = r.next(); return k < 0.35 ? `Pass ${r.pick(WHO)}` : k < 0.65 ? `${r.pick(WHAT)} Pass` : k < 0.85 ? `${r.pick(HOW)} Pass` : `${r.pick(['South', 'North', 'East', 'Southeast', 'Northeast'])} Pass`; };
+export const lakeName = (r, kind) => {
+  const k = r.next(), end = r.pick(STILL[kind] ?? LAKE);
   if (k < 0.3) return `${r.pick(HOW)} ${r.pick(WHAT)} ${end}`;
   if (k < 0.55) return `${s(r.pick(WHO))} ${end}`;
   if (k < 0.75) return `${r.pick(WHAT)} ${end}`;

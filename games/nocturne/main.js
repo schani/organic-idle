@@ -18,15 +18,13 @@ startHost({
     audio.frame(h, calls, view.focus, 9 + view.cam.pan);
   },
   onEvents(ev, h) {
-    const say = audio.on && h.speed < 5 ? audio.engine : null, at = audio.at();
     for (const e of ev) {
       const x = e.x * W, z = e.y * D;
-      if (e.type === 'bat') { view.bat(x, z, e.hit); say?.bat(x, z, at + 0.35, audio.ear, e.hit); }
-      if (e.type === 'owl') say?.owl(x, at, audio.ear);
-      if (e.type === 'heron') say?.heron(x, at + 0.4, audio.ear);
-      if (e.type === 'taken') { view.splash(x, z, 2); say?.splash(x, z, at, audio.ear); }
-      if (e.type === 'song') say?.chime(at, 3);
+      if (e.type === 'bat') view.strike(x, z, e.hit);
+      if (e.type === 'taken') view.splash(x, z, 2);
+      if (e.type === 'roost') view.roost();
     }
+    audio.events(ev, h, W, D);
     ui.events(ev);
   },
 });

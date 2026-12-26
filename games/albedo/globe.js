@@ -74,7 +74,7 @@ export function grid() {
   return (shared = { n, pos, faces, nb, lat, up, up2 });
 }
 
-export function terrain(seed) {
+export function terrain(seed, share = 0.48, pull = 0) {
   const { n, pos } = grid(), f = noise3(seed * 31 + 7), r = noise3(seed * 17 + 3), raw = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
@@ -82,10 +82,17 @@ export function terrain(seed) {
     let h = 0, a = 1, k = 1.45;
     for (let o = 0; o < 4; o++) { h += a * f(wx * k + o * 5, wy * k, wz * k); a *= 0.5; k *= 2.05; }
     const ridge = 1 - Math.abs(r(wx * 1.9, wy * 1.9, wz * 1.9)) * 2.4;
-    raw[i] = h + 0.34 * Math.max(0, ridge) ** 2 * Math.max(0, h + 0.35);
+    raw[i] = h + 0.34 * Math.max(0, ridge) ** 2 * Math.max(0, h + 0.35) + pull * Math.exp(-(((z - 0.2) / 0.4) ** 2));
   }
-  const s = Float32Array.from(raw).sort(), sea = s[Math.floor(n * 0.48)], top = s[n - 1] - sea, bot = sea - s[0];
+  const s = Float32Array.from(raw).sort(), sea = s[Math.floor(n * share)], top = s[n - 1] - sea, bot = sea - s[0];
   const elev = new Float32Array(n);
   for (let i = 0; i < n; i++) { const d = raw[i] - sea; elev[i] = d > 0 ? 0.03 + 0.97 * (d / top) ** 1.35 : -0.03 - 0.97 * (-d / bot) ** 0.9; }
+  return elev;
+}
+
+// A world with no rock above water: only deeps and less deep.
+export function seabed(seed) {
+  const { n, pos } = grid(), f = noise3(seed * 31 + 7), elev = new Float32Array(n);
+  for (let i = 0; i < n; i++) elev[i] = -0.5 + 0.12 * f(pos[i * 3] * 2.2, pos[i * 3 + 1] * 2.2, pos[i * 3 + 2] * 2.2);
   return elev;
 }

@@ -30,10 +30,54 @@ const FAMILIES = {
   honey:    ['#cf9430', '#e2b04d', '#efcd83', '#83570f'],
   mito:     ['#b97a42', '#cd9257', '#e4b884', '#7b4722'],
 };
+// Other bodies, same hand: the families that carry the place are repainted, the invaders never.
+const HOSTS = {
+  home: {},
+  leaf: {
+    matrix:   ['#cfd19a', '#dbdcab', '#e9e8c6', '#8c9150'],
+    rose:     ['#6f9a52', '#86ae63', '#a9c886', '#3b5b2c'],
+    ochre:    ['#8fa94c', '#a6bd60', '#c5d68c', '#55692a'],
+    salmon:   ['#5b8f66', '#73a47b', '#9cc19c', '#2d5540'],
+    nucleus:  ['#b9d2a4', '#c9deb4', '#dcebcb', '#5f8453'],
+    chromatin:['#a4c48f', '#c3d9ab', '#dfeccb', '#6c9160'],
+    plasma:   ['#dfd59b', '#ebe2b2', '#f4eed0', '#a2934c'],
+    brick:    ['#d9a640', '#e6bd63', '#f2d795', '#8a6320'],
+    wall:     ['#8a9a4e', '#a3b064', '#c2cb8e', '#4c5a2a'],
+    sage:     ['#5f82a8', '#7b9cbf', '#a7c0d8', '#2f4b6b'],
+    mustard:  ['#c98a2e', '#dba145', '#ebc37e', '#7b4c14'],
+    celery:   ['#d58f8a', '#e4aaa3', '#f1cbc4', '#8d4a4c'],
+    mucus:    ['#dfe3d3', '#e9ecdf', '#f4f5ea', '#a3ac99'],
+    umber:    ['#8d6a3f', '#a6824f', '#c4a578', '#543a1f'],
+    alarm:    ['#dc9a1f', '#efb838', '#f8d67c', '#8e5a0c'],
+    honey:    ['#d8b23c', '#e8c95e', '#f4e09a', '#8b6a18'],
+    mito:     ['#2f6b3a', '#3f8149', '#6fa56c', '#173f22'],
+    treg:     ['#a9c6cf', '#c1d8de', '#dceaec', '#5f828d'],
+  },
+  gill: {
+    matrix:   ['#e3b69f', '#ecc7b2', '#f4dccb', '#ad7561'],
+    rose:     ['#cd7468', '#dc8c7e', '#ebb0a3', '#8f4038'],
+    ochre:    ['#dc9a72', '#e8b08a', '#f2cdb0', '#99603c'],
+    salmon:   ['#c98390', '#d99ba5', '#eabcc2', '#894a59'],
+    nucleus:  ['#93404a', '#ad575d', '#cd8584', '#5c232e'],
+    chromatin:['#cf8a6c', '#e2a988', '#f1cbb0', '#7e4536'],
+    plasma:   ['#f0cfb8', '#f5dcc9', '#faebdd', '#b98a73'],
+    brick:    ['#a92f2c', '#bf4238', '#d66f5b', '#651a1c'],
+    wall:     ['#a94f4e', '#bf6862', '#d99890', '#692a2f'],
+    sage:     ['#cdbb7c', '#dccd95', '#ece2bb', '#7d6c34'],
+    mustard:  ['#d99a35', '#e6b255', '#f1cf8b', '#83561a'],
+    celery:   ['#c77f9a', '#d79ab0', '#e8bfcd', '#7d4059'],
+    mucus:    ['#6fa9a6', '#82b9b3', '#a9d2c9', '#33706f'],
+    honey:    ['#cfe0c4', '#dfebd3', '#eff5e6', '#5e9389'],
+    umber:    ['#a97a72', '#bd938a', '#d6b5ad', '#6b4343'],
+  },
+};
 export const FAM = {};
-const flat = [];
-Object.entries(FAMILIES).forEach(([k, v], i) => { FAM[k] = i; flat.push(...v.flatMap(hex)); });
-export const PAL = new Float32Array(flat);
+Object.keys(FAMILIES).forEach((k, i) => { FAM[k] = i; });
 export const NF = Object.keys(FAMILIES).length;
-export const css = (name, tone = 1) => FAMILIES[name][tone];
+const PALS = Object.fromEntries(Object.keys(HOSTS).map((h) => [h, new Float32Array(Object.keys(FAMILIES).flatMap((k) => (HOSTS[h][k] ?? FAMILIES[k]).flatMap(hex)))]));
+export const palOf = (host) => PALS[host] ?? PALS.home;
+let here = 'home';
+export const setHost = (host) => { here = HOSTS[host] ? host : 'home'; };
+export const hostNow = () => here;
+export const css = (name, tone = 1, host = here) => (HOSTS[host]?.[name] ?? FAMILIES[name])[tone];
 export const PAPER = '#f1e7d3', INK = '#3b2f28';

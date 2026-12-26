@@ -1,28 +1,27 @@
 # Propolis
 
-A bee colony on one comb, 62×38 cells, up to 1200 bees. Every bee acts on her own cell and the six around it; brood centre, pollen ring and honey arch are nowhere in the code.
+Three nests, up to 1200 bees each on 62×38 cells. Every bee acts on her own cell and the six around it; brood centre, pollen ring, honey arch, waves and spirals are nowhere in the code.
 
 ## What pushes against what
-- Brood wants 34°: heat costs honey, honey needs foragers, foragers come from brood.
-- Queen fills warm empty cells; nectar and pollen want the same cells. Bees clear honey out of the nest.
-- Foragers carry a scent that keeps house bees young. Too many foragers: none mature. Too few: they mature faster.
-- Dances pull foragers to good flowers; flowers run dry; an unvisited patch sets less seed.
-- Queen's scent thins in a crowd → queen cells → half the hive swarms. It thins with her age → supersedure.
-- Mites breed in capped brood; grooming and hygiene are inherited, so bad mite years select queens.
-- Winter: no brood, tight cluster, stores burn. Dearth: nurses eat brood; robbers come.
-- Knife: honey now against winter stores, wax and temper.
-- Low stores make bees cross, more so toward winter; past the mark the knife stays out. Smoke needs honey to work.
-- A passing swarm takes only a hive that is queenless without brood, or under 110 bees, 160 in autumn: about 1 in 200 years untended, 1 in 30 under a griefer.
-- Comb that no longer reaches the frame falls.
+- **Home** (`sim.js`). Brood wants 34°: heat costs honey, honey needs foragers, foragers come from brood. Foragers' scent keeps house bees young; with hardly any young left, old bees nurse again (`lift`). Brood, nectar and pollen want the same cells. Dances pull bees to flowers; flowers run dry; sow one flower only and spring is empty until the wind reseeds. Queen's scent thins in a crowd → swarm; with age → supersedure. Mites breed in capped brood; a packed hive sickens; hygiene is inherited. Winter burns stores; low stores make bees cross.
+- **Honey cliff** (`curtain.js`). No walls: bees are the wall. A bee flips when a neighbour flips, then rests: an excitable sheet. Waves frighten hornets; gaps feed them. Monsoon wind tears comb no bee holds. Swarms yearly.
+- **Hollow gum** (`hollow.js`). Brood is built beside cells sealed 34–235 s ago and stays taken for 420 s: spirals and rings that turn. Pots of honey, pollen, resin crowd it. Beetles foul pollen; resin buries them. Scent trails pick one tree at a time.
+- Queen line chosen at the signpost carries its temper: bold → longer waves and trails; fertile → faster spiral; clean → fewer beetles and mites.
+- Jars buy tools, seed, the road (20), a sown field (8), or feed bees.
+- A passing swarm takes a hive only when it is queenless without brood, or nearly empty.
 
 ## Controls
-Tap anything: what it is. Knife: draw through capped honey. Tools and seed: pick, then tap comb or meadow. Fork: drag comb. Beads (top right): show that tension on the comb. Wheel/pinch zoom, drag pan. Space, 1 2 3, H, M, Esc, ?.
+Tap anything: what it is. Knife: drag through capped honey, or tap a closed pot. Tools lie on the frame; price tag = next one. Jar off the shelf: onto comb feeds, onto meadow sows a field. Signpost: other nests. Landing board: narrow the door. Tap a hornet or beetle: chase it. Beads, top right: show that tension on the comb. Wheel/pinch zoom, drag pan. Space, 1 2 3, H, M, Esc, ?.
 
 ## Files
-`sim.js` all rules; constants in `K` came from an evolutionary search over whole years, then hand changes. `flora.js` flowers, honey names. `view.js` passes: cells → shadow → comb → bees (MSAA) → focus → frame. `comb.glsl.js` traces each pixel into its hexagonal cell. `bee.js` the bee mesh, posed in the vertex shader. `meadow.js` the slit. `ui.js`, `icons.js`, `jar.js`, `sound.js`.
+`sim.js` home and cliff, travel shell, `meta`. `lands.js` shape, weather, constants per nest. `country.js` weather, flowers, twelve-month means. `kin.js` queens. `cellar.js` jars, tools. `state.js` arrays, saves. `flora.js` flowers, honey names.
+`view.js` passes: cells → shadow → comb or log → bees (MSAA) → focus → frame. `comb.glsl.js` traces each pixel into its cell; `hollow.glsl.js` a lit height field; `bee.js` one mesh posed in the vertex shader. `meadow.js` the slit and postcards. `ui.js`, `words.js`, `objects.js`, `jar.js`, `icons.js`, `sound.js`.
 
 ## Tuning
 - Year 1440 s, 2 ticks/s. Bee ages are shown as seconds / 8.
-- `K.nectar`, `FILL`, `K.load`: how rich the meadow is. `K.burn`: how dear winter is. `K.eo`: share of foragers. `K.crowd`: swarming.
-- Mite strength: chance to enter a cell and young per founder in `body` and `emerge`.
-- Check over years, not hours: colonies fail in the second or third winter.
+- Brood, pollen, nectar, mites and the queen are judged by their mean over the last twelve months (`makeAlmanac`), so a winter without brood is honest and a year without is not.
+- `TUNE` in `sim.js`, `k` in `lands.js`, `K` in `hollow.js`: `nectar`, `load`, `burn` = how rich, how dear. `press`: sickness in a packed hive; above .0004 home collapses yearly.
+- Spiral or rings: `FRESH0/1` against `LIFE`. Too narrow a window and one ring is all there is.
+- A hive can lock itself out of spring: no brood, so no heat, so no brood. Three rules prevent it: `s.full` (a queen with eggs and no warm cell is warmed), `s.lift` (old bees nurse), and nectar foragers stop when nurses are few. Remove one and check brood over sixty years.
+- `groom`, `stray`: higher grooming with more stray mites shortens the outbreaks.
+- Check over years, not hours.

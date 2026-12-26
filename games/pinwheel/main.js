@@ -11,4 +11,4 @@ host = startHost({
   frame(h, f) { host = h; view.frame(h, f); ui.frame(); },
   onEvents(events, h) { host = h; for (const e of events) view.event(e, h.sim); ui.events(events); },
 });
-window.__view = view;
+window.__view = view; window.__ui = ui;

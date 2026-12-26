@@ -1,35 +1,37 @@
-// The cloth and its warp: knots read from a data texture, shaded as wool in the fragment shader.
+// The cloth and its warp: knots read from a data texture, shaded as wool, silk or knitting in the fragment shader.
 import * as THREE from 'three';
-import { DYES } from './motif.js';
-import { W } from './cloth.js';
+import { DYESETS } from './motif.js';
+import { W, FORMS } from './cloth.js';
 import { patch, light, NOISE } from './light.js';
 
 export const K = 0.01; // one knot, in room units
+export const TUBE = { n: FORMS.round.field, r: 1.06, k: (1.06 * 2 * Math.PI) / FORMS.round.field, row: 0.0222 };
 
 // Dyes thin out toward these washed tones, keeping their hue, as weak baths do on wool.
 const WASHED = [[230, 216, 186], [208, 144, 116], [134, 152, 160], [222, 198, 144], [152, 124, 98], [154, 160, 120], [198, 126, 130], [116, 108, 102]];
 const RICH = [[232, 219, 190], [140, 40, 30], [30, 42, 68], [194, 146, 62], [60, 38, 27], [72, 86, 54], [112, 24, 48], [26, 23, 25]];
-export function dyeColour(d, level) { // level 0..1
-  const t = Math.min(1, Math.max(0, level)) ** 0.75, m = DYES[d].rgb;
-  const mix = (a, b, k) => a.map((v, i) => Math.round(Math.sqrt(v * v + (b[i] * b[i] - v * v) * k)));
-  return t < 0.6 ? mix(WASHED[d], m, t / 0.6) : mix(m, RICH[d], (t - 0.6) / 0.4);
+const lerp = (a, b, k) => a.map((v, i) => Math.round(Math.sqrt(v * v + (b[i] * b[i] - v * v) * k)));
+const BATHS = Object.fromEntries(Object.entries(DYESETS).map(([w, set]) => [w, set.map(({ rgb }, d) => (w === 'home' ? [WASHED[d], rgb, RICH[d]] : [lerp(rgb, set[0].rgb, 0.5), rgb, rgb.map((v) => Math.round(v * 0.93))]))]));
+export function dyeColour(d, level, world = 'home') { // level 0..1
+  const t = Math.min(1, Math.max(0, level)) ** 0.75, [weak, m, rich] = BATHS[world][d];
+  return t < 0.6 ? lerp(weak, m, t / 0.6) : lerp(m, rich, (t - 0.6) / 0.4);
 }
-let palTex;
-export function paletteTexture() {
-  if (palTex) return palTex;
-  const px = new Uint8Array(8 * 16 * 4);
-  for (let d = 0; d < 8; d++) for (let l = 0; l < 16; l++) px.set([...dyeColour(d, l / 12.5), 255], (l * 8 + d) * 4);
-  palTex = new THREE.DataTexture(px, 8, 16, THREE.RGBAFormat);
-  palTex.colorSpace = THREE.SRGBColorSpace;
-  palTex.needsUpdate = true;
-  return palTex;
+const palettes = {};
+export function paletteTexture(world) {
+  if (palettes[world]) return palettes[world];
+  const px = new Uint8Array(16 * 16 * 4);
+  for (let d = 0; d < DYESETS[world].length; d++) for (let l = 0; l < 16; l++) px.set([...dyeColour(d, l / 12.5, world), 255], (l * 16 + d) * 4);
+  const t = palettes[world] = new THREE.DataTexture(px, 16, 16, THREE.RGBAFormat);
+  t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true;
+  return t;
 }
 
-export const WOOL = /* glsl */`
+const YARN = /* glsl */`
 uniform sampler2D tCells, tTones, tPal;
 uniform float uRows, uTense, uSeed;
 varying vec2 vK;
 const float NW = 256.;
+struct Wool { vec3 col; float kind; float cover; vec3 n; float ao; float lean; float h; };
 float gRows;
 float cellAt(ivec2 c) { return floor(texelFetch(tCells, c, 0).r * 255. + .5); }
 // rgb of one knot, a = kind: 1 pile, 2 flat weave, 3 silk, 4 moth hole, 0 bare warp
@@ -41,7 +43,7 @@ vec4 knot(vec2 k) {
   if (v >= 64.) { v -= 64.; if (kind < 2.) kind = 3.; }
   if (v >= 32.) return vec4(0.);
   if (v >= 16.) { v -= 16.; kind = 2.; }
-  float tone = floor(texelFetch(tTones, ivec2(int(v), c.y), 0).r * 255. + .5);
+  float tone = v < 8. ? floor(texelFetch(tTones, ivec2(int(v), c.y), 0).r * 255. + .5) : 12.;
   vec3 col = texelFetch(tPal, ivec2(int(v), int(min(tone, 15.))), 0).rgb;
   vec2 r = h22(vec2(c) + uSeed);
   float batch = vn(vec2(v * 7.3, float(c.y) * .11 + uSeed)) - .5;
@@ -50,11 +52,12 @@ vec4 knot(vec2 k) {
   col = mix(vec3(dot(col, vec3(.3, .55, .15))), col, .90);
   return vec4(col, kind);
 }
-struct Wool { vec3 col; float kind; float cover; vec3 n; float ao; float lean; float h; };
-Wool wool(vec2 p, vec2 px) {
+`;
+const PILE = /* glsl */`
+Wool pile(vec2 p, vec2 px) {
   Wool o;
   float d = max(px.x, px.y);              // knots per pixel
-  float near = 1. - smoothstep(.13, .30, d), mid = 1. - smoothstep(.3, .8, d);
+  float near = max(0., 1.09 - 1.09 * smoothstep(.13, .30, d) - .09), mid = 1. - smoothstep(.3, .8, d);
   // rows bow with tension, columns wander: nobody weaves on graph paper
   vec2 g = p;
   g.x += (vn(vec2(p.x * .03, p.y * .045) + uSeed) - .5) * 1.5 + (vn(p * vec2(.3, .5)) - .5) * .34 * mid;
@@ -83,7 +86,7 @@ Wool wool(vec2 p, vec2 px) {
   o.n.xy *= mix(.3, 1., mid);
 
   // near: walk down through leaning strands of pile until one is hit
-  if (near > .01 && kind > .5 && (kind < 1.5 || kind > 2.5)) {
+  if (near > 0. && kind > .5 && (kind < 1.5 || kind > 2.5)) {
     vec2 lean = vec2(.20 * o.lean + (vn(g * .7) - .5) * .5, .95 + .3 * (vn(g * .55 + 20.) - .5));
     vec3 col = vec3(0.); float hit = 0., hh = 0.; vec2 side = vec2(0.);
     const float DENS = 4.6;
@@ -124,9 +127,66 @@ Wool wool(vec2 p, vec2 px) {
 }
 `;
 
+/** Bound silk: warp threads side by side, each slipped a hair, glazed until it shimmers. */
+const SILKEN = /* glsl */`
+Wool silk(vec2 p, vec2 px) {
+  Wool o;
+  float d = max(px.x, px.y), near = 1. - smoothstep(.05, .13, d), mid = 1. - smoothstep(.22, .42, d);
+  vec4 sum = vec4(0.); float kind = 0., cover = 0.;
+  for (int i = 0; i < 4; i++) {
+    vec2 q = p + vec2(i == 0 ? .125 : i == 1 ? -.375 : i == 2 ? .375 : -.125, i == 0 ? .375 : i == 1 ? .125 : i == 2 ? -.125 : -.375) * px;
+    float id = floor(q.x * 3.);
+    q.y += (vn(vec2(id * .37, q.y * .22)) - .5) * 2.6 + (h21(vec2(id, 7.)) - .5) * 1.3;
+    vec4 k = knot(q);
+    if (k.a > .5) { sum += vec4(k.rgb, 1.); kind = max(kind, k.a); cover += .25; }
+  }
+  o.cover = cover; o.kind = kind; o.col = cover > 0. ? sum.rgb / sum.a : vec3(0.);
+  float t = p.x * 3., id = floor(t), f = fract(t) - .5, across = 1. - 4. * f * f;
+  float rib = abs(fract(p.y * .8 + .5 * mod(id, 2.)) - .5) * 2.;
+  o.col *= .93 + .15 * h21(vec2(id, 5.)) + .10 * (vn(vec2(id * .7, p.y * .06)) - .5);
+  o.ao = mix(1. + (.10 * abs(fract(p.x) - .5) * 4. - .10) * mid, (.74 + .34 * across) * (.86 + .18 * rib), near);
+  // watered silk: the weft ribs lie over each other in long wandering bands
+  float wave = p.y * .11 + vn(vec2(p.x * .013, p.y * .022) + uSeed) * 3.4 + vn(vec2(p.x * .045, p.y * .06)) * .7;
+  o.lean = (vn(vec2(p.x * .035 + 9., wave * 2.4)) - .5) * .62 + (fbm(p * vec2(.012, .02) + uSeed) - .47) * 1.5;
+  o.n = vec3(f * 1.1 * near + sin(p.x * .05 + vn(p * .012) * 5.) * .16, (rib - .5) * .30 * near + o.lean * .22, 1.);
+  o.h = 1.;
+  if (kind > 3.5) { o.col = mix(o.col, vec3(.86, .82, .74) * (.45 + .5 * across), .8); o.lean = 0.; }
+  return o;
+}
+`;
+/** Knitting: every stitch is a V whose legs are sheared halves of its cell, so each nests in the one below. */
+const KNIT = /* glsl */`
+Wool knit(vec2 p, vec2 px) {
+  Wool o;
+  float d = max(px.x, px.y), near = 1. - smoothstep(.22, .55, d);
+  vec2 g = p + vec2((vn(p * vec2(.05, .09) + uSeed) - .5) * .5, (vn(p * vec2(.08, .05) + 31.) - .5) * .7);
+  float i = floor(g.x), x = fract(g.x) - .5, u = abs(x), y2 = g.y - 1.25 * u + .42, j = floor(y2), v = fract(y2);
+  vec4 k = knot(vec2(i + .5, j + .5));
+  bool rib = k.a > 1.5 && k.a < 2.5;
+  o.kind = k.a; o.cover = step(.5, k.a); o.col = k.rgb;
+  float round_ = 1. - pow(abs(2. * v - 1.), 2.4), ends = smoothstep(.0, .13, u) * smoothstep(.5, .36, u);
+  float ply = abs(fract((u * 2.1 + v * .9) * 2.4 + h21(vec2(i, j)) * .4) - .5) * 2.;
+  float fuzz = vn(g * vec2(19., 13.)) * .5 + vn(g * vec2(47., 31.)) * .5;
+  float body = round_ * (.42 + .58 * ends);
+  o.h = mix(.7, body, near);
+  o.ao = mix(1., (.30 + .92 * smoothstep(.02, .75, body)) * (.80 + .26 * ply) * (.86 + .28 * fuzz), near);
+  o.n = mix(vec3(0., 0., 1.), vec3(sign(x) * ((u - .25) * 1.7 + (v - .5) * .5), (v - .5) * 1.5, 1.), near);
+  o.n.xy += (fuzz - .5) * .35 * near;
+  o.lean = (fbm(p * vec2(.03, .04) + uSeed) - .47) * 1.2;
+  if (rib) { // knit two, purl two
+    float c = mod(i, 4.), w = abs(fract((g.x) / 4.) - .25);
+    if (c > 1.5) { float b = abs(fract(g.y + .5 * mod(i, 2.)) - .5) * 2.; o.ao = .34 + .30 * b; o.n = vec3(0., (b - .5) * .8, 1.); }
+    o.n.x += (fract(g.x / 4.) < .5 ? (fract(g.x / 4.) - .25) * 2.6 : 0.); o.ao *= 1. - .35 * smoothstep(.12, .27, w) * step(w, .3);
+  }
+  if (k.a > 3.5) { float bar = smoothstep(.34, .12, abs(fract(g.y * 1.0) - .5)); o.col = mix(vec3(.05, .045, .05), o.col * .8, bar * .7); o.ao = 1.; o.lean = 0.; }
+  return o;
+}
+`;
+const FABRIC = { home: [PILE, 'pile'], ikat: [SILKEN, 'silk'], round: [KNIT, 'knit'] };
+
 const CLOTH_VERT = /* glsl */`
-attribute vec2 aK; varying vec2 vK;
-uniform float uTop, uEdge, uTan, uRoll, uFrom, uSpan;
+attribute vec2 aK; varying vec2 vK; varying float vS;
+uniform float uTop, uEdge, uTan, uRoll, uFrom, uSpan, uFront, uRows;
 vec3 along(float s, out vec3 nn) {
   float y = uEdge - s * ${K};
   if (y >= uTan) { nn = vec3(0., 0., 1.); return vec3(0., y, 0.); }
@@ -134,33 +194,58 @@ vec3 along(float s, out vec3 nn) {
   nn = vec3(0., -sin(a), cos(a));
   return vec3(0., uTan - uRoll * sin(a), uRoll * (cos(a) - 1.));
 }
+/** Ribbing draws the tube in; tight rows do too. */
+float girth(float row, float s) { float r = min(row, uRows - row); return 1. - smoothstep(0., 12., s) * .085 * (1. - smoothstep(6., 26., r)) + .012 * sin(row * .11) + .008 * sin(row * .37); }
 `;
+const FLAT_POS = `float s = uFrom + aK.y * uSpan; vS = s; vK = vec2(aK.x * ${W}., uTop - s); transformed = pp + vec3((aK.x - .5) * ${W * K}, 0., 0.) + objectNormal * .012;`;
+const TUBE_POS = `float s = uFrom + aK.y * uSpan; vS = s; vK = vec2(uFront + (aK.x - .5) * ${TUBE.n}., uTop - s); transformed = pp;`;
 
 export class ClothMesh {
   constructor(cloth, segments = 260) {
-    const cap = cloth.cells.length / W;
+    const cap = cloth.cells.length / W, tube = cloth.world === 'round', [glsl, fab] = FABRIC[cloth.world];
     this.cloth = cloth;
     this.tCells = new THREE.DataTexture(cloth.cells, W, cap, THREE.RedFormat);
     this.tTones = new THREE.DataTexture(cloth.tones, 8, cap, THREE.RedFormat);
     for (const t of [this.tCells, this.tTones]) { t.unpackAlignment = 1; t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; }
     const u = this.u = {
-      tCells: { value: this.tCells }, tTones: { value: this.tTones }, tPal: { value: paletteTexture() },
-      uRows: { value: 0 }, uTop: { value: 0 }, uEdge: { value: 1 }, uTan: { value: 0 }, uRoll: { value: 0.12 }, uFrom: { value: -3 }, uSpan: { value: 220 }, uOld: { value: 0 },
+      tCells: { value: this.tCells }, tTones: { value: this.tTones }, tPal: { value: paletteTexture(cloth.world) },
+      uRows: { value: 0 }, uTop: { value: 0 }, uEdge: { value: 1 }, uTan: { value: 0 }, uRoll: { value: 0.12 }, uFrom: { value: -3 }, uSpan: { value: 220 }, uOld: { value: 0 }, uFront: { value: 0 },
       uTense: { value: 0.3 }, uSeed: { value: (cloth.border.reduce((a, b) => a * 7 + b, 1) % 97) + 0.5 }, uSweep: { value: 1 }, uDir: { value: 1 }, uLoose: { value: 0 },
     };
-    const g = new THREE.BufferGeometry(), pos = [], idx = [];
-    for (let j = 0; j <= segments; j++) for (let i = 0; i <= 1; i++) pos.push(i, j / segments);
-    for (let j = 0; j < segments; j++) idx.push(j * 2, j * 2 + 2, j * 2 + 1, j * 2 + 1, j * 2 + 2, j * 2 + 3);
+    const g = new THREE.BufferGeometry(), pos = [], idx = [], over = tube ? 96 : 1;
+    for (let j = 0; j <= segments; j++) for (let i = 0; i <= over; i++) pos.push(i / over, j / segments);
+    for (let j = 0; j < segments; j++) for (let i = 0; i < over; i++) { const a = j * (over + 1) + i, b = a + over + 1; idx.push(a, b, a + 1, a + 1, b, b + 1); }
     g.setAttribute('aK', new THREE.Float32BufferAttribute(pos, 2));
     g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 2) * 3), 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 2) * 3).fill(0).map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
     g.setIndex(idx);
-    const mat = patch(new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.FrontSide, transparent: true }), {
-      key: 'wool', uniforms: u, vertHead: CLOTH_VERT,
-      vertNormal: 'vec3 nn; vec3 pp = along(uFrom + aK.y * uSpan, nn); objectNormal = nn;',
-      vert: `float s = uFrom + aK.y * uSpan; vK = vec2(aK.x * ${W}., uTop - s); transformed = pp + vec3((aK.x - .5) * ${W * K}, 0., 0.) + objectNormal * .012;`,
-      fragHead: `uniform float uSweep, uDir, uLoose, uTop, uOld; ${WOOL}\nWool wl; vec3 threadN;`,
-      colour: /* glsl */`
+    const mat = patch(new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.FrontSide, transparent: !tube }), {
+      key: `cloth-${cloth.world}`, uniforms: u, vertHead: CLOTH_VERT,
+      vertNormal: tube
+        ? `float ph = (aK.x - .5) * 6.28318, rr = ${TUBE.r} * girth(uTop - uFrom - aK.y * uSpan, uFrom + aK.y * uSpan); vec3 pp = vec3(sin(ph) * rr, uEdge - (uFrom + aK.y * uSpan) * ${TUBE.row}, cos(ph) * rr - ${TUBE.r}); objectNormal = vec3(sin(ph), 0., cos(ph));`
+        : 'vec3 nn; vec3 pp = along(uFrom + aK.y * uSpan, nn); objectNormal = nn;',
+      vert: tube ? TUBE_POS : FLAT_POS,
+      fragHead: `uniform float uSweep, uDir, uLoose, uTop, uOld; varying float vS; ${YARN}${glsl}\nWool wl; vec3 threadN;`,
+      colour: cloth.world === 'home' ? PILE_ROW : cloth.world === 'ikat' ? SILK_ROW : KNIT_ROW,
+      normal: tube
+        ? 'normal = normalize(normal * wl.n.z + normalize(cross(vec3(0., 1., 0.), normal)) * wl.n.x + vec3(0., 1., 0.) * wl.n.y);'
+        : 'normal = normalize(mix(normal, normalize(normal * wl.n.z + vec3(1., 0., 0.) * wl.n.x + normalize(cross(normal, vec3(1., 0., 0.))) * wl.n.y), wl.cover));',
+      after: cloth.world === 'home' ? PILE_GLOW : cloth.world === 'ikat' ? SILK_GLOW : KNIT_GLOW,
+    });
+    this.mesh = new THREE.Mesh(g, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.receiveShadow = true;
+    this.fab = fab;
+  }
+  touch() { this.tCells.needsUpdate = true; this.tTones.needsUpdate = true; }
+  dispose() { this.tCells.dispose(); this.tTones.dispose(); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
+}
+
+const BARE = /* glsl */`
+        // bare warp, seen as separate threads
+        float tx = fract(kp.x) - .5, tw = fwidth(kp.x);
+        float th = (1. - smoothstep(.20 - tw * .5, .20 + tw * .5 + .001, abs(tx))) * step(0., ex);`;
+const PILE_ROW = /* glsl */`
         vec2 kp = vK, kpx = fwidth(vK);
         if (kp.y < 0. || (uOld > .5 && kp.y >= uRows)) discard;
         float newest = uOld > .5 ? 1e6 : uRows - 1.;
@@ -179,18 +264,14 @@ export class ClothMesh {
         }
         // selvedge: the edge cord wavers
         float ex = min(kp.x, ${W}. - kp.x) + (vn(vec2(kp.y * .35, step(128., kp.x) * 50.)) - .5) * 1.1;
-        wl = wool(kp, kpx);
-        float cover = wl.cover * gone * smoothstep(-.15, .45, ex);
-        // bare warp between carpets, seen as separate threads
-        float tx = fract(kp.x) - .5, tw = fwidth(kp.x);
-        float th = (1. - smoothstep(.20 - tw * .5, .20 + tw * .5 + .001, abs(tx))) * step(0., ex);
+        wl = pile(kp, kpx);
+        float cover = wl.cover * gone * smoothstep(-.15, .45, ex);${BARE}
         float bare = kp.y >= newest - 1. ? 0. : (1. - wl.cover);
         float alpha = max(cover, bare * th);
         if (alpha < .02) discard;
         diffuseColor.rgb = mix(vec3(.80, .73, .60) * (.8 + .3 * vn(vec2(kp.x * 3., kp.y * 4. + kp.x))), wl.col * wl.ao, clamp(cover / max(alpha, .001), 0., 1.));
-        diffuseColor.a = alpha;`,
-      normal: 'normal = normalize(mix(normal, normalize(normal * wl.n.z + vec3(1., 0., 0.) * wl.n.x + normalize(cross(normal, vec3(1., 0., 0.))) * wl.n.y), wl.cover));',
-      after: /* glsl */`
+        diffuseColor.a = alpha;`;
+const PILE_GLOW = /* glsl */`
         float up = dot(normal, normalize(vec3(-.4, .5, .6)));
         outgoingLight = outgoingLight * (.98 + wl.lean * .16) + vec3(.020, .017, .013); // loose fibre scatters a little light
         vec3 sheen = (outgoingLight * .5 + dot(outgoingLight, vec3(.33)) * .5) * vec3(1.03, 1., .95);
@@ -198,20 +279,50 @@ export class ClothMesh {
         if (wl.kind > 2.5 && wl.kind < 3.5) {
           float g = pow(clamp(up + .12 * sin(vK.x * .05 + vK.y * .03 + vWP.y * 2.), 0., 1.), 6.);
           outgoingLight = outgoingLight * 1.08 + (sheen + .05) * g * 1.1;
-        }`,
-    });
-    this.mesh = new THREE.Mesh(g, mat);
-    this.mesh.frustumCulled = false;
-    this.mesh.receiveShadow = true;
-  }
-  touch() { this.tCells.needsUpdate = true; this.tTones.needsUpdate = true; }
-  dispose() { this.tCells.dispose(); this.tTones.dispose(); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
-}
+        }`;
+// above the shuttle the colour is already on the warp, thread by thread
+const SILK_ROW = /* glsl */`
+        vec2 kp = vK, kpx = fwidth(vK);
+        if (kp.y < 0. || kp.y >= uRows) discard;
+        gRows = uRows;
+        float ex = min(kp.x, ${W}. - kp.x) + (vn(vec2(kp.y * .2, step(128., kp.x) * 50.)) - .5) * .5;
+        float x = uDir > 0. ? kp.x : ${W}. - kp.x, open = smoothstep(-.4, .1, -(vS + step(uSweep * ${W}., x)));
+        wl = silk(kp, kpx);
+        float cover = wl.cover * smoothstep(-.15, .3, ex);${BARE}
+        float strand = 1. - smoothstep(.36 - tw * .5, .40 + tw * .5, abs(tx));
+        float alpha = mix(max(cover, (1. - wl.cover) * th), cover * mix(strand, .86, smoothstep(.3, .8, tw)), open);
+        if (alpha < .02) discard;
+        vec3 c = wl.col * wl.ao;
+        c = mix(c, wl.col * (1.02 - 1.5 * tx * tx) * (.92 + .1 * vn(vec2(floor(kp.x) * 3., kp.y * .4))), open);
+        c *= 1. - .34 * open * smoothstep(-7., 0., vS); // the open shed throws a shadow
+        diffuseColor.rgb = mix(vec3(.88, .85, .78), c, clamp(cover / max(alpha, .001), 0., 1.));
+        diffuseColor.a = alpha;`;
+const SILK_GLOW = /* glsl */`
+        float up = dot(normal, normalize(vec3(-.42, .34, .82)));
+        vec3 own = outgoingLight;
+        float g = pow(clamp(up + wl.lean * .13, 0., 1.), 9.);
+        outgoingLight = own * (.86 + .30 * wl.lean) + (own * .75 + .055) * g * .95 * wl.cover;`;
+const KNIT_ROW = /* glsl */`
+        vec2 kpx = fwidth(vK);
+        float around = mod(vK.x, ${TUBE.n}.);
+        vec2 kp = vec2(around, vK.y - around / ${TUBE.n}.);
+        gRows = uRows;
+        if (kp.y < -.4 || kp.y > uRows + .4) discard;
+        if (uOld < .5 && kp.y > uRows - 1. + .42 && around > uSweep * ${TUBE.n}.) discard;
+        wl = knit(kp, kpx);
+        if (wl.cover < .5) { // waste yarn between two pieces
+          float v = fract(kp.y - 1.25 * abs(fract(kp.x) - .5)); if (kp.y > uRows - .2 && uOld < .5) discard;
+          wl.col = vec3(.78, .76, .70); wl.ao = .35 + .65 * (1. - pow(abs(2. * v - 1.), 2.)); wl.n = vec3(0., (v - .5), 1.); wl.h = .3; wl.lean = 0.;
+        }
+        diffuseColor.rgb = wl.col * wl.ao;`;
+const KNIT_GLOW = /* glsl */`
+        float rim = pow(1. - clamp(dot(normalize(normal), normalize(vViewPosition)), 0., 1.), 3.);
+        outgoingLight = outgoingLight * (1. + wl.lean * .14) + diffuseColor.rgb * rim * .35 + vec3(.010, .011, .013);`;
 
-export function warpMesh() {
+export function warpMesh(tone = [0.86, 0.80, 0.68]) {
   const u = { uPluck: { value: new THREE.Vector4(-99, 0, 0, -99) }, uShed: { value: 0 }, uTense: { value: 0.3 }, uHover: { value: -9 }, uBuzz: { value: 0 } };
   const mat = patch(new THREE.MeshStandardMaterial({ roughness: 0.85, transparent: true, depthWrite: false }), {
-    key: 'warp', uniforms: u,
+    key: `warp${tone}`, uniforms: u,
     vertHead: 'varying vec2 vU;', vert: 'vU = uv;',
     fragHead: 'varying vec2 vU; uniform vec4 uPluck; uniform float uShed, uHover, uBuzz; float tN;',
     colour: /* glsl */`
@@ -227,7 +338,7 @@ export function warpMesh() {
       float back = mod(id, 2.);
       tN = f / r;
       float ply = .82 + .3 * vn(vec2(id * 7., y * 160. + f * 3.));
-      diffuseColor.rgb = vec3(.86, .80, .68) * ply * mix(1., .68, back * uShed) * (1. - .22 * tN * tN);
+      diffuseColor.rgb = vec3(${tone.map((v) => v.toFixed(2))}) * ply * mix(1., .68, back * uShed) * (1. - .22 * tN * tN);
       float hot = exp(-pow((id - floor(uHover)) * 1.4, 2.)) * step(0., uHover);
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1., .93, .74), hot * .8);
       diffuseColor.a = a * .96;
@@ -239,33 +350,46 @@ export function warpMesh() {
   return { mesh: m, u };
 }
 
-/** A finished carpet laid out flat, both fringes loose, for the wall and the cutting. */
+/** A finished piece laid out flat: fringed at both ends, cut from the bolt, or a tube pressed double. */
 export const FRINGE = 13;
-let flat = null;
+export const extent = (cloth) => (cloth.world === 'round' ? { w: TUBE.n / 2 + 8, h: cloth.rows * 0.82 + 6 } : { w: W + 8, h: cloth.rows + 2 * FRINGE - 12 });
+const flats = {};
 export function portrait(gl, cloth, scale) {
-  const w = W + 8, h = cloth.rows + 2 * FRINGE - 12, cap = cloth.cells.length / W;
+  const { w, h } = extent(cloth), tube = cloth.world === 'round', cap = cloth.cells.length / W, [glsl, fab] = FABRIC[cloth.world];
   const px = Math.floor(w * scale), py = Math.floor(h * scale);
   const tex = (d, n) => { const t = new THREE.DataTexture(d, n, cap, THREE.RedFormat); t.unpackAlignment = 1; t.needsUpdate = true; return t; };
-  if (!flat) {
+  const flat = flats[cloth.world] ??= (() => {
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthTest: false,
-      uniforms: { ...light, tCells: {}, tTones: {}, tPal: { value: paletteTexture() }, uRows: {}, uTense: { value: 0.35 }, uSeed: {}, uSize: { value: new THREE.Vector2() } },
+      uniforms: { ...light, tCells: {}, tTones: {}, tPal: { value: paletteTexture(cloth.world) }, uRows: {}, uTense: { value: 0.35 }, uSeed: {}, uSize: { value: new THREE.Vector2() } },
       vertexShader: 'varying vec2 vK; uniform vec2 uSize; void main() { vK = uv * uSize; gl_Position = vec4(position.xy, 0., 1.); }',
-      fragmentShader: /* glsl */`${NOISE}\n${WOOL}
+      fragmentShader: /* glsl */`${NOISE}\n${YARN}${glsl}
+        vec3 lit(Wool w, vec2 p, vec3 bend) {
+          vec3 n = normalize(w.n + bend);
+          float d = max(dot(n, normalize(vec3(-.55, .5, .72))), 0.);
+          float fold = sin(p.x * .035 + sin(p.y * .012) * 1.3) * .035 + (vn(p * vec2(.02, .008)) - .5) * .10;
+          vec3 c = w.col * w.ao * (.30 + .98 * d) * (1. + w.lean * .15 + fold);
+          c += c * smoothstep(.72, 1., d + w.lean * .3) * .22 * w.h;
+          if (${cloth.world === 'ikat' ? 'true' : 'w.kind > 2.5 && w.kind < 3.5'}) c = c * 1.05 + (c + .04) * pow(d, 7.) * ${cloth.world === 'ikat' ? '.55' : '.9'};
+          return c;
+        }
         void main() {
-          vec2 p = vK - vec2(4., ${FRINGE - 6}.), px = fwidth(vK); gRows = uRows;
+          vec4 o = vec4(0.); gRows = uRows;
+          vec2 px = fwidth(vK);
+          ${tube ? `
+          vec2 p = vec2(vK.x - 4., (vK.y - 3.) / .82), pp = vec2(px.x, px.y / .82);
+          float r = min(p.y, uRows - p.y), in_ = 4.5 * (1. - smoothstep(6., 26., r)), half_ = ${TUBE.n / 4}. - in_, u = (p.x - ${TUBE.n / 4}.) / half_;
+          if (abs(u) < 1. && r > 3.) {
+            float a = u * ${TUBE.n / 4}. + ${TUBE.n / 2}.;
+            Wool w = knit(vec2(a, p.y), pp);
+            o = vec4(lit(w, p, vec3(sign(u) * pow(abs(u), 7.) * 1.4, 0., 0.)), w.cover * smoothstep(1., .985, abs(u)));
+          }` : `
+          vec2 p = vK - vec2(4., ${FRINGE - 6}.);
           float ex = min(p.x, ${W}. - p.x) + (vn(vec2(p.y * .3, step(128., p.x) * 50.)) - .5) * 1.2;
           float low = p.y - 6., high = uRows - 6. - p.y, f = -min(low, high);
-          vec4 o = vec4(0.);
           if (f < 0.) {
-            Wool w = wool(p, px);
-            vec3 n = normalize(w.n);
-            float d = max(dot(n, normalize(vec3(-.55, .5, .72))), 0.);
-            float fold = sin(p.x * .035 + sin(p.y * .012) * 1.3) * .035 + (vn(p * vec2(.02, .008)) - .5) * .10;
-            vec3 c = w.col * w.ao * (.30 + .98 * d) * (1. + w.lean * .15 + fold);
-            c += c * smoothstep(.72, 1., d + w.lean * .3) * .22 * w.h;
-            if (w.kind > 2.5 && w.kind < 3.5) c = c * 1.1 + (c + .04) * pow(d, 7.) * .9;
-            o = vec4(c, w.cover * smoothstep(-.2, .4, ex));
+            Wool w = ${fab}(p, px);
+            o = vec4(lit(w, p, vec3(0.)), w.cover * smoothstep(-.2, .4, ex));
           } else if (ex > -.5) {
             // warp ends, knotted in bunches and let hang
             float side = step(high, low), b = floor(p.x / 4.), len = 5.2 + 2.6 * vn(vec2(b * .9, side * 9. + 3.));
@@ -277,16 +401,17 @@ export function portrait(gl, cloth, scale) {
             float a = max((1. - smoothstep(wide - .05, wide + .02, abs(x))) * step(f, len + 1.2 * vn(vec2(x * 30., b))), knotted);
             vec3 c = vec3(.80, .72, .57) * (.62 + .45 * strand) * mix(1., 1.08 - .6 * x, knotted) * (.86 + .2 * vn(vec2(b * 3., side)));
             o = vec4(c, a);
-          }
-          vec3 t = pow(max(o.rgb, 0.), vec3(1.12)) * vec3(1.30, 1.16, 1.);
+          }`}
+          vec3 t = pow(max(o.rgb, 0.), vec3(1.12)) * ${cloth.world === 'home' ? 'vec3(1.30, 1.16, 1.)' : 'vec3(1.16, 1.12, 1.08)'};
           t = max(mix(vec3(dot(t, vec3(.3, .55, .15))), t, 1.08) - .006, 0.);
           t = mix(t, 1. - .55 * exp(-(t - .45) / .55), step(.45, t)); // shoulder
           gl_FragColor = vec4(pow(clamp(t, 0., 1.), vec3(1. / 2.2)), o.a);
         }`,
     });
-    flat = { scene: new THREE.Scene(), cam: new THREE.Camera(), mat };
-    flat.scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
-  }
+    const o = { scene: new THREE.Scene(), cam: new THREE.Camera(), mat };
+    o.scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat));
+    return o;
+  })();
   const u = flat.mat.uniforms;
   u.tCells.value = tex(cloth.cells, W); u.tTones.value = tex(cloth.tones, 8); u.uRows.value = cloth.rows; u.uSize.value.set(w, h);
   u.uSeed.value = (cloth.border.reduce((a, b) => a * 7 + b, 1) % 97) + 0.5;

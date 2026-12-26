@@ -8,9 +8,9 @@ const SUB = 3, REACH = 2.3;
 let work = new Float32Array(1 << 17);
 const px = new Float64Array(20000), py = new Float64Array(20000), sm = new Float64Array(20000);
 
-// at(i) → [x, y]; taper: map units over which the ends close.
-export function course(n, xs, ys, { taper = 0, reach = REACH, swell = 0.28 } = {}) {
-  if (n < 3) return { data: work, floats: 0 };
+// taper: map units over which the ends close; wide(i): width at a node; at: floats already in the buffer, to go on from.
+export function course(n, xs, ys, { taper = 0, reach = REACH, swell = 0.28, wide = null, at = 0 } = {}) {
+  if (n < 3) return { data: work, floats: at };
   let m = 0;
   for (let i = 0; i < n - 1; i++) {
     const a = Math.max(0, i - 1), d = Math.min(n - 1, i + 2);
@@ -20,7 +20,7 @@ export function course(n, xs, ys, { taper = 0, reach = REACH, swell = 0.28 } = {
     }
   }
   px[m] = xs(n - 1); py[m++] = ys(n - 1);
-  if (work.length < m * 16) work = new Float32Array(m * 32);
+  if (work.length < at + m * 16 + 16) { const b = new Float32Array((at + m * 16 + 16) * 2); b.set(work.subarray(0, at)); work = b; }
   // signed bend, W / radius, smoothed along the course
   let s = 0;
   for (let i = 0; i < m; i++) {
@@ -31,19 +31,21 @@ export function course(n, xs, ys, { taper = 0, reach = REACH, swell = 0.28 } = {
   for (let pass = 0; pass < 2; pass++) { let r = 0; for (let i = 0; i < m; i++) { r += (sm[i] - r) * 0.22; sm[i] = r; } r = 0; for (let i = m - 1; i >= 0; i--) { r += (sm[i] - r) * 0.22; sm[i] = r; } }
   let total = 0;
   for (let i = 1; i < m; i++) total += Math.hypot(px[i] - px[i - 1], py[i] - py[i - 1]);
-  let o = 0;
+  let o = at ? at + 16 : 0;
+  const first = o;
   for (let i = 0; i < m; i++) {
     if (i) s += Math.hypot(px[i] - px[i - 1], py[i] - py[i - 1]);
     const a = Math.max(0, i - 1), b = Math.min(m - 1, i + 1);
     let tx = px[b] - px[a], ty = py[b] - py[a];
     const l = Math.hypot(tx, ty) || 1;
     tx /= l; ty /= l;
-    let hw = W * 0.5 * (0.94 + swell * Math.min(1, Math.abs(sm[i]) * 1.6));
+    let hw = (wide ? wide(Math.min(n - 1, i / SUB)) : W) * 0.5 * (0.94 + swell * Math.min(1, Math.abs(sm[i]) * 1.6));
     if (taper) { const e = Math.min(1, Math.min(s, total - s) / taper); hw *= Math.sqrt(Math.max(0, e * (2 - e))); }
     for (let side = -1; side <= 1; side += 2) {
       work[o++] = px[i]; work[o++] = py[i]; work[o++] = -ty; work[o++] = tx; work[o++] = side * reach; work[o++] = s; work[o++] = sm[i]; work[o++] = hw;
     }
   }
+  if (at) { work.copyWithin(at, at - 8, at); work.copyWithin(at + 8, first, first + 8); } // an empty triangle between strips
   return { data: work, floats: o, length: total };
 }
 

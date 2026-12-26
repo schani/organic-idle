@@ -1,5 +1,6 @@
 // Engraved marks: tools, and the kinds of thing the sand gives back. All on a 40 by 40 field.
 export const TOOL = {
+  clear: 'M8 19h24l-5 15H13zM8 19c1-5 5-9 8-8 2-4 7-3 8 0 4-1 7 3 8 8M11 24h18M12 29h16M15 19l2 15M25 19l-2 15M20 19v15',
   cairn: 'M8 33h24M11 33c-2-4 1-7 5-7h9c4 0 6 3 4 7M14 26c-1-4 2-6 5-6h4c3 0 5 2 4 6M17 20c-1-3 1-5 3-5s4 2 3 5M19 15c0-3 1-5 2-5s2 2 2 5',
   tamarisk: 'M20 35c0-8-1-13 0-22M20 28c-4-4-8-5-11-10M20 24c4-4 8-4 11-9M20 19c-3-3-5-4-6-9M20 16c2-3 5-4 6-9M9 18l-3-1M9 18l1-4M31 15l3 0M31 15l0-4M14 10l-3-2M26 7l3-1M20 13l-1-6',
   well: 'M9 24c0 4 5 7 11 7s11-3 11-7-5-6-11-6-11 2-11 6zM9 24v7c0 3 5 6 11 6s11-3 11-6v-7M11 20V7M29 20V7M8 8h24M20 8v14M17 22h6l-1 4h-4z',

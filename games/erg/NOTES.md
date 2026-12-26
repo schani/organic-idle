@@ -4,28 +4,30 @@ A sand sea on a torus (256², one cell = 8 m), the water under it, and towns bet
 
 ## What pushes against what
 - Wind heaps sand ↔ avalanches, creep and a wandering wind pull it down. Tall crests also lose sand to the air (`lift`, `far` in sand.js); without that one dune eats the rest.
-- Roots pin sand and still the ground beside them ↔ thirst, goats, burial. Locusts come when there is most to eat.
+- Roots pin sand and still the ground beside them ↔ thirst, goats, burial, and flying sand, which cuts down whatever stands alone. Locusts come when there is most to eat.
 - Towns drink wells down ↔ water seeps back towards rest level `Z`. A falling well kills palms, then trade, then the town.
 - Shovels and tamarisk ↔ a dune at the door. Over `C.bury` the town is lost, floor and all, and its houses reappear in the same places when the dune has passed.
-- People breed and found towns ↔ fever, which travels with the caravans, so it finds the busiest years. Locusts and fever keep the long averages steady; without them the world drifts.
+- People breed and found towns ↔ fever, which travels with the caravans, so it finds the busiest years.
 - Want raises prices ↔ caravans level them. Each caravan carries prices it has heard; stale news makes bad bargains. Tolls on the gain are the player's silver.
-- Sand covers ruins and keeps them ↔ open air wears them away. Relics are things a real town was holding when it died.
+- Sand covers ruins and keeps them ↔ open air wears them away.
+
+## Deserts (worlds.js)
+- **Sand Sea** (home): long seasons of one, two or three winds, so waves, ridges and half-made stars. **Black Plain** (`reg`): one wind, thin sand on rock, barchans that walk through towns. **Swords** (`seif`): two winds, blades with lanes between. **Star Basin** (`stars`): three winds; dunes stand, lakes rise and fall by `tide`, drown towns and give them back.
+- The last charter opens `act('travel', { world, relic | custom })`, which costs `FARE`. A custom spreads from the new town; a made relic sets its trade; a keepsake brings its people back to a lost town. The desert left behind is parked coarsely and played 1800 ticks forward on return.
 
 ## Hands
-Ten charters, bought in order: tamarisk, well, expedition, wall, guest-right, caravanserai, qanat, fair, rain, wind. A cairn is free to learn.
-- Drag orbit, scroll/pinch zoom, right-drag, two fingers or arrows travel, double-click go there. Tap anything for its tag; tap a tool, then tap or drag on the sand.
+- One matter at a time (asks.js): a dune on its way to a town, a lost road, a failing well. Help pays five years' income; letting go is free, and the ruin is worth digging later.
+- Eleven charters in order. Baskets and cairns are free to learn.
 - `Space` `1` `2` `3` pace, `A` annals, `C` cabinet, `R` reckoning, `W` water table, `V` wandering eye, `M` mute, `H` hide.
-- Left alone 38 s the camera cuts between caravans, towns, crests, ruins and camps (scenes.js).
 
 ## Tuning
 - `P.flux` sets the pace of everything human: towns live 100–400 years. Double it and nobody stays.
 - `lee`/`reach` shape horns; `keen`, `sat` set the smallest dune. `far` spreads what big crests lose: lower it and dunes coarsen for days.
-- The wind has three moods (one-way: barchans, two-way: ridges, confused: stars) dealt in shuffled hands. Longer or unshuffled moods make everything drift.
-- `C.draw` against recharge (land.js) sets how many people the basin can hold.
-- Relics from own expeditions are worth 25 + 0.6/year lost, at most 225; finds by passers-by 6. That gap is most of what makes the player matter.
-- Each sweep is 22 lines a tick, so the wind crosses the world in about six seconds.
+- Seasons (`era`) are dealt from a shuffled hand. Longer ones make everything drift.
+- Roots only shift the balance; the other six forces break it. Green swings fivefold with the wells.
+- Own expeditions pay 25 + 0.6/year lost, at most 225; finds by passers-by 6. That and the asks make the player matter.
 
 ## View
-three.js for plumbing, own shaders. Height → smoothed along crests → sharpened to 2048² → normals, doubling-max sun shadows, one bounce of light (gl/terrain.js), refreshed over eight frames. The ground is a fan of quads under the camera; the torus repeats into the haze. Render scale adapts between 0.75 and device pixels to hold 60 fps.
+three.js for plumbing, own shaders. Height → smoothed along crests → sharpened to 2048² → normals, doubling-max sun shadows, one bounce of light (gl/terrain.js), refreshed over eight frames. look.js and gl/houses.js dress each desert. scenes.js judges a ring of views before it cuts, and goes where the news is. Render scale adapts to hold 60 fps.
 
-URL: `?x=&z=&yaw=&tilt=&dist=&hour=&res=` pose the camera.
+Type: Aref Ruqaa (hand) and Amiri (print), both OFL. URL: `?world=` and `?x=&z=&yaw=&tilt=&dist=&hour=&res=` pose the camera.

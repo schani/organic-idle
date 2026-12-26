@@ -1,34 +1,32 @@
 # Pinwheel
 
-A disc of 56 rings (about 10,700 cells) turning at constant speed, so inner rings lap outer ones. Stars ignite, explode, and light the gas next door. Shear draws the chains into arms. No arm is ever drawn: arms are percolation (Gerola and Seiden) seen through rotation.
+A disc of 56 rings (about 10,700 cells) turning at constant speed, so inner rings lap outer ones. Stars ignite, explode, and light the gas next door; shear draws the chains into arms (Gerola and Seiden). No arm is ever drawn.
 
 ## What pushes against what
 - Gravity gathers gas until it can catch; explosions sweep it away and heat it.
-- Halo rain feeds the disc; blast heat and the quasar's wind hold the rain up. Hot halo, less rain, fewer stars, cooler halo.
-- Gas sinking to the core lights the quasar at 60; its wind empties the inner disc and starves it at 5. A limit cycle.
-- Stars leave metals, metals speed cooling; fresh rain thins them.
-- Worlds need quiet, metal-rich places; nearby explosions sterilise them.
-- Bars, dwarfs and companions raise a two-armed wave in each ring. It only squeezes gas; ignition still has to follow it, and shear winds it up.
+- Rain from the halo feeds the disc; blast heat and the quasar's wind hold it up.
+- Gas sinking to the core lights the quasar at a threshold drawn afresh each time (`core.need`), and its wind starves it. A core that hoards for long lights as a great quasar, with jets.
+- The thread that brings fresh gas swells and thins over about an hour and a half (`web`). Its slow swing carries the disc between bursts, quiet spells and red ones.
+- Stars leave metals, metals speed cooling; fresh gas thins them. Worlds need quiet, metal-rich places; explosions sterilise them.
+- Dwarfs raise two-armed waves; one straight through the core sends out a ring. The loose outer stars are test particles, so tails are real tides (`bodies.js`).
+
+## Worlds (`worlds.js`), reached by ark, with one thing carried
+- The Ragged One: turns like a plate, so chains grow into rings of fire; weak gravity, so a burst blows its gas out and it waits.
+- Windward: falls to and fro through a cluster. The wind strips the rim when it beats the pull of the old stars; stars are born in the tail; what is not lost falls back.
+- The Pair: a neighbour half as heavy passes, tears, comes back closer and merges; another arrives later.
+- A galaxy left behind keeps its rings, halo, metals and age, and hangs in the new sky.
 
 ## Controls
-Hold on disc: pour gas. Tap: what is this, and what can be done. Double-tap: ignite. Hold in sky, drag, let go: send a dwarf.
-Drag: tilt and turn. Shift-drag or two-finger twist: roll. Wheel or pinch: zoom. Tap a scale: what it means.
-Space pause, 1/2/3 speed, V next plate, E elements, A atlas, H hide notes, 0 reset view, Esc close.
-
-## Unlocks
-Each comes with an element: ignite O, infrared C, radio Ar, dwarf Al, core Fe, globular Ba, worlds P, X-ray Cr, bar K, collide Os, ark Mo, companion F.
+Hold and draw on the disc: pour. Hold on the core: feed. Double-tap a dark cloud: light it. Hold in the sky, draw, let go: send a dwarf. Tap: what is this. Tap a faint galaxy: its name, and later the way there.
+Drag tilts, shift-drag or twist rolls, wheel or pinch zooms. Space pause, 1 2 3 speed, M sound, V next light, F forms, A places, E elements, H hide, 0 reset view, Esc close.
 
 ## Tuning
-- `stim` x gas x `squeeze` sets the percolation threshold. Too high: starburst rings. Too low: silence.
-- `crest` is how strongly a wave shows.
-- `spont` ends silences. Too low and births stop for minutes after a quasar.
-- `vent`: overlapping blasts lose their metals to the halo and beyond. Without it, pouring gas pushes metals up for hours.
-- A bar cannot form again for 25 minutes after the last one fades.
-- `press` and `infall` set how fast the halo recovers from a drought.
-- Gravity acts along rings only; across rings there is plain diffusion. Radial gravity made odd and even rings alternate.
-- A tick updates each ring's flows every fourth tick; young and metal decay lazily. About 0.15 ms.
+- `stim` x gas x `squeeze` sets the percolation threshold; `spont` ends silences, and rises when no explosion stirs the disc; `along` is how much of a push stays in its ring (1/2 or more makes radial fingers in a disc without shear).
+- `vent`: overlapping blasts lose their metals. Without it, pouring pushes metals up for hours.
+- `settle` caps how fast worlds spread. `press` and `infall` set how fast the halo recovers.
+- Gravity acts along rings only; radial gravity makes odd and even rings alternate.
+- A torn ring of the loose sheet is laid afresh only after a long calm, one ring at a time, while it is faded out.
 
 ## View
-Cells, then a polar map, then a face-on plate at screen resolution (light and dust, detail from noise carried by the rotation and renewed before it winds up), then a ray march through old stars, bulge, bar, plate and dust, then stars as points dimmed by the same dust, then asinh tone curve and grain. The bar's shape and dust lanes are drawn from `bar.a` and `bar.ph`.
-Seen from the side, dust is thickened and made ragged.
-Font: Routed Gothic (OFL).
+Cells, polar map, face-on plate at screen resolution, ray march through stars, bulge and dust, then stars as points, tone curve, grain. Above zoom 2 finer stars and filaments fade in. The atlas pictures are cut from the running view (`view.snap`) and kept in IndexedDB (`album.js`). Sound is generated from births, halo and core, off until asked for.
+Font: Jost (OFL).

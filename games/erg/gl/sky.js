@@ -4,7 +4,7 @@ import { pass, draw, target } from './passes.js';
 import { NOISE } from './glsl.js';
 
 const R = 6360, TOP = 6440;
-const RAY = [0.0058, 0.0135, 0.0331], MIE = [0.0105, 0.0098, 0.0088], SOOT = [0.0004, 0.0024, 0.0050], OZ = [0.00065, 0.00188, 0.00009];
+const RAY = [0.0058, 0.0135, 0.0331], MIE = [0.0105, 0.0098, 0.0088], SOOT = [0.0004, 0.0031, 0.0058], OZ = [0.0014, 0.0029, 0.00015];
 
 function depth(x, y, z, dx, dy, dz, n = 14) { // optical depth from a point to the top of the air; null if the ground is in the way
   const b = x * dx + y * dy + z * dz, r2 = x * x + y * y + z * z, g = b * b - r2 + R * R;
@@ -35,7 +35,7 @@ export function skyColour(dir, sun, dust, n = 14) {
 const SKY = /* glsl */ `
 out vec4 o; uniform vec3 uDir; uniform float uDust; uniform vec3 uNight; uniform float uVeil; uniform vec3 uVeilCol;
 const float R = 6360., TOP = 6440.;
-const vec3 RAY = vec3(.0058, .0135, .0331), MIE = vec3(.0105, .0098, .0088), SOOT = vec3(.0004, .0024, .0050), OZ = vec3(.00065, .00188, .00009);
+const vec3 RAY = vec3(.0058, .0135, .0331), MIE = vec3(.0105, .0098, .0088), SOOT = vec3(.0004, .0031, .0058), OZ = vec3(.0014, .0029, .00015);
 vec3 trans(vec3 d) { return exp(-(RAY * d.x + (MIE + SOOT) * uDust * d.y + OZ * d.z)); }
 bool depth(vec3 p, vec3 d, out vec3 q) { float b = dot(p, d), r2 = dot(p, p), g = b * b - r2 + R * R; q = vec3(0.);
   if (g > 0. && b < 0. && -b - sqrt(g) > 0.) return false;
@@ -69,10 +69,12 @@ void main() {
   float ct = cos(uTurn), st = sin(uTurn); vec3 q = d; q.xy = mat2(ct, st, -st, ct) * q.xy; q.yz = mat2(.82, .57, -.57, .82) * q.yz;
   if (uStars > .01) {
     float t1, t2, t3, thin = smoothstep(0., .35, d.y);
-    float a = stars(q, 30., .955, t1) * 2.6 + stars(q, 80., .90, t2) * .9 + stars(q, 190., .80, t3) * .3;
-    float band = exp(-pow(dot(q, normalize(vec3(.35, .42, -.83))) * 4.2, 2.)); vec3 gp = q * 5.; float cl = vnoise(gp.xy * 1.3 + gp.z) * .6 + vnoise(gp.yz * 3.1 - gp.x) * .4, rift = smoothstep(.42, .72, vnoise(gp.zx * 1.7 + 4.) * .6 + vnoise(gp.xy * 5.) * .4);
-    vec3 way = mix(vec3(.35, .42, .6), vec3(.75, .6, .48), cl) * band * (.25 + cl * .9) * (1. - .75 * rift * band) * .05;
-    c += uStars * thin * (a * mix(vec3(.75, .85, 1.15), vec3(1.15, .92, .72), step(.7, t1)) * .5 + way);
+    vec3 bn = normalize(vec3(.35, .42, -.83)), bx = normalize(cross(bn, vec3(0., 1., 0.))), by = cross(bn, bx); float off = dot(q, bn), run = atan(dot(q, by), dot(q, bx)); vec2 gp = vec2(run * 5.6, off * 6.5);
+    float n1 = vnoise(gp * 1.1) * .5 + vnoise(gp * 2.6 + 9.) * .28 + vnoise(gp * 6.1 + 3.) * .15 + vnoise(gp * 14.) * .07, n2 = vnoise(gp * vec2(.8, 1.3) + 20.) * .5 + vnoise(gp * vec2(2.3, 3.1) + 31.) * .3 + vnoise(gp * vec2(6., 7.)) * .2;
+    float heart = .55 + .45 * cos(run - .9), band = exp(-pow((off + (n1 - .5) * .12) * mix(6.5, 3.6, heart), 2.)), lane = smoothstep(.44, .60, n2) * exp(-pow((off + (n2 - .5) * .16 - .02) * 9., 2.));
+    float a = stars(q, 26., .965, t1) * 1.5 + stars(q, 90., .93, t2) * .55 + stars(q, 210., mix(.86, .62, band), t3) * .26;
+    vec3 way = mix(vec3(.42, .52, .78), vec3(.98, .74, .52), smoothstep(.3, .75, n1) * heart) * band * (.18 + 1.5 * n1 * n1) * (1. - .88 * lane) * mix(.05, .15, heart);
+    c += uStars * thin * (a * mix(vec3(.72, .85, 1.2), vec3(1.2, .88, .62), step(.72, t1)) * .5 + way);
   }
   float m = dot(d, uMoonDir); if (m > .9996) { vec3 r = normalize(cross(uMoonDir, vec3(0, 1, 0))), u = cross(r, uMoonDir); vec2 k = vec2(dot(d, r), dot(d, u)) / .0205; float l = length(k); float disc = smoothstep(1., .94, l); c += disc * uMoonLit * vec3(1., .96, .88) * (.62 + .38 * smoothstep(.3, .62, vnoise(k * 2.2 + 3.) * .7 + vnoise(k * 5.) * .3)); }
   c += uMoonLit * .05 * pow(max(m, 0.), 400.) * vec3(.7, .8, 1.);

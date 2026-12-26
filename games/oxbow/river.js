@@ -2,15 +2,13 @@
 export const W = 13;      // channel width, map units
 export const DS = 9;      // node spacing
 export const X0 = -330, X1 = 1930; // the river is simulated beyond the sheet so bends arrive fully grown
-const CAP = 6000;
-const LAG = 1.6 * W;      // how far a bend is felt downstream
+const LAG = 1.6;          // how far a bend is felt downstream, in widths
 const RATE = 4.6;
 const STIFF = 0.05;
 
 const KEYS = ['x', 'y', 'ox', 'oy', 'k'];
-const buffers = () => Object.fromEntries(KEYS.map((k) => [k, new Float64Array(CAP)]));
-
-export function makeRiver() {
+export function makeRiver(CAP = 6000, Real = Float64Array) {
+  const buffers = () => Object.fromEntries(KEYS.map((k) => [k, new Real(CAP)]));
   let a = buffers(), b = buffers();
   const len = new Float64Array(CAP), v = new Float64Array(CAP), d = new Float64Array(CAP), nx = new Float64Array(CAP), ny = new Float64Array(CAP);
   const HX = 120, HY = 64, HC = 20;
@@ -26,36 +24,39 @@ export function makeRiver() {
     },
 
     // erode(x, y) is the give of the ground at a point; 0 is rock.
-    step(erode, curvature) {
+    // For one thread of several: w its width, held[i] where it runs in another's bed, push(x, y, nx, ny) a sideways lean.
+    step(erode, curvature, { w = W, rate = RATE, stiff = STIFF, wane = 0.99, held = null, push = null } = {}) {
       const { x, y, ox, oy, k } = a, n = r.n;
       let total = 0;
       for (let i = 0; i < n - 1; i++) { ox[i] = x[i]; oy[i] = y[i]; const dx = x[i + 1] - x[i], dy = y[i + 1] - y[i]; total += len[i] = Math.sqrt(dx * dx + dy * dy); }
       ox[n - 1] = x[n - 1]; oy[n - 1] = y[n - 1];
       const slope = Math.pow((X1 - X0) / total, 0.75);
+      const lag = LAG * w;
       let up = 0, moved = 0;
       for (let i = 1; i < n - 1; i++) {
         const ax = x[i] - x[i - 1], ay = y[i] - y[i - 1], bx = x[i + 1] - x[i], by = y[i + 1] - y[i];
-        const c = (2 * W * Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) / (len[i - 1] + len[i]);
+        const c = (2 * w * Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) / (len[i - 1] + len[i]);
         const r0 = c / (1 + (c / 0.62) ** 2);
-        const q = len[i - 1] / LAG, e = 1 / (1 + q + q * q / 2);
+        const q = len[i - 1] / lag, e = 1 / (1 + q + q * q / 2);
         up = up * e + r0 * (1 - e);
         v[i] = 2.5 * up - r0;
       }
       for (let i = 3; i < n - 3; i++) {
         let tx = ox[i + 1] - ox[i - 1], ty = oy[i + 1] - oy[i - 1];
-        const l = Math.sqrt(tx * tx + ty * ty) || 1, side = v[i] > 0 ? W * 0.8 : -W * 0.8;
+        const l = Math.sqrt(tx * tx + ty * ty) || 1, side = v[i] > 0 ? w * 0.8 : -w * 0.8;
         tx /= l; ty /= l;
         nx[i] = ty; ny[i] = -tx;
-        d[i] = curvature ? RATE * slope * (1 + k[i]) * erode(ox[i] + ty * side, oy[i] - tx * side) * v[i] : 0;
-        k[i] *= 0.99;
+        d[i] = held?.[i] ? 0 : curvature ? rate * slope * (1 + k[i]) * erode(ox[i] + ty * side, oy[i] - tx * side) * v[i] : 0;
+        if (push && !held[i]) d[i] += push(ox[i], oy[i], ty, -tx);
+        k[i] *= wane;
       }
       d[0] = d[1] = d[2] = d[n - 1] = d[n - 2] = d[n - 3] = 0;
       for (let i = 3; i < n - 3; i++) {
         // a reach gives way together, and a little stiffness keeps kinks from ringing
         const e = i > 4 && i < n - 5 ? (d[i - 2] + 2 * d[i - 1] + 3 * d[i] + 2 * d[i + 1] + d[i + 2]) / 9 : d[i];
         moved += Math.abs(e);
-        x[i] += nx[i] * e + STIFF * (ox[i - 1] + ox[i + 1] - 2 * ox[i]);
-        y[i] += ny[i] * e + STIFF * (oy[i - 1] + oy[i + 1] - 2 * oy[i]);
+        x[i] += nx[i] * e + stiff * (ox[i - 1] + ox[i + 1] - 2 * ox[i]);
+        y[i] += ny[i] * e + stiff * (oy[i - 1] + oy[i + 1] - 2 * oy[i]);
       }
       r.moved = moved / n;
       r.regrid();
@@ -139,16 +140,20 @@ export function makeRiver() {
       return lost;
     },
 
+    grow(px, py) { if (r.n >= CAP - 4) return; const i = r.n++; a.x[i] = a.ox[i] = px; a.y[i] = a.oy[i] = py; a.k[i] = 0; r.length += Math.hypot(px - a.x[i - 1], py - a.y[i - 1]); },
+
     nearest(px, py) {
       let bi = 0, bd = Infinity;
       for (let i = 0; i < r.n; i++) { const d = (a.x[i] - px) ** 2 + (a.y[i] - py) ** 2; if (d < bd) { bd = d; bi = i; } }
       return { i: bi, d: Math.sqrt(bd) };
     },
 
-    dump: () => ({ n: r.n, moved: r.moved, grew: r.grew, length: r.length, ...Object.fromEntries(KEYS.map((k) => [k, bytes(new Uint8Array(a[k].buffer, 0, r.n * 8))])) }),
+    // rough: in single precision, for a sheet that is put away
+    dump: (rough) => ({ n: r.n, moved: r.moved, grew: r.grew, length: r.length, ...(rough && { rough }), ...Object.fromEntries(['x', 'y', 'k'].map((k) => [k, bytes(rough ? new Uint8Array(Float32Array.from(a[k].subarray(0, r.n)).buffer) : new Uint8Array(a[k].buffer, 0, r.n * Real.BYTES_PER_ELEMENT))])) }),
     load(o) {
       r.n = o.n; r.moved = o.moved; r.grew = o.grew; r.length = o.length;
-      for (const k of KEYS) new Uint8Array(a[k].buffer).set(unbytes(o[k]));
+      for (const k of ['x', 'y', 'k']) o.rough ? a[k].set(new Float32Array(unbytes(o[k]).buffer)) : new Uint8Array(a[k].buffer).set(unbytes(o[k]));
+      a.ox.set(a.x.subarray(0, r.n)); a.oy.set(a.y.subarray(0, r.n));
     },
   };
   return r;

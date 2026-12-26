@@ -4,6 +4,7 @@ import { program, mesh, texture, plates } from './gl.js';
 import { atlas, COLS, ROWS } from './glyphs.js';
 import { COURSE, STROKE } from './geometry.js';
 import { MX, MY, NX, NY } from './valley.js';
+import { PALETTES } from './palettes.js';
 
 const VIEW = `
 uniform mat2 u_mat; uniform vec2 u_off, u_res; uniform float u_px;
@@ -61,13 +62,14 @@ void main() {
 
 const WATER_FS = `
 in float v_n, v_s, v_c, v_hw; in vec2 v_w;
-uniform float u_px, u_time, u_fill, u_live, u_alpha, u_high;
+uniform float u_px, u_time, u_fill, u_live, u_alpha, u_core;
 ${OUT}${NOISE}
 void main() {
   float off = (1.0 - abs(v_n)) * v_hw * u_px, lw = max(1.0, (u_live > 0.5 ? 0.92 : 0.5) * u_px);
   float inner = v_n * sign(v_c), bend = smoothstep(0.08, 0.5, abs(v_c)) * sign(inner);
   float inside = smoothstep(-0.5, 0.5, off);
-  if (off < -0.5) { // sand on the point bar
+  if (u_core > 0.5) { inside = smoothstep(lw * 1.5, lw * 1.5 + 1.0, off); if (inside <= 0.0) discard; }
+  if (off < -0.5 && u_core < 0.5) { // sand on the point bar
     if (u_live < 0.5) discard;
     float out_ = (abs(v_n) - 1.0) * v_hw / 9.0, reach = 0.95 * bend;
     if (reach <= 0.0 || out_ > reach) discard;
@@ -80,6 +82,7 @@ void main() {
   }
   float deep = smoothstep(0.4, -1.0, inner * abs(bend));
   float bank = 1.0 - smoothstep(lw * (0.75 + 0.75 * deep), lw * (0.75 + 0.75 * deep) + 1.0, off);
+  if (u_live < 0.5) bank *= mix(0.35, 1.0, smoothstep(1.6, 4.6, v_hw * u_px));
   // water lining: fine lines that follow the bank and thin towards midstream
   float lines = 0.0;
   float du = v_hw * u_px, at = 0.0;
@@ -95,7 +98,7 @@ void main() {
   float marsh = smoothstep(0.3, 0.75, u_fill);
   vec3 tint = mix(vec3(0.0, 0.0, u_live > 0.5 ? 0.02 + 0.09 * deep : 0.25), vec3(0.0, 0.20, 0.24), marsh);
   o_tint = vec4(tint, inside * u_alpha);
-  o_line = vec4(bank * mix(0.98, 0.25, marsh) * mix(0.12, 1.0, u_live), max(lines * (1.0 - 0.75 * marsh), bank * (1.0 - u_live)) * mix(0.72, 0.95, u_live), 0.0, inside * u_alpha);
+  o_line = vec4(bank * mix(0.98, 0.25, marsh) * mix(0.12, 1.0, u_live) * (1.0 - u_core), max(lines * (1.0 - 0.75 * marsh), bank * (1.0 - u_live)) * mix(0.72, 0.95, u_live), 0.0, inside * u_alpha);
 }`;
 
 const STROKE_VS = `
@@ -179,7 +182,7 @@ void main() {
   gl_Position = place(onSheet(v_w));
 }`;
 const GROUND_FS = `
-in vec2 v_w; uniform sampler2D u_ground, u_mask; ${OUT}${NOISE}
+in vec2 v_w; uniform sampler2D u_ground, u_mask; uniform float u_px; uniform int u_kind; ${OUT}${NOISE}
 void main() {
   vec2 uv = v_w / vec2(${MX}.0, ${MY}.0);
   vec4 g = texture(u_ground, uv);
@@ -187,7 +190,59 @@ void main() {
   float veg = g.r;
   vec3 low = vec3(0.0, 0.03, 0.0) + vec3(0.0, 0.055, 0.075) * smoothstep(0.35, 0.95, veg + (n - 0.5) * 0.2);
   o_tint = vec4(mix(low, vec3(0.03, 0.15, 0.05), up), 1.0);
-  o_line = vec4(0, 0, 0, 1);
+  float dots = 0.0;
+  if (u_kind == 1) { // gravel, sorted into bars by old water
+    float bars = smoothstep(0.34, 0.72, noise(vec2(v_w.x * 0.013, v_w.y * 0.045)) * 0.65 + noise(v_w * 0.08) * 0.35) * (1.0 - up) * (1.0 - smoothstep(0.2, 0.6, veg));
+    vec2 c = mat2(0.829, 0.559, -0.559, 0.829) * v_w / 3.3, g = floor(c), f = fract(c) - 0.5 - 0.72 * (vec2(hash(g), hash(g + 7.0)) - 0.5);
+    dots = step(hash(g + 3.0), 0.08 + 0.7 * bars) * (1.0 - smoothstep(0.12, 0.12 + 1.2 / (3.3 * u_px), length(f))) * (1.0 - up) * 0.55;
+    o_tint.xyz += vec3(0.02, 0.09, 0.05) * bars;
+  }
+  o_line = vec4(dots, 0, 0, 1);
+}`;
+// What lies over the ground: the sea on one sheet, the ice on another. u_edge is the distance to its shore, positive on land.
+const COVER_FS = `
+in vec2 v_w; uniform sampler2D u_edge; uniform float u_px, u_time; uniform int u_kind; ${OUT}${NOISE}
+float edge(vec2 w) { // B-spline, so that coarse cells still make a drawn line
+  vec2 n = vec2(${NX}.0, ${NY}.0), p = w / vec2(${MX}.0, ${MY}.0) * n - 0.5, i = floor(p), f = p - i;
+  vec2 a = f * f * f / 6.0, b = (1.0 + 3.0 * f * (1.0 + f * (1.0 - f))) / 6.0, g1 = a + b, g0 = 1.0 - g1;
+  vec2 b0 = (4.0 + f * f * (3.0 * f - 6.0)) / 6.0, h0 = (i - 0.5 + b0 / g0) / n, h1 = (i + 1.5 + a / g1) / n;
+  return g0.y * (g0.x * texture(u_edge, vec2(h0.x, h0.y)).r + g1.x * texture(u_edge, vec2(h1.x, h0.y)).r) + g1.y * (g0.x * texture(u_edge, vec2(h0.x, h1.y)).r + g1.x * texture(u_edge, vec2(h1.x, h1.y)).r);
+}
+void main() {
+  float d = -edge(v_w) + (noise(v_w * 0.07) - 0.5) * 7.0 + (noise(v_w * 0.23) - 0.5) * 2.4, lw = max(0.35, 0.3 * u_px); // units into the water
+  float off = abs(d) * max(u_px, 1.0 / max(length(vec2(dFdx(d), dFdy(d))), 0.02)); // pixels to the shore, even where it shelves
+  if (d < -1.5) {
+    if (u_kind != 2 || d < -46.0) discard;
+    // salt marsh behind the shore: broken level strokes
+    float wet = smoothstep(-46.0, -8.0, d), row = v_w.y / 4.2, f = abs(fract(row) - 0.5) * 4.2 * u_px;
+    float dash = smoothstep(0.56, 0.62, noise(vec2(v_w.x * 0.11 + floor(row) * 7.7, floor(row) * 3.1)) + 0.16 * wet);
+    float c = (1.0 - smoothstep(0.16 * u_px, 0.16 * u_px + 0.9, f)) * dash * wet;
+    o_tint = vec4(0.0, 0.07, 0.16, 0.8 * wet); o_line = vec4(0.0, 0.55 * c, 0.0, max(c, 0.0));
+    return;
+  }
+  float in_ = smoothstep(-0.5, 0.5, d * u_px), shore = 1.0 - smoothstep(lw, lw + 1.0, off);
+  if (u_kind == 2) {
+    float at = 0.0, lines = 0.0;
+    for (int i = 0; i < 11; i++) {
+      at += 2.6 + 0.85 * float(i);
+      float w = d - at + (noise(vec2(v_w.x + v_w.y, v_w.x - v_w.y) * 0.02 + float(i) * 5.0) - 0.5) * 0.22 * at, fade = 1.0 - float(i) / 11.0;
+      float gap = smoothstep(0.16 + 0.035 * float(i), 0.26 + 0.035 * float(i), noise(v_w * 0.045 + float(i) * 13.0));
+      lines = max(lines, (1.0 - smoothstep(0.17 * u_px, 0.17 * u_px + 0.9, abs(w) * u_px)) * fade * gap);
+    }
+    float deep = smoothstep(0.0, 90.0, d);
+    o_tint = vec4(vec3(0.0, 0.02, 0.0) + vec3(0.0, 0.0, 0.46) * (1.0 - 0.72 * deep), (0.80 + 0.2 * deep) * in_);
+    o_line = vec4(shore * 0.9, lines * 0.72, 0.0, max(in_, shore));
+  } else {
+    // ice: crevasses bow with the front, moraine is carried down in long bands
+    float bow = d + 0.00035 * (v_w.y - 560.0) * (v_w.y - 560.0), pitch = 13.0, q = bow / pitch + 0.5 * noise(v_w * 0.03);
+    float f = abs(fract(q) - 0.5) * pitch * u_px, run = smoothstep(0.42, 0.58, noise(vec2(v_w.y * 0.045, floor(q) * 3.7)));
+    float crack = (1.0 - smoothstep(0.24 * u_px, 0.24 * u_px + 0.9, f)) * run;
+    float band = smoothstep(0.62, 0.8, noise(vec2(v_w.x * 0.006 + 3.0, v_w.y * 0.05)));
+    vec2 c = mat2(0.829, 0.559, -0.559, 0.829) * v_w / 3.1, g = floor(c), f2 = fract(c) - 0.5 - 0.7 * (vec2(hash(g), hash(g + 7.0)) - 0.5);
+    float stone = step(hash(g + 3.0), 0.3 * band + 0.6 * smoothstep(16.0, 0.0, d)) * (1.0 - smoothstep(0.12, 0.12 + 0.4 / u_px, length(f2)));
+    o_tint = vec4(0.0, 0.0, 0.10 + 0.24 * smoothstep(34.0, 0.0, d) + 0.05 * band, in_);
+    o_line = vec4(max(shore, stone * 0.5), crack * 0.62, 0.0, max(in_, shore));
+  }
 }`;
 const FLOOD_FS = `
 in vec2 v_w; uniform sampler2D u_flood; uniform float u_px; ${OUT}${NOISE}
@@ -204,7 +259,7 @@ void main() {
 
 const FULL_VS = `void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }`;
 const PRESS_FS = `
-uniform sampler2D u_tint, u_line, u_paper; uniform vec2 u_res; uniform float u_dpr; uniform vec4 u_frame; uniform float u_night;
+uniform sampler2D u_tint, u_line, u_paper; uniform vec2 u_res; uniform float u_dpr; uniform vec3 u_sheet, u_ta, u_tb, u_tc, u_la, u_lb, u_lc;
 out vec4 o;
 vec3 lay(vec3 under, vec3 ink, float c) { return under * mix(vec3(1), ink, clamp(c, 0.0, 1.0)); }
 void main() {
@@ -220,21 +275,20 @@ void main() {
   float blue = texture(u_line, uv + wob * 0.6 / u_res + vec2(0.35, -0.3) * k).g;
   float red = texture(u_line, uv + vec2(-0.4, 0.2) * k).b;
   float chalk = 0.80 + 0.30 * tooth + 0.16 * (b.r - 0.5);
-  vec3 paper = vec3(0.957, 0.925, 0.848);
+  vec3 paper = u_sheet;
   paper *= 0.965 + 0.055 * a.r + 0.03 * (b.g - 0.5);
   paper = mix(paper, paper * vec3(0.95, 0.89, 0.78), smoothstep(0.62, 0.92, b.b) * 0.5);
   paper *= 1.0 - 0.05 * a.a;
   vec3 col = paper;
-  col = lay(col, vec3(0.945, 0.735, 0.300), ochre * chalk);
-  col = lay(col, vec3(0.905, 0.445, 0.375), coral * chalk);
-  col = lay(col, vec3(0.345, 0.640, 0.655), teal * chalk);
+  col = lay(col, u_tb, ochre * chalk);
+  col = lay(col, u_ta, coral * chalk);
+  col = lay(col, u_tc, teal * chalk);
   float bite = 0.86 + 0.22 * tooth;
-  col = lay(col, vec3(0.560, 0.330, 0.215), red * bite);
-  col = lay(col, vec3(0.130, 0.330, 0.480), blue * bite);
-  col = lay(col, vec3(0.165, 0.135, 0.130), ln.r * bite);
+  col = lay(col, u_lc, red * bite);
+  col = lay(col, u_lb, blue * bite);
+  col = lay(col, u_la, ln.r * bite);
   vec2 q = uv - 0.5;
   col *= 1.0 - 0.13 * smoothstep(0.32, 0.78, length(q * vec2(1.0, 0.94)));
-  col = mix(col, col * vec3(0.86, 0.80, 0.70), u_night);
   o = vec4(col, 1.0);
 }`;
 
@@ -263,7 +317,7 @@ export function makePress(canvas) {
   const P = {
     ribbon: program(gl, COURSE_VS, RIBBON_FS, ['a', 'b']), water: program(gl, COURSE_VS, WATER_FS, ['a', 'b']),
     stroke: program(gl, STROKE_VS, STROKE_FS, ['a', 'b']), mark: program(gl, MARK_VS, MARK_FS, ['a', 'b']), plot: program(gl, PLOT_VS, PLOT_FS, ['a', 'b']),
-    ground: program(gl, SHEET_VS, GROUND_FS, []), flood: program(gl, SHEET_VS, FLOOD_FS, []), press: program(gl, FULL_VS, PRESS_FS, []),
+    ground: program(gl, SHEET_VS, GROUND_FS, []), flood: program(gl, SHEET_VS, FLOOD_FS, []), cover: program(gl, SHEET_VS, COVER_FS, []), press: program(gl, FULL_VS, PRESS_FS, []),
   };
   const still = plates(gl), wetp = plates(gl), blank = gl.createVertexArray();
   const paper = texture(gl, { wrap: gl.REPEAT, min: gl.LINEAR_MIPMAP_LINEAR });
@@ -271,7 +325,8 @@ export function makePress(canvas) {
   const symbols = texture(gl, { min: gl.LINEAR_MIPMAP_LINEAR });
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, atlas()); gl.generateMipmap(gl.TEXTURE_2D);
-  const ground = texture(gl), flood = texture(gl), mask = texture(gl);
+  const ground = texture(gl), flood = texture(gl), mask = texture(gl), edge = texture(gl);
+  let pal = PALETTES.valley, kind = 0;
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
   let cam, prog;
@@ -285,6 +340,8 @@ export function makePress(canvas) {
     if (u.u_mask) bind(1, mask, u.u_mask);
     if (u.u_atlas) bind(2, symbols, u.u_atlas);
     if (u.u_flood) bind(3, flood, u.u_flood);
+    if (u.u_edge) bind(4, edge, u.u_edge);
+    if (u.u_kind) gl.uniform1i(u.u_kind, kind);
     return u;
   };
   const over = () => { gl.blendEquation(gl.FUNC_ADD); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE); };
@@ -295,6 +352,8 @@ export function makePress(canvas) {
     course: () => mesh(gl, COURSE, { usage: gl.DYNAMIC_DRAW }), stroke: () => mesh(gl, STROKE, { usage: gl.DYNAMIC_DRAW }), marks: () => mesh(gl, [4, 4], { divisor: 1, usage: gl.DYNAMIC_DRAW }),
     ground(bytes) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ground); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, NX, NY, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes); },
     flood(bytes) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, flood); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, NX, NY, 0, gl.RED, gl.UNSIGNED_BYTE, bytes); },
+    edge(floats) { gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, edge); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, NX, NY, 0, gl.RED, gl.FLOAT, floats); },
+    inks(p, k) { pal = p; kind = k; },
     mask(w, h, bytes) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, mask); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, bytes); },
     sheet() { gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); },
     // cam: { mat, ox, oy, px, w, h, frame: [x, y, w, h] } in device pixels, y down
@@ -314,13 +373,14 @@ export function makePress(canvas) {
       gl.enable(gl.BLEND);
     },
     blank([x, y, w, h]) { gl.scissor(x, cam.h - y - h, w, h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.scissor(cam.frame[0], cam.h - cam.frame[1] - cam.frame[3], cam.frame[2], cam.frame[3]); },
-    lay(dpr, night = 0) {
+    lay(dpr) {
       gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cam.w, cam.h);
       const { p, u } = P.press;
       gl.useProgram(p);
       bind(0, wetp.tex[0], u.u_tint); bind(1, wetp.tex[1], u.u_line); bind(2, paper, u.u_paper);
-      gl.uniform2f(u.u_res, cam.w, cam.h); gl.uniform1f(u.u_dpr, dpr); gl.uniform1f(u.u_night, night);
+      gl.uniform2f(u.u_res, cam.w, cam.h); gl.uniform1f(u.u_dpr, dpr);
+      gl.uniform3f(u.u_sheet, ...pal.paper); 'abc'.split('').forEach((k, i) => { gl.uniform3f(u[`u_t${k}`], ...pal.tints[i]); gl.uniform3f(u[`u_l${k}`], ...pal.lines[i]); });
       gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLES, 0, 3);
     },
   };

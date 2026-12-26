@@ -25,6 +25,10 @@ export class Shape {
     });
     for (let i = 0; i + 1 < ring.length; i++) for (let k = 0; k < m; k++) { const [A, na] = ring[i][k], [B, nb] = ring[i][(k + 1) % m], [C, nc] = ring[i + 1][(k + 1) % m], [D, nd] = ring[i + 1][k]; const c = Array.isArray(col[0]) ? col[i % col.length] : col; this.tri(A, B, C, c, 0, na, nb, nc); this.tri(A, C, D, c, 0, na, nc, nd); }
   }
+  turned(x, z, profile, col, m = 10) { // profile of [radius, height], spun about the upright
+    const at = (r, y, k) => { const w = (k / m) * 2 * Math.PI; return [x + Math.cos(w) * r, y, z + Math.sin(w) * r]; }, no = (dr, dy, k) => { const w = (k / m) * 2 * Math.PI, l = Math.hypot(dr, dy) || 1; return [(Math.cos(w) * dy) / l, -dr / l, (Math.sin(w) * dy) / l]; };
+    for (let i = 0; i + 1 < profile.length; i++) { const [r0, y0] = profile[i], [r1, y1] = profile[i + 1], c = Array.isArray(col[0]) ? col[i % col.length] : col; for (let k = 0; k < m; k++) { const A = at(r0, y0, k), B = at(r0, y0, k + 1), C = at(r1, y1, k + 1), D = at(r1, y1, k), a = no(r1 - r0, y1 - y0, k), b = no(r1 - r0, y1 - y0, k + 1); this.tri(A, C, B, c, 0, a, b, b); this.tri(A, D, C, c, 0, a, a, b); } }
+  }
   build() {
     const g = new THREE.InstancedBufferGeometry(); const f = (a, k) => new THREE.BufferAttribute(new Float32Array(a), k);
     g.setAttribute('position', f(this.p, 3)); g.setAttribute('normal', f(this.n, 3)); g.setAttribute('tint', f(this.c, 4)); g.setAttribute('tag', f(this.x, 2));
@@ -32,10 +36,10 @@ export class Shape {
   }
 }
 
-const M = 1 / 8;
-let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }; // fixed shapes, same every run
-const vary = (c, a) => { const k = 1 + (rnd() - 0.5) * a; return c.map((v) => v * k); };
-const MUD = [0.56, 0.36, 0.215], MUD2 = [0.62, 0.42, 0.26], DARK = [0.06, 0.04, 0.03], WOOD = [0.24, 0.15, 0.09], WHITE = [0.82, 0.77, 0.68];
+export const M = 1 / 8;
+let seed = 7; export const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }; // fixed shapes, same every run
+export const vary = (c, a) => { const k = 1 + (rnd() - 0.5) * a; return c.map((v) => v * k); };
+export const MUD = [0.56, 0.36, 0.215], MUD2 = [0.62, 0.42, 0.26], DARK = [0.06, 0.04, 0.03], WOOD = [0.24, 0.15, 0.09], WHITE = [0.82, 0.77, 0.68];
 
 export function palm(fine) {
   const s = new Shape(M), h = 9.5, top = [1.3, h, 0.3], n = fine ? 7 : 3, m = fine ? 6 : 3; const at = (t) => [1.3 * t * t, h * t, 0.3 * t * t, 0.24 - 0.09 * t + (t === 0 ? 0.12 : 0)];
@@ -73,29 +77,63 @@ export function bush(fine) { // tamarisk: arching stems hung with feathery grey-
   return s.build();
 }
 
-export function camel() { // tags: 1–4 legs, 5 load, 6 rider
-  const s = new Shape(M * 1.45), C = [0.50, 0.335, 0.20], D = [0.40, 0.26, 0.15];
-  s.ball(0, 1.5, 0, 0.88, 0.4, 0.35, C, 9, 6); s.ball(-0.05, 1.88, 0, 0.42, 0.44, 0.23, C, 7, 5, 0.3);
-  s.tube([[0.66, 1.5, 0, 0.24], [0.98, 1.34, 0, 0.17], [1.24, 1.46, 0, 0.135], [1.38, 1.82, 0, 0.115], [1.44, 2.14, 0, 0.105]], C, 6);
-  s.ball(1.62, 2.19, 0, 0.27, 0.12, 0.105, C, 6, 4); s.tube([[-0.84, 1.6, 0, 0.05], [-0.98, 1.2, 0, 0.03], [-0.95, 0.95, 0, 0.05]], D, 4);
-  [[0.5, 0.17], [0.5, -0.17], [-0.52, 0.17], [-0.52, -0.17]].forEach(([x, z], i) => { s.tag = [i + 1, 1.4]; s.tube([[x, 1.45, z, 0.16], [x + (x > 0 ? 0.02 : 0.06), 0.78, z, 0.075], [x, 0.4, z, 0.055], [x, 0.09, z, 0.05], [x + 0.05, 0, z, 0.1]], D, 5); });
-  s.tag = [5, 0]; for (const g of [-1, 1]) { s.ball(0.05, 1.42, g * 0.52, 0.55, 0.36, 0.23, [1, 1, 1], 7, 5); } s.box(-0.02, 1.76, 0, 0.75, 0.12, 0.72, [0.5, 0.42, 0.4]);
-  s.tag = [6, 0]; s.tube([[0.06, 1.95, 0, 0.32], [0.04, 2.3, 0, 0.23], [0.02, 2.62, 0, 0.13]], [1, 1, 1], 6); s.ball(0.03, 2.76, 0, 0.12, 0.13, 0.12, [0.75, 0.72, 0.66], 6, 4);
+export function camel(two) { // tags: 1–4 legs, 5 load, 6 rider
+  const s = new Shape(M * 1.45), C = two ? [0.34, 0.215, 0.125] : [0.52, 0.355, 0.215], D = C.map((v) => v * 0.78), L = C.map((v) => v * 1.18), h = two ? 0.08 : 0;
+  s.tube([[-0.92, 1.42, 0, 0.1], [-0.78, 1.5, 0, 0.27], [-0.42, 1.52, 0, 0.36], [0.02, 1.47, 0, 0.4], [0.42, 1.47, 0, 0.37], [0.72, 1.5, 0, 0.27], [0.9, 1.5, 0, 0.16]], C, 9); // barrel
+  if (two) { s.ball(-0.4, 1.8, 0, 0.27, 0.42, 0.19, D, 7, 5, 0.3); s.ball(0.36, 1.8, 0, 0.27, 0.44, 0.19, D, 7, 5, 0.3); } else s.tube([[-0.42, 1.76, 0, 0.1], [-0.22, 1.98, 0, 0.2], [-0.02, 2.1, 0, 0.19], [0.16, 2.0, 0, 0.17], [0.34, 1.78, 0, 0.1]], C, 7);
+  s.tube([[0.66, 1.52, 0, 0.24], [0.88, 1.36, 0, 0.185 + h], [1.08, 1.33, 0, 0.15 + h], [1.27, 1.44, 0, 0.13 + h], [1.38, 1.66, 0, 0.112], [1.42, 1.92, 0, 0.1], [1.43, 2.12, 0, 0.1]], C, 7);
+  s.tube([[1.34, 2.2, 0, 0.085], [1.46, 2.25, 0, 0.125], [1.6, 2.22, 0, 0.11], [1.74, 2.15, 0, 0.075], [1.86, 2.1, 0, 0.07], [1.9, 2.09, 0, 0.03]], L, 7); // head and muzzle
+  for (const g of [-1, 1]) s.tri([1.4, 2.32, g * 0.06], [1.46, 2.32, g * 0.09], [1.41, 2.43, g * 0.1], D);
+  s.tube([[-0.9, 1.55, 0, 0.05], [-1.02, 1.25, 0, 0.028], [-1.0, 0.98, 0, 0.05], [-0.98, 0.88, 0, 0.01]], D, 4);
+  [[0.52, 0.17], [0.52, -0.17], [-0.56, 0.18], [-0.56, -0.18]].forEach(([x, z], i) => { const b = x < 0 ? 0.1 : 0; s.tag = [i + 1, 1.4]; s.tube([[x, 1.45, z, x < 0 ? 0.2 : 0.16], [x + b, 1.08, z, 0.115], [x + b * 0.4, 0.76, z, 0.085], [x, 0.7, z, 0.07], [x, 0.38, z, 0.047], [x, 0.1, z, 0.05], [x + 0.04, 0.06, z, 0.1], [x + 0.05, 0, z, 0.11]], [C, C, D, D, D, D, D], 6); });
+  s.tag = [5, 0]; // blanket, bales and their ropes
+  const Y = two ? 1.86 : 1.9; for (const g of [-1, 1]) {
+    s.quad([-0.5, Y, g * 0.1], [0.5, Y, g * 0.1], [0.52, 1.34, g * 0.43], [-0.52, 1.34, g * 0.43], [0.85, 0.72, 0.6]); s.quad([-0.52, 1.36, g * 0.435], [0.52, 1.36, g * 0.435], [0.52, 1.27, g * 0.44], [-0.52, 1.27, g * 0.44], [0.5, 0.2, 0.16]);
+    s.tube([[-0.44, 1.5, g * 0.52, 0.12], [-0.3, 1.49, g * 0.56, 0.25], [0.05, 1.46, g * 0.58, 0.27], [0.38, 1.49, g * 0.56, 0.25], [0.52, 1.5, g * 0.52, 0.12]], [1, 1, 1], 7);
+    for (const x of [-0.18, 0.26]) s.tube([[x, 1.76, g * 0.5, 0.025], [x, 1.62, g * 0.82, 0.025], [x, 1.36, g * 0.84, 0.025], [x, 1.2, g * 0.6, 0.025]], [0.55, 0.45, 0.35], 3);
+    for (let i = 0; i < 4; i++) s.tri([-0.45 + i * 0.3, 1.27, g * 0.44], [-0.37 + i * 0.3, 1.27, g * 0.44], [-0.41 + i * 0.3, 1.12, g * 0.45], [0.7, 0.26, 0.14]);
+  }
+  s.tag = [6, 0]; const x = two ? 0 : 0.36; // a rider, cloaked, before the hump
+  s.tube([[x - 0.04, 1.86, 0, 0.2], [x - 0.02, 2.02, 0, 0.27], [x, 2.24, 0, 0.21], [x + 0.02, 2.46, 0, 0.2], [x + 0.03, 2.56, 0, 0.08]], [1, 1, 1], 7); for (const g of [-1, 1]) { s.tube([[x, 1.98, g * 0.16, 0.12], [x + 0.26, 1.82, g * 0.33, 0.09], [x + 0.2, 1.5, g * 0.4, 0.06]], [0.9, 0.9, 0.9], 4); s.tube([[x + 0.02, 2.44, g * 0.18, 0.075], [x + 0.18, 2.22, g * 0.2, 0.06], [x + 0.36, 2.16, g * 0.06, 0.035]], [0.95, 0.95, 0.95], 4); }
+  turban(s, x + 0.04, 2.66); s.tube([[x + 0.36, 2.16, 0, 0.012], [1.1, 1.8, 0, 0.012], [1.55, 2.14, 0, 0.012]], [0.3, 0.22, 0.16], 3);
   return s.build();
 }
+function turban(s, x, y, cloth = [1, 1, 1]) { s.ball(x + 0.02, y, 0, 0.09, 0.115, 0.085, [0.16, 0.10, 0.07], 6, 4); s.turned(x, 0, [[0.09, y - 0.13], [0.13, y - 0.06], [0.1, y - 0.03]], cloth, 7); s.turned(x, 0, [[0.1, y + 0.02], [0.155, y + 0.06], [0.145, y + 0.13], [0.07, y + 0.185], [0.001, y + 0.19]], cloth, 7); }
 export function goat() { const s = new Shape(M * 1.4); s.ball(0, 0.55, 0, 0.42, 0.2, 0.16, [1, 1, 1], 6, 4); s.ball(0.5, 0.78, 0, 0.15, 0.09, 0.08, [1, 1, 1], 5, 3); s.tube([[0.3, 0.6, 0, 0.1], [0.45, 0.78, 0, 0.07]], [1, 1, 1], 4); [[0.25, 0.09], [0.25, -0.09], [-0.25, 0.09], [-0.25, -0.09]].forEach(([x, z], i) => { s.tag = [i + 1, 0.5]; s.tube([[x, 0.5, z, 0.05], [x, 0, z, 0.03]], [0.5, 0.5, 0.5], 4); }); return s.build(); }
-export function figure() { const s = new Shape(M * 1.45); s.tube([[0, 0.02, 0, 0.3], [0, 0.5, 0, 0.22], [0, 1.1, 0, 0.21], [0, 1.42, 0, 0.09]], [1, 1, 1], 7); s.ball(0, 1.58, 0, 0.13, 0.15, 0.13, [0.85, 0.8, 0.72], 6, 4); s.tube([[0, 1.25, 0.2, 0.07], [0.12, 0.85, 0.24, 0.05]], [0.9, 0.9, 0.9], 4); return s.build(); }
-
-function hole(s, x, y, z, w, h, face, lit = 1) { // a door or window, glowing at night if lit
-  const e = 0.03, [dx, dz] = face, P = (u, v) => [x + dx * e - dz * u, v, z + dz * e + dx * u]; s.quad(P(-w / 2, y), P(-w / 2, y + h), P(w / 2, y + h), P(w / 2, y), DARK, lit);
+export function figure(k) { // 0 a walker with a staff, 1 with a jar on the head, 2 with a basket of sand
+  const s = new Shape(M * 1.45), W = [1, 1, 1], bend = k === 2 ? 0.16 : 0;
+  for (const g of [-1, 1]) { s.tag = [g > 0 ? 1 : 2, 0.95]; s.tube([[0, 0.7, g * 0.07, 0.09], [0, 0.35, g * 0.075, 0.07], [0.01, 0.05, g * 0.075, 0.05], [0.05, 0, g * 0.075, 0.06]], [0.30, 0.22, 0.16], 4); }
+  s.tag = [5, 0]; s.tube([[-0.02, 0.24, 0, 0.23], [0, 0.55, 0, 0.19], [0.01, 0.85, 0, 0.155], [bend * 0.5, 1.12, 0, 0.18], [bend * 0.8, 1.3, 0, 0.17], [bend, 1.38, 0, 0.06]], [W, W, [0.8, 0.8, 0.8], W, W], 8);
+  const arm = (g, path) => s.tube([[bend * 0.8, 1.29, g * 0.17, 0.06], ...path], [0.92, 0.92, 0.92], 4);
+  if (k === 0) { arm(1, [[0.1, 1.06, 0.24, 0.055], [0.26, 0.98, 0.24, 0.035]]); arm(-1, [[-0.03, 1.02, -0.24, 0.055], [0.04, 0.8, -0.22, 0.03]]); s.tube([[0.27, 1.5, 0.24, 0.016], [0.24, 0, 0.24, 0.014]], WOOD, 3); }
+  if (k === 1) { arm(1, [[0.04, 1.5, 0.27, 0.05], [0.0, 1.78, 0.15, 0.03]]); arm(-1, [[0.02, 1.02, -0.23, 0.055], [0.06, 0.82, -0.2, 0.03]]); s.turned(0, 0, [[0.05, 1.7], [0.15, 1.78], [0.17, 1.9], [0.08, 2.02], [0.1, 2.08]], [0.45, 0.22, 0.12], 7); }
+  if (k === 2) { arm(1, [[0.22, 1.2, 0.26, 0.05], [0.3, 1.46, 0.2, 0.03]]); arm(-1, [[0.22, 1.2, -0.26, 0.05], [0.3, 1.46, -0.2, 0.03]]); s.turned(-0.06, 0, [[0.1, 1.42], [0.24, 1.62], [0.26, 1.66]], [0.40, 0.28, 0.15], 8); s.turned(-0.06, 0, [[0.24, 1.64], [0.12, 1.74], [0.001, 1.78]], [0.8, 0.62, 0.42], 8); }
+  turban(s, bend + 0.02, k === 2 ? 1.44 : 1.5, k === 1 ? [0.8, 0.8, 0.8] : [0.98, 0.95, 0.9]);
+  return s.build();
 }
-function parapet(s, x, y, z, w, d, col, r = 0.28, k = 0.3) { s.box(x, y, z - d / 2 + k / 2, w, r, k, col); s.box(x, y, z + d / 2 - k / 2, w, r, k, col); s.box(x - w / 2 + k / 2, y, z, k, r, d - 2 * k, col); s.box(x + w / 2 - k / 2, y, z, k, r, d - 2 * k, col); }
-function room(s, x, y, z, w, h, d, col, doors = 1) {
+export function grave() { const s = new Shape(M); s.ball(0, -0.05, 0, 1.0, 0.36, 0.5, [0.52, 0.38, 0.25], 7, 3, 0.5); s.box(0.95, -0.2, 0, 0.16, 1.0, 0.5, vary([0.42, 0.33, 0.25], 0.3), 0.05); s.box(-0.9, -0.2, 0, 0.12, 0.55, 0.36, vary([0.42, 0.33, 0.25], 0.3), 0.04); return s.build(); }
+export function poplar(fine) { // desert poplar: a crooked grey trunk under gold
+  const s = new Shape(M), h = 8.6; s.tag = [0, 0]; s.tube([[0, 0, 0, 0.42], [0.25, 1.6, 0.1, 0.32], [0.1, 3.2, -0.1, 0.27], [0.4, 5, 0.1, 0.17], [0.3, 7, 0, 0.08]], [0.33, 0.27, 0.21], fine ? 6 : 4);
+  if (fine) for (let i = 0; i < 6; i++) { const a = i * 2.4, y = 2.6 + i * 0.7; s.tube([[0.2, y, 0, 0.13], [Math.cos(a) * 1.1, y + 1, Math.sin(a) * 1.1, 0.06]], [0.31, 0.25, 0.2], 3); }
+  const n = fine ? 330 : 46; for (let i = 0; i < n; i++) { const y = 0.12 + 0.88 * Math.sqrt((i + 0.5) / n), a = i * 2.39996, r = (fine ? 0.72 + 0.34 * rnd() : 0.85) * 2.5 * Math.sin(Math.min(1, (1.06 - y) * 1.5) * 1.57) * (0.62 + 0.5 * Math.sin(y * 19 + a)), q = [0.25 + Math.cos(a) * r, 2.1 + y * (h - 2.1), Math.sin(a) * r], z = fine ? 0.36 : 1.0, b = rnd() * 6.28, tilt = rnd() - 0.5, col = vary([0.52, 0.34, 0.045], 0.5), no = [Math.cos(a) * 0.8, 0.5, Math.sin(a) * 0.8];
+    s.tag = [1, 0.1 + 0.25 * y]; const u = [Math.cos(b) * z, tilt * z, Math.sin(b) * z], v = [-Math.sin(b) * z * 0.4, z * 0.7, Math.cos(b) * z * 0.4], P = (c, d) => [q[0] + u[0] * c + v[0] * d, q[1] + u[1] * c + v[1] * d, q[2] + u[2] * c + v[2] * d]; s.tri(P(-1, 0), P(0, -1), P(1, 0), col, 0, no, no, no); s.tri(P(-1, 0), P(1, 0), P(0, 1), col, 0, no, no, no); }
+  return s.build();
+}
+
+export function hole(s, x, y, z, w, h, face, lit = 1, frame) { // a door or window, glowing at night if lit
+  const [dx, dz] = face, at = (e) => (u, v) => [x + dx * e - dz * u, v, z + dz * e + dx * u], P = at(0.05); if (frame) { const Q = at(0.03), b = 0.13; s.quad(Q(-w / 2 - b, y - b * 0.4), Q(-w / 2 - b, y + h + b), Q(w / 2 + b, y + h + b), Q(w / 2 + b, y - b * 0.4), frame); }
+  s.quad(P(-w / 2, y), P(-w / 2, y + h), P(w / 2, y + h), P(w / 2, y), DARK, lit);
+}
+export function parapet(s, x, y, z, w, d, col, r = 0.28, k = 0.3) { s.box(x, y, z - d / 2 + k / 2, w, r, k, col); s.box(x, y, z + d / 2 - k / 2, w, r, k, col); s.box(x - w / 2 + k / 2, y, z, k, r, d - 2 * k, col); s.box(x + w / 2 - k / 2, y, z, k, r, d - 2 * k, col); }
+export function room(s, x, y, z, w, h, d, col, doors = 1) {
   s.box(x, y, z, w, h, d, col, 0.16); parapet(s, x, y + h, z, w - 0.32, d - 0.32, vary(col, 0.1), 0.45);
   const f = [[0, 1], [1, 0], [0, -1], [-1, 0]];
-  if (doors) hole(s, x + w * 0.12, y, z + d / 2 - 0.02, 0.9, 1.9, f[0], 0.4);
-  for (const [i, q] of f.entries()) { const L = i % 2 ? d : w; for (let a = -1; a <= 1; a += 2) if (rnd() < 0.55) hole(s, x + q[0] * (w / 2 - 0.1) - q[1] * a * L * 0.27, y + h * 0.62, z + q[1] * (d / 2 - 0.1) + q[0] * a * L * 0.27, 0.42, 0.55, q, 0.5 + 0.5 * rnd()); }
+  const lime = rnd() < 0.45 ? WHITE.map((v) => v * 0.85) : null; if (doors) { hole(s, x + w * 0.12, y, z + d / 2 - 0.02, 0.9, 1.9, f[0], 0.4, lime); s.box(x + w * 0.12 + 0.62, y, z + d / 2 + 0.05, 0.08, 1.85, 0.9, [0.16, 0.24, 0.28]); }
+  for (const [i, q] of f.entries()) { const L = i % 2 ? d : w; for (let a = -1; a <= 1; a += 2) if (rnd() < 0.55) hole(s, x + q[0] * (w / 2 - 0.1) - q[1] * a * L * 0.27, y + h * 0.62, z + q[1] * (d / 2 - 0.1) + q[0] * a * L * 0.27, 0.42, 0.55, q, 0.5 + 0.5 * rnd(), lime); }
   for (let i = -2; i <= 2; i++) if (w > 4) s.box(x + i * w * 0.17, y + h - 0.35, z + d / 2 + 0.02, 0.14, 0.14, 0.7, WOOD); // roof beams
+  for (const a of [-1, 1]) for (const b of [-1, 1]) s.box(x + a * (w / 2 - 0.32), y + h + 0.45, z + b * (d / 2 - 0.32), 0.3, 0.42, 0.3, vary(col, 0.1), 0.12); // horned corners
+  if (doors && rnd() < 0.7) { const L = z - d / 2 - 0.5; for (const a of [-0.22, 0.22]) s.tube([[x + a, y, L, 0.045], [x + a, y + h + 0.9, z - d / 2 + 0.1, 0.045]], WOOD, 3); for (let i = 1; i < 8; i++) { const q = i / 8; s.box(x, y + q * (h + 0.9), L + q * 0.6, 0.44, 0.05, 0.05, WOOD); } }
+  if (rnd() < 0.6) for (let i = 0; i < 3; i++) s.turned(x - w * 0.25 + i * 0.5, z - d * 0.22, [[0.1, y + h], [0.2, y + h + 0.18], [0.17, y + h + 0.38], [0.09, y + h + 0.5]], [0.42, 0.21, 0.12], 6);
 }
 export function house(k) {
   const s = new Shape(M), c = vary(MUD, 0.14), e = vary(MUD2, 0.14);

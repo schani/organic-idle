@@ -238,6 +238,47 @@ const S = {
     p.line.lineWidth = 0.05; path(p.line); p.line.stroke();
     for (let i = 0; i < 4; i++) { const x = r.range(0, 0.6) * w, y = 0.94 - h * r.range(0.2, 0.9); p.line.globalAlpha = 0.7; stroke(p.line, [[x, y], [x + 0.13, y + 0.1], [x + 0.18, y + 0.24]], 0.03, 0.01); p.line.globalAlpha = 1; }
   },
+  // Clipped-looking shrub, wider than tall.
+  bush(p, r) {
+    const lumps = []; for (let i = 0; i < 9; i++) { const t = i / 8 * 2 - 1; lumps.push([t * 0.62, 0.62 - 0.36 * (1 - t * t) + r.range(-0.06, 0.06), r.range(0.2, 0.3)]); }
+    for (const [x, y, R] of lumps) { blob(p.body, x, y, R, R * 0.8); for (let k = 0; k < 11; k++) { const a = r.range(-Math.PI, 0); leafShape(p.body, x + Math.cos(a) * R * 0.8, y + Math.sin(a) * R * 0.66, 0.15, 0.045, a); } }
+    p.body.fillRect(-0.66, 0.6, 1.32, 0.34);
+    for (const [x, y, R] of lumps.sort((a, b) => a[1] - b[1])) {
+      for (let k = 0; k < 12; k++) { const a = r.range(0, TAU), d = Math.sqrt(r.next()) * R * 0.85, lx = x + Math.cos(a) * d, ly = y + Math.sin(a) * d * 0.8; p.tone.globalAlpha = ly < y ? 1 : 0.5; leafShape(p.tone, lx, ly, 0.11, 0.035, -Math.PI / 2 + (lx - x) * 3); p.tone.globalAlpha = 1; }
+      p.line.globalAlpha = 0.45; p.line.lineWidth = 0.014; p.line.beginPath(); p.line.ellipse(x, y, R, R * 0.8, 0, Math.PI * 1.1, Math.PI * 1.9); p.line.stroke(); p.line.globalAlpha = 1; blob(p.cap, x, y - R * 0.4, R * 0.9, R * 0.42);
+    }
+  },
+  // Dwarf bamboo: broad striped blades on short canes.
+  sasa(p, r) {
+    for (let i = 0; i < 8; i++) {
+      const t = i / 7 * 2 - 1, x = t * 0.5 + r.range(-0.05, 0.05), h = r.range(0.6, 1.25) * (1 - 0.25 * t * t), top = [x + t * 0.12, 0.96 - h];
+      stroke(p.body, [[x, 0.98], top], 0.024, 0.014); p.line.globalAlpha = 0.6; stroke(p.line, [[x, 0.98], top], 0.012, 0.006); p.line.globalAlpha = 1;
+      for (let k = 0; k < 6; k++) { const a = -Math.PI / 2 + (k / 5 - 0.5) * 3.3 + r.range(-0.15, 0.15), l = r.range(0.36, 0.52), y = top[1] + 0.05 * k / 5; leafShape(p.body, top[0], y, l, 0.075, a); leafShape(p.tone, top[0] + Math.cos(a) * 0.03, y + Math.sin(a) * 0.03, l * 0.86, 0.034, a); p.line.globalAlpha = 0.5; stroke(p.line, [[top[0], y], [top[0] + Math.cos(a) * l * 0.95, y + Math.sin(a) * l * 0.95]], 0.01, 0.004); p.line.globalAlpha = 1; blob(p.cap, top[0] + Math.cos(a) * l * 0.45, y + Math.sin(a) * l * 0.45 - 0.02, 0.1, 0.035, a); }
+    }
+  },
+  // A seedling, half conifer half anything.
+  sprig(p, r) {
+    const lean = r.range(-0.2, 0.2), h = r.range(1.1, 1.6), pts = curve(0, 0.98, lean * 0.3, 0.98 - h * 0.6, lean, 0.98 - h, 10);
+    stroke(p.body, pts, 0.05, 0.02); stroke(p.line, pts, 0.03, 0.01);
+    for (let k = 1; k < 10; k++) { const [x, y] = pts[k], w = 0.5 * (1 - k / 11) + 0.08; for (const q of [-1, 1]) { const a = -Math.PI / 2 + q * r.range(0.95, 1.35); for (let j = 0; j < 4; j++) { const l = w * (1 - j * 0.16), b = a + q * (j - 1.5) * 0.2; leafShape(p.body, x, y, l, 0.05, b); if (j % 2) leafShape(p.tone, x, y, l * 0.85, 0.022, b); } blob(p.cap, x + Math.cos(a) * w * 0.5, y + Math.sin(a) * w * 0.5 - 0.02, w * 0.4, 0.045); } }
+  },
+  shroom(p, r) {
+    for (let i = 0; i < 4; i++) {
+      const x = (i / 3 * 2 - 1) * 0.5 + r.range(-0.08, 0.08), h = r.range(0.25, 0.62), w = r.range(0.16, 0.26);
+      stroke(p.body, [[x, 0.98], [x, 0.98 - h]], 0.11, 0.08); stroke(p.cap, [[x, 0.98], [x, 0.98 - h]], 0.09, 0.07);
+      for (const g of [p.body, p.tone, p.line]) { if (g === p.line) clear(g, (q) => { q.beginPath(); q.ellipse(x, 0.98 - h, w, w * 0.8, 0, Math.PI, TAU); q.fill(); }); g.beginPath(); g.ellipse(x, 0.98 - h, w, w * 0.8, 0, Math.PI, TAU); g.closePath(); if (g === p.line) { g.lineWidth = 0.03; g.stroke(); } else { if (g === p.tone) g.fillStyle = '#777'; g.fill(); } }
+      p.tone.fillStyle = '#fff'; blob(p.tone, x - w * 0.3, 0.98 - h - w * 0.4, w * 0.3, w * 0.2);
+    }
+  },
+  // A spray at the end of a bamboo branch.
+  bamboo(p, r) {
+    for (let i = 0; i < 7; i++) {
+      const a0 = (i / 6 - 0.5) * 2.3 + Math.PI / 2 * 0.25, d = r.range(0.15, 0.5), x = Math.cos(a0) * d * (i % 2 ? 1 : -1), y = -0.35 + i * 0.12;
+      stroke(p.body, [[0, -0.5], [x, y]], 0.014, 0.008);
+      for (let k = 0; k < 6; k++) { const a = Math.PI / 2 + (k / 5 - 0.5) * 2.0 + r.range(-0.15, 0.15) + (x > 0 ? -0.35 : 0.35), l = r.range(0.34, 0.52); leafShape(p.body, x, y, l, 0.05, a); if (k % 2 || i % 2) leafShape(p.tone, x, y, l * 0.88, 0.026, a); p.line.globalAlpha = 0.4; stroke(p.line, [[x, y], [x + Math.cos(a) * l * 0.9, y + Math.sin(a) * l * 0.9]], 0.009, 0.003); p.line.globalAlpha = 1; }
+      blob(p.cap, x, y + 0.02, 0.2, 0.06);
+    }
+  },
   fan(p, r) {   // one leaf, one petal, one needle sprig: for things that fall
     leafShape(p.body, -0.7, 0, 1.4, 0.4, 0); leafShape(p.tone, -0.6, 0, 1.1, 0.22, 0);
   },
@@ -245,7 +286,7 @@ const S = {
 
 export const STAMPS = {};     // name → list of cell indices
 export function carveFoliage() {
-  const names = [['pine', 5], ['cedar', 5], ['oak', 5], ['maple', 5], ['blossom', 5], ['willow', 5], ['camellia', 4], ['twig', 6], ['grass', 5], ['fern', 4], ['reed', 3], ['fan', 1], ['stone', 4]];
+  const names = [['pine', 5], ['cedar', 5], ['oak', 5], ['maple', 5], ['blossom', 5], ['willow', 5], ['camellia', 4], ['twig', 6], ['grass', 5], ['fern', 4], ['reed', 3], ['fan', 1], ['stone', 4], ['bush', 4], ['sasa', 4], ['sprig', 4], ['shroom', 2], ['bamboo', 5]];
   const total = names.reduce((a, [, n]) => a + n, 0), rows = Math.ceil(total / COLS);
   const P = plates(CELL * COLS, CELL * rows);
   let i = 0;
@@ -376,6 +417,78 @@ export function carveShore() {
     const x = r.next() * W; if (Math.sin(x / W * TAU * 2 + 0.6) < r.range(-0.6, 0.5)) continue;
     const h = r.range(38, 92), st = r.state(), lean = r.range(-1, 1);
     again(W, (dx) => littlePine(P, x + dx, land(x) + 5, h, makeRng(st), lean));
+  }
+  return { w: W, h: H, data: P.pack(), repeat: true };
+}
+
+// Rows of tall conifers, one behind another in mist.
+export function carveWood() {
+  const W = 2048, H = 512, P = plates(W, H), r = makeRng(91);
+  for (let k = 0; k < 2; k++) {
+    const list = Array.from({ length: k ? 34 : 44 }, (_, i) => ({ x: (i + r.range(-0.35, 0.35)) / (k ? 34 : 44) * W, h: H * (k ? r.range(0.44, 0.76) : r.range(0.62, 0.95)), w: r.range(26, 46), st: r.int(1e6) }));
+    for (const m of list) again(W, (dx) => {
+      const x = m.x + dx; if (x < -90 || x > W + 90) return; const q = makeRng(m.st), top = H - m.h;
+      clear(P.line, (g) => g.fillRect(x - 6, top, 12, m.h)); P.body.fillRect(x - 3.5 - k, top + 20, 7 + 2 * k, m.h);
+      P.tone.fillStyle = k ? '#000' : '#fff'; P.tone.fillRect(x - 3.5 - k, top + 20, 7 + 2 * k, m.h);
+      const tiers = 11, skirt = m.h * 0.62;
+      for (let i = 0; i < tiers; i++) {
+        const u = i / (tiers - 1), y = top + u * skirt, hw = m.w * (0.12 + 0.88 * u ** 0.8) * q.range(0.8, 1.12), hh = skirt / tiers * 1.5, pts = [[x, y - hh * 0.5]]; for (let j = 0; j <= 6; j++) { const t = 1 - j / 3; pts.push([x + t * hw, y + hh * (0.6 + 0.35 * Math.abs(t)) + (j % 2 ? -hh * 0.22 : 0)]); }
+        for (const g of [P.body, P.tone]) { g.beginPath(); pts.forEach((v) => g.lineTo(...v)); g.fill(); }
+        clear(P.line, (g) => { g.beginPath(); pts.forEach((v) => g.lineTo(...v)); g.fill(); }); P.cap.globalAlpha = 1; stroke(P.cap, [[x - hw * 0.8, y + hh * 0.4], [x, y - hh * 0.4], [x + hw * 0.8, y + hh * 0.4]], 3, 3, 5);
+        P.line.globalAlpha = k ? 0.5 : 0.2; stroke(P.line, pts.slice(1), 1, 1, 1.4); P.line.globalAlpha = 1;
+      }
+    });
+  }
+  P.tone.fillStyle = '#fff'; return { w: W, h: H, data: P.pack(), repeat: true };
+}
+
+// A young volcano: steep, notched at the top, scored by old flows.
+export function carveCone() {
+  const W = 1536, H = 640, P = plates(W, H), r = makeRng(77), cx = W * 0.5;
+  const slope = (x) => { const d = x - cx, a = Math.abs(d); if (a < 70) return 58 + 26 * (1 - (a / 70) ** 2) + 5 * Math.sin(d * 0.3); const u = (a - 70) / 620 * (d < 0 ? 1.08 : 0.94); return 58 + (H - 58) * (1 - Math.exp(-u * 2.1)) * 1.14 + 5 * Math.sin(x * 0.07) + 3 * Math.sin(x * 0.19); };
+  const edge = []; for (let x = 0; x <= W; x += 4) edge.push([x, slope(x)]);
+  P.body.beginPath(); P.body.moveTo(0, H); edge.forEach((q) => P.body.lineTo(...q)); P.body.lineTo(W, H); P.body.fill();
+  for (let i = 0; i < 74; i++) {
+    const t = i / 73 * 2 - 1, x1 = cx + Math.sign(t) * Math.abs(t) ** 1.2 * 640, pts = [];
+    for (let k = 0; k <= 26; k++) { const u = k / 26, x = cx + t * 66 + (x1 - cx - t * 66) * u ** 1.3, top = slope(x); pts.push([x + r.range(-3, 3), top + 5 + (H * 1.02 - top) * u * (1 - Math.abs(t) ** 3) * 0.95]); }
+    const a = Math.floor(r.range(0, 12)), b = a + Math.floor(r.range(6, 15));
+    P.line.globalAlpha = r.range(0.25, 0.6); stroke(P.line, pts.slice(a, b), 1, 0.6, 3); P.line.globalAlpha = 1;
+    if (i % 2) { P.tone.globalAlpha = 0.4; stroke(P.tone, pts.slice(1, 9 + r.int(16)).map(([x, y]) => [x + 6, y]), 4, 2, 9); P.tone.globalAlpha = 1; }
+    if (i % 9 === 4) stroke(P.cap, pts.slice(0, 7 + r.int(17)), 9, 3, 4);        // the cap plate carries fresh lava here
+  }
+  blob(P.cap, cx, 84, 60, 9); stroke(P.line, edge, 3.5, 3.5, 3.5);
+  return { w: W, h: H, data: P.pack(), repeat: false };
+}
+
+// Steep green walls standing in cloud.
+export function carveGorge() {
+  const W = 2048, H = 640, P = plates(W, H), r = makeRng(58), peaks = [];
+  for (let i = 0; i < 13; i++) peaks.push({ x: (i + r.range(-0.3, 0.3)) / 13 * W, w: r.range(90, 190), h: H * (i % 3 === 0 ? r.range(0.7, 0.94) : r.range(0.34, 0.66)), st: r.int(1e6) });
+  peaks.sort((a, b) => b.h - a.h);
+  for (const m of peaks) again(W, (dx) => {
+    const x = m.x + dx, q = makeRng(m.st); if (x + m.w < -40 || x - m.w > W + 40) return;
+    const pts = []; for (let i = 0; i <= 36; i++) { const t = i / 36 * 2 - 1; pts.push([x + Math.sign(t) * Math.abs(t) ** 0.72 * m.w + q.range(-4, 4), H - m.h * (1 - Math.abs(t) ** 3.2) + q.range(-3, 3)]); }
+    const shape = (g) => { g.beginPath(); pts.forEach((v) => g.lineTo(...v)); g.lineTo(x + m.w, H); g.lineTo(x - m.w, H); g.fill(); };
+    shape(P.body); for (const g of [P.line, P.cap]) clear(g, shape);
+    const gr = P.tone.createLinearGradient(0, H - m.h, 0, H - m.h * 0.25); gr.addColorStop(0, '#000'); gr.addColorStop(1, '#fff'); P.tone.fillStyle = gr; shape(P.tone); P.tone.fillStyle = '#fff';
+    P.line.globalAlpha = 0.85; stroke(P.line, pts, 1.6, 1.6, 2.4); P.line.globalAlpha = 0.45;
+    for (let i = 0; i < 13; i++) { const s = pts[4 + q.int(28)], l = q.range(40, 150); stroke(P.line, curve(s[0], s[1] + 4, s[0] + q.range(-9, 9), s[1] + l * 0.5, s[0] + (s[0] - x) * 0.12, s[1] + l, 8), 1, 0.6, 3); } P.line.globalAlpha = 1;
+    P.cap.save(); P.cap.globalAlpha = 0.9; stroke(P.cap, pts.map(([u, v]) => [u, v + 6]), 9, 9, 8); P.cap.restore();
+    for (let i = 0; i < 11; i++) { const s = pts[7 + q.int(22)]; littlePine(P, s[0], s[1] + 4, q.range(18, 38), q, q.range(-1, 1)); }
+  });
+  return { w: W, h: H, data: P.pack(), repeat: true };
+}
+
+// Rocks standing in the sea, each with what it can hold.
+export function carveStacks() {
+  const W = 2048, H = 384, P = plates(W, H), r = makeRng(44);
+  for (const [cx, w, h] of [[250, 74, 250], [372, 36, 120], [840, 40, 96], [1330, 120, 170], [1470, 48, 270], [1560, 26, 70], [1880, 30, 60]]) {
+    const pts = [[cx - w, H]]; for (let i = 0; i <= 16; i++) { const t = i / 16 * 2 - 1; pts.push([cx + Math.sign(t) * Math.abs(t) ** 0.6 * w * (0.92 + r.range(-0.09, 0.09)), H - h * (1 - Math.abs(t) ** 4 * 0.86) + r.range(-6, 6)]); } pts.push([cx + w, H]);
+    const shape = (g) => { g.beginPath(); pts.forEach((q) => g.lineTo(...q)); g.fill(); };
+    shape(P.body); P.tone.save(); P.tone.beginPath(); pts.forEach((q) => P.tone.lineTo(...q)); P.tone.clip(); P.tone.fillRect(cx - w, H - h * 1.1, w * 0.8, h * 1.1); P.tone.restore(); stroke(P.line, pts, 2.4, 2.4, 1.5);
+    for (let i = 0; i < h / 13; i++) { const y = H - r.range(0.04, 0.92) * h, x = cx + r.range(-0.6, 0.5) * w; stroke(P.line, [[x, y], [x + r.range(8, 22), y + r.range(3, 10)], [x + r.range(10, 26), y + r.range(16, 34)]], 2.6, 0.8); }
+    stroke(P.cap, pts.slice(4, 14), 7, 7, 5); for (let i = 0; i < Math.round(w / 20); i++) littlePine(P, cx + r.range(-0.6, 0.6) * w, H - h + 10, r.range(34, 74), r, r.range(0.3, 1.2));
+    for (let i = -4; i <= 4; i++) { clear(P.line, (g) => blob(g, cx + i * w * 0.27, H - 4, w * 0.2, 8)); blob(P.tone, cx + i * w * 0.27, H - 4, w * 0.2, 6 + r.range(0, 4)); blob(P.body, cx + i * w * 0.27, H - 4, w * 0.2, 9); }
   }
   return { w: W, h: H, data: P.pack(), repeat: true };
 }
@@ -518,6 +631,33 @@ const B = {
       for (const g of [P.body, P.cap]) { g.beginPath(); z.forEach((v) => g.lineTo(...v)); g.fill(); } P.line.beginPath(); z.forEach((v) => P.line.lineTo(...v)); P.line.closePath(); P.line.stroke();
     }
   },
+  // Upturned root plate of a thrown tree; the trunk leaves to the right.
+  roots(P) {
+    const r = makeRng(12); smooth(P.body, [[0.05, 0], [-0.22, -0.02], [-0.34, -0.3], [-0.28, -0.62], [-0.08, -0.72], [0.12, -0.5], [0.2, -0.2]]); P.body.fill();
+    for (let i = 0; i < 17; i++) { const a = Math.PI * (0.62 + 0.85 * i / 16) + r.range(-0.1, 0.1), l = r.range(0.2, 0.42), x = -0.1 + Math.cos(a) * 0.14, y = -0.36 + Math.sin(a) * 0.24, pts = curve(x, y, x + Math.cos(a) * l * 0.6, y + Math.sin(a) * l * 0.6 + r.range(-0.1, 0.1), x + Math.cos(a) * l, y + Math.sin(a) * l, 8); stroke(P.body, pts, 0.07, 0.012); stroke(P.line, pts.map(([u, v]) => [u + 0.008, v + 0.008]), 0.02, 0.006); }
+    for (let i = 0; i < 9; i++) blob(P.tone, r.range(-0.24, 0.06), r.range(-0.6, -0.1), r.range(0.02, 0.05), 0.02);
+    blob(P.cap, -0.08, -0.66, 0.16, 0.05);
+  },
+  // A wave about to fall, clawed at the lip; it runs to the right.
+  wave(P) {
+    const lip = curve(0.02, -0.92, 0.36, -0.98, 0.46, -0.56, 14), back = curve(-0.72, 0, -0.42, -0.86, 0.02, -0.92, 16), hollow = curve(0.46, -0.56, 0.1, -0.62, 0.5, 0, 12);
+    P.body.beginPath(); for (const q of [...back, ...lip, ...hollow]) P.body.lineTo(...q); P.body.closePath(); P.body.fill();
+    for (let i = 0; i < 7; i++) { const k = 0.12 * i; stroke(P.tone, curve(-0.62 + k * 0.9, -0.02, -0.3 + k * 0.6, -0.72 + k * 0.6, 0.12 + k * 0.2, -0.78 + k * 0.7, 14), 0.02, 0.02, 0.035); }
+    stroke(P.line, back, 0.014, 0.016); stroke(P.line, hollow, 0.012, 0.014);
+    const r = makeRng(31);
+    for (let i = 0; i < 30; i++) { const q = i < 9 ? back[8 + (i % 9)] : lip[Math.floor((i - 9) / 21 * 14)], R = r.range(0.035, 0.075), x = q[0] + r.range(-0.03, 0.04), y = q[1] + r.range(-0.03, 0.03); for (const g of [P.body, P.cap]) blob(g, x, y, R, R); if (i > 9) { const a = Math.PI * r.range(0.25, 0.6), l = r.range(0.08, 0.17); for (const g of [P.body, P.cap]) stroke(g, curve(x, y, x + 0.05, y + l * 0.4, x + Math.cos(a) * l, y + Math.sin(a) * l, 6), 0.05, 0.012); P.line.globalAlpha = 0.55; stroke(P.line, curve(x + 0.012, y, x + 0.06, y + l * 0.4, x + Math.cos(a) * l + 0.01, y + Math.sin(a) * l, 6), 0.012, 0.004); P.line.globalAlpha = 1; } }
+    for (let i = 0; i < 14; i++) { const x = r.range(0.2, 0.78), y = -r.range(0.45, 0.98); for (const g of [P.body, P.cap]) blob(g, x, y, r.range(0.008, 0.02), r.range(0.008, 0.02)); }
+  },
+  gull(P, { up = 1 }) { for (const g of [P.body, P.line]) { const k = g === P.body ? 1.6 : 0.7; for (const q of [-1, 1]) stroke(g, curve(0, -0.45, q * 0.25, -0.45 - 0.42 * up, q * 0.6, -0.42 - 0.16 * up, 10), 0.03 * k, 0.012 * k, 0.03 * k); } P.tone.fillStyle = '#fff'; blob(P.tone, 0, -0.45, 0.1, 0.05); },
+  // A sculling boat drawn up on the bank, with its pole and a paper lamp.
+  ferry(P) {
+    const h = [[-0.92, -0.3], [-0.5, -0.15], [0.35, -0.13], [0.95, -0.36], [0.8, -0.07], [0.42, 0], [-0.46, 0], [-0.78, -0.08]];
+    P.body.beginPath(); h.forEach((q) => P.body.lineTo(...q)); P.body.fill(); P.line.lineWidth = 0.018; P.line.beginPath(); h.forEach((q) => P.line.lineTo(...q)); P.line.closePath(); P.line.stroke();
+    stroke(P.tone, [[-0.84, -0.22], [-0.46, -0.1], [0.36, -0.085], [0.86, -0.26]], 0.05, 0.05); for (const x of [-0.4, -0.05, 0.3]) stroke(P.line, [[x, -0.15], [x + 0.03, -0.02]], 0.012, 0.01);
+    const m = [[-0.34, -0.12], [-0.34, -0.42], [-0.28, -0.5], [0.24, -0.5], [0.3, -0.42], [0.3, -0.12]]; P.body.beginPath(); m.forEach((q) => P.body.lineTo(...q)); P.body.fill(); P.tone.beginPath(); m.forEach((q) => P.tone.lineTo(...q)); P.tone.fill(); P.line.lineWidth = 0.012; P.line.beginPath(); m.forEach((q) => P.line.lineTo(...q)); P.line.stroke(); for (let i = 0; i < 9; i++) stroke(P.line, [[-0.3 + i * 0.07, -0.49], [-0.31 + i * 0.075, -0.14]], 0.006, 0.006);
+    for (const g of [P.body, P.line]) { stroke(g, [[0.7, -0.2], [0.72, -1.0]], 0.022, 0.018); stroke(g, [[0.72, -0.98], [0.56, -0.94]], 0.014, 0.012); stroke(g, [[-0.95, -0.55], [0.5, -0.16]], 0.016, 0.022); }
+    for (const g of [P.body, P.cap]) blob(g, 0.56, -0.8, 0.065, 0.1); P.line.lineWidth = 0.01; P.line.beginPath(); P.line.ellipse(0.56, -0.8, 0.065, 0.1, 0, 0, TAU); P.line.stroke();
+  },
   petal(P) { P.tone.fillStyle = '#fff'; for (const g of [P.body, P.tone]) { g.beginPath(); g.moveTo(0, -0.1); g.bezierCurveTo(-0.45, -0.4, -0.35, -0.95, -0.07, -0.86); g.lineTo(0, -0.76); g.lineTo(0.07, -0.86); g.bezierCurveTo(0.35, -0.95, 0.45, -0.4, 0, -0.1); g.fill(); } },
   star(P, { k = 5 }) { const r = makeRng(k); starLeaf(P.body, 0, -0.45, 0.45, 0.1); P.line.globalAlpha = 0.5; stroke(P.line, [[0, -0.1], [0, -0.75]], 0.03, 0.01); P.line.globalAlpha = 1; starLeaf(P.tone, 0, -0.45, 0.3, 0.1 + r.range(0, 0.1)); },
   ember(P) { blob(P.body, 0, -0.5, 0.42, 0.42); blob(P.cap, 0, -0.5, 0.42, 0.42); },
@@ -528,7 +668,7 @@ const B = {
   puff(P, { k = 1 }) { const r = makeRng(40 + k); for (let i = 0; i < 9; i++) { const a = i / 9 * TAU; blob(P.body, Math.cos(a) * 0.26, -0.5 + Math.sin(a) * 0.2, r.range(0.14, 0.24), r.range(0.13, 0.2)); } blob(P.body, 0, -0.5, 0.3, 0.24); for (let i = 0; i < 3; i++) stroke(P.tone, curve(-0.3 + i * 0.2, -0.42 - i * 0.05, -0.1 + i * 0.15, -0.62, 0.1 + i * 0.1, -0.45, 8), 0.02, 0.006); },
 };
 export const BEASTS = {};
-export const SIZE = { wolf: 0.54, crane: 0.6, boat: 0.56, goose: 0.6, shrine: 0.8, torii: 0.8, lantern: 0.85, sail: 0.85 };   // share of a cell one unit takes
+export const SIZE = { roots: 0.85, wave: 0.62, gull: 0.75, ferry: 0.5, wolf: 0.54, crane: 0.6, boat: 0.56, goose: 0.6, shrine: 0.8, torii: 0.8, lantern: 0.85, sail: 0.85 };   // share of a cell one unit takes
 export function carveBeasts() {
   const list = [
     ['deerWalk', 'deer', { step: 1, ph: 0 }], ['deerWalk', 'deer', { step: 1, ph: 1.57 }], ['deerWalk', 'deer', { step: 1, ph: 3.14 }], ['deerWalk', 'deer', { step: 1, ph: 4.71 }],
@@ -537,6 +677,7 @@ export function carveBeasts() {
     ['crane', 'crane', { up: 0.75 }], ['crane', 'crane', { up: 0.2 }], ['crane', 'crane', { up: -0.42 }], ['goose', 'goose', { up: -0.5 }],
     ['craneStand', 'craneStand', {}], ['sail', 'sail', {}], ['boat', 'boat', {}], ['lantern', 'lantern', {}], ['shrine', 'shrine', {}], ['torii', 'torii', {}], ['petal', 'petal', {}], ['star', 'star', {}],
     ['ember', 'ember', {}], ['flame', 'flame', {}], ['puff', 'puff', { k: 1 }], ['puff', 'puff', { k: 2 }], ['rope', 'rope', {}],
+    ['roots', 'roots', {}], ['wave', 'wave', {}], ['gull', 'gull', { up: 1 }], ['gull', 'gull', { up: -0.3 }], ['ferry', 'ferry', {}],
   ];
   const rows = Math.ceil(list.length / COLS), P = plates(CELL * COLS, CELL * rows);
   list.forEach(([name, fn, o], i) => {

@@ -14,7 +14,7 @@ for (const { id, title } of GAMES) {
   games.push({
     id, title, full: line(full), soak: line(soak),
     forces: full?.forces ?? {}, shocks: full?.shocks ?? {}, bands: (soak ?? full).bands,
-    runs: (soak ?? full).runs.filter((r) => ['afk', 'greedy'].includes(r.policy)).map((r) => ({
+    runs: (soak ?? full).runs.filter((r) => !r.world && ['afk', 'greedy'].includes(r.policy)).map((r) => ({
       policy: r.policy, seed: r.seed,
       vitals: Object.fromEntries(Object.entries(r.charts).map(([k, a]) => [k, { a: a.map(r3), min: r3(r.vitals[k].min), max: r3(r.vitals[k].max) }])),
     })),

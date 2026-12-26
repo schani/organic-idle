@@ -10,6 +10,8 @@ const ROWS = 20;
 const STAGGER = 5;               // each plant grows once every this many ticks
 const STEPS = YEAR / STAGGER;
 const BINS = 24;                 // blight strains, one per leaf chemistry
+const CULM = 24;                 // how high bamboo stands
+const SHORE = [7, 4];             // cells of beach at either end of a coast
 const CAP = 160;                 // array space per plant; upkeep keeps real trees far below it
 
 export const GENES = ['angle', 'apical', 'trop', 'inter', 'leaf', 'shade', 'hold', 'flush', 'dens', 'root', 'bark', 'seed', 'sprout', 'tannin', 'chem', 'bloom', 'hue'];
@@ -28,11 +30,42 @@ const FOUNDERS = [
   [.35, .08, .62, .30, .45, .20, .20, .20, .40, .50, .20, .20, .95, .20, .95, .75, .70], // plum scrub
 ];
 
+// What differs from one ground to another. Everything else is the same wood.
+const PLAIN = {
+  dim: 0.15, cast: 0.26,        // light a crown takes for itself, and from what is under it
+  upkeep: 0.0055, push: 0.28,   // cost of standing wood; how fast stores turn into shoots
+  gales: 1, gust: 0.57, rains: 1, snows: 1, sparks: 0.8, blow: 0,
+  lean: 0.00042,                // richness that weathers out of the rock
+  reach: 24, sail: 2, nip: 1.4, rot: 0.0036, fawns: 0.06, hunger: 0.0105,
+  girth: 0.9,                   // how far a thick trunk alone stands fire
+  ill: 0.13, spread: 0.7, prime: 9,
+  seeds: [0, 1, 2, 3, 4, 5, 6],
+  need: 0.31, crowd: 1.15, drift: 0.006,   // light and elbow room for a seedling; seeds from elsewhere
+};
+// The weather keeps a temper for a decade or two, and the wood is shaped by it.
+export const ERAS = {
+  calm: { ji: '長閑', reading: 'Nodoka', en: 'Quiet Years', gales: 0.6, rains: 1, snows: 0.8, sparks: 0.8 },
+  wind: { ji: '大風', reading: 'Ōkaze', en: 'Great Winds', gales: 2, rains: 1, snows: 0.9, sparks: 1 },
+  snow: { ji: '深雪', reading: 'Miyuki', en: 'Deep Snows', gales: 0.8, rains: 1.2, snows: 2.2, sparks: 0.6 },
+  sun: { ji: '日照', reading: 'Hideri', en: 'Long Drought', gales: 0.9, rains: 0.5, snows: 0.6, sparks: 1.5 },
+  rain: { ji: '長雨', reading: 'Nagaame', en: 'Long Rains', gales: 0.9, rains: 1.8, snows: 1, sparks: 0.5 },
+};
+const AIRS = ['gales', 'rains', 'snows', 'sparks'];
+export const GROUNDS = {
+  home: PLAIN,
+  // Sea at one end, and wind from it all year. Hard-leaved trees at the front keep the salt off whatever stands behind.
+  iso: { ...PLAIN, drift: 0.009, blow: 0.5, salt: 0.1, gales: 1, gust: 0.7, snows: 0.4, sparks: 0.5, lean: 0.0003, seeds: [0, 0, 1, 5, 6, 3] },
+  // Pressure builds under the mountain and comes out as rock. Every flow starts the ground again from nothing.
+  kazan: { ...PLAIN, vent: 1 / (YEAR * 4.5), sparks: 0.7, rains: 0.9, lean: 0.001, drift: 0.013, seeds: [0, 0, 2, 3, 4, 6, 1] },
+  // Bamboo closes over everything, until a whole clone flowers and dies in one year.
+  take: { ...PLAIN, bamboo: 1, gales: 0.6, rains: 1.4, snows: 0.6, sparks: 0.6, seeds: [1, 2, 3, 4, 5, 6] },
+};
+
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
-const wrapX = (x) => ((x % WORLD) + WORLD) % WORLD;
-export const gap = (a, b) => { const d = Math.abs(a - b) % WORLD; return d > WORLD / 2 ? WORLD - d : d; };
+const wrapX = (x) => (x >= 0 && x < WORLD ? x : ((x % WORLD) + WORLD) % WORLD);
+export const gap = (a, b) => { let d = Math.abs(a - b); if (d >= WORLD) d %= WORLD; return d > WORLD / 2 ? WORLD - d : d; };
 export const toward = (a, b) => { let d = (b - a) % WORLD; if (d > WORLD / 2) d -= WORLD; if (d < -WORLD / 2) d += WORLD; return d; };
-const cellOf = (x) => Math.floor(wrapX(x) / CW) % CELLS;
+const cellOf = (x) => (wrapX(x) / CW | 0) % CELLS;
 const bump = (p, a, b, soft) => clamp((p - a) / soft, 0, 1) * clamp((b - p) / soft, 0, 1);
 
 /* ---------- form: how a genome reads to an eye ---------- */
@@ -74,19 +107,23 @@ export function leafing(g, ph) {
 }
 export const leafFall = (g) => 0.54 + 0.36 * g[HOLD];
 export const inBloom = (g, ph) => g[BLOOM] > 0.5 && g[HOLD] <= 0.5 ? bump(ph, 0.0 + 0.1 * g[FLUSH], 0.13 + 0.1 * g[FLUSH], 0.03) : 0;
+// 0 new, 1 full; eight nights from one new moon to the next.
+export const moonOf = (t) => 0.5 - 0.5 * Math.cos((Math.floor(t / DAY) % 8 + 8) % 8 / 8 * Math.PI * 2);
 export const wantsLight = (g) => 0.05 + 0.15 * (1 - g[SHADE]);
 
 export const meta = {
   id: 'hanga', title: 'Hanga', tagline: 'A forest that evolves, printed fresh each moment.',
   ticksPerSecond: 1, warmup: 5400, botEvery: 5, offlineCap: 8 * 3600, cycle: YEAR,
+  // each is what a year has averaged
   vitals: {
-    cover: { lo: 0.02, hi: 1, desc: 'share of the ground under a crown' },
-    canopy: { lo: 0, hi: 80, desc: 'trees taller than twelve shaku' },
-    kinds: { lo: 1, hi: 30, desc: 'effective number of kinds' },
-    litter: { lo: 0.05, hi: 1.2, desc: 'fallen leaves and wood per pace' },
-    soil: { lo: 0.3, hi: 2, desc: 'richness of the soil' },
-    deer: { lo: 0, hi: 60, desc: 'deer' },
-    blight: { lo: 0, hi: 0.8, desc: 'mean sickness of the trees' },
+    canopy: { lo: 7, hi: 96, desc: 'trees taller than twelve shaku' },
+    height: { lo: 15, hi: 47.5, desc: 'mean height of the ten tallest' },
+    kinds: { lo: 6.5, hi: 44, desc: 'kinds of tree alive' },
+    forms: { lo: 1, hi: 9.8, desc: 'different silhouettes among grown trees' },
+    nursery: { lo: 5, hi: 60, desc: 'saplings' },
+    deer: { lo: 0.1, hi: 38, desc: 'deer' },
+    litter: { lo: 0.16, hi: 1.28, desc: 'fallen leaves and wood per pace' },
+    soil: { lo: 0.23, hi: 1.95, desc: 'richness of the soil' },
   },
   forces: {
     shade: 'leaves darken what is below them',
@@ -103,6 +140,11 @@ export const meta = {
     greatfire: 'the whole strip burns',
     pestilence: 'every strain of blight breaks out at once',
   },
+  worlds: {
+    iso: { title: 'Salt Shore', desc: 'Sea at one end, and wind from it. The front trees keep the salt off the rest.', vitals: { canopy: { lo: 6, hi: 90 }, soil: { lo: 0.15, hi: 1.3 } } },
+    kazan: { title: 'Fire Mountain', desc: 'The ground is remade by lava, patch by patch, and each patch is as old as its last flow.', vitals: { canopy: { lo: 2.5, hi: 85 }, height: { lo: 10, hi: 53 }, kinds: { lo: 3.5, hi: 40 }, forms: { lo: 0.9, hi: 9.8 }, nursery: { lo: 2.5, hi: 56 }, litter: { lo: 0.06, hi: 1.4 }, soil: { lo: 0.24, hi: 2 } } },
+    take: { title: 'Bamboo Valley', desc: 'Bamboo shuts out the light, until a whole grove flowers and dies in one year.', vitals: { canopy: { lo: 3, hi: 90 }, height: { lo: 11, hi: 55 }, kinds: { lo: 4, hi: 40 }, forms: { lo: 0.9, hi: 9.8 }, nursery: { lo: 3, hi: 54 }, soil: { lo: 0.32, hi: 2.2 } } },
+  },
 };
 
 export const SEALS = [
@@ -116,8 +158,11 @@ export const SEALS = [
   { id: 'crane', cost: 700 },
   { id: 'wolf', cost: 950 },
   { id: 'rain', cost: 1300 },
+  { id: 'era', cost: 1700 },
+  { id: 'boat', cost: 2400 },
 ];
-const USE = { sow: 3, rope: 8, print: 12, lantern: 14, axe: 6, graft: 16, burn: 12, shrine: 30, crane: 40, wolf: 45, rain: 40 };
+export const FARE = 150;
+const USE = { sow: 3, rope: 8, print: 12, lantern: 14, axe: 6, graft: 16, burn: 12, shrine: 30, crane: 40, wolf: 45, rain: 40, era: 120 };
 
 // The lie of the land, -1 (hollow: damp and rich) to 1 (knoll: dry and thin).
 export function rise(land, x) {
@@ -128,29 +173,22 @@ export function rise(land, x) {
 /* ---------- packing ---------- */
 
 const A64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-const B64 = new Uint8Array(128);
-for (let i = 0; i < 64; i++) B64[A64.charCodeAt(i)] = i;
+// Fifteen bits a character: storage counts characters, and four grounds have to fit.
+const BASE = 0x3400, CUT = 2;
 function pack(arr) {
   const b = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
-  let s = '';
-  for (let i = 0; i < b.length; i += 3) {
-    const v = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
-    s += A64[v >> 18] + A64[(v >> 12) & 63] + A64[(v >> 6) & 63] + A64[v & 63];
-  }
-  return s;
+  let s = '', v = 0, k = 0;
+  for (let i = 0; i < b.length; i++) { v |= b[i] << k; k += 8; if (k >= 15) { s += String.fromCharCode(BASE + (v & 32767)); v >>= 15; k -= 15; } }
+  return k ? s + String.fromCharCode(BASE + v) : s;
 }
 function unpack(str, arr) {
   const b = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
-  for (let i = 0, j = 0; i < str.length; i += 4) {
-    const v = (B64[str.charCodeAt(i)] << 18) | (B64[str.charCodeAt(i + 1)] << 12) | (B64[str.charCodeAt(i + 2)] << 6) | B64[str.charCodeAt(i + 3)];
-    if (j < b.length) b[j++] = v >> 16;
-    if (j < b.length) b[j++] = v >> 8;
-    if (j < b.length) b[j++] = v;
-  }
+  let v = 0, k = 0, j = 0;
+  for (let i = 0; i < str.length; i++) { v |= (str.charCodeAt(i) - BASE) << k; k += 15; while (k >= 8 && j < b.length) { b[j++] = v; v >>= 8; k -= 8; } }
   return arr;
 }
 
-// A tree small enough to keep in an album, five characters a joint: parent, angle, length, girth.
+// A tree small enough to keep in an album, two characters a joint: parent, angle, length, girth.
 export function sketch(p, most = 44) {
   const at = [], pick = Array.from({ length: p.n }, (_, i) => i);
   // the thinnest twigs are left out; a joint is never kept without what carries it
@@ -159,19 +197,19 @@ export function sketch(p, most = 44) {
   let s = '';
   for (const i of pick) {
     const a = Math.round((clamp(p.ang[i], -4, 4) + 4) * 500);
-    s += A64[p.par[i] < 0 ? 0 : at[p.par[i]] + 1] + A64[a >> 6] + A64[a & 63] + A64[clamp(Math.round(p.len[i] * 16), 0, 63)] + A64[clamp(Math.round(p.rad[i] * 40), 0, 63)];
+    const v = ((p.par[i] < 0 ? 0 : at[p.par[i]] + 1) << 24) | (a << 12) | (clamp(Math.round(p.len[i] * 16), 0, 63) << 6) | clamp(Math.round(p.rad[i] * 40), 0, 63);
+    s += String.fromCharCode(BASE + (v >> 15), BASE + (v & 32767));
   }
   return s;
 }
 export function unsketch(str, x = 0) {
-  const n = str.length / 5, p = blank(Math.max(1, n));
+  const n = str.length / 2, p = blank(Math.max(1, n));
   p.n = n; p.x = x;
-  const at = (i) => B64[str.charCodeAt(i)];
   for (let i = 0; i < n; i++) {
-    const o = i * 5, q = at(o) - 1;
+    const v = ((str.charCodeAt(i * 2) - BASE) << 15) | (str.charCodeAt(i * 2 + 1) - BASE), q = (v >> 24) - 1;
     p.par[i] = q; p.ord[i] = q < 0 ? 0 : 1;
-    p.ang[i] = ((at(o + 1) << 6) | at(o + 2)) / 500 - 4;
-    p.len[i] = at(o + 3) / 16; p.rad[i] = at(o + 4) / 40;
+    p.ang[i] = ((v >> 12) & 4095) / 500 - 4;
+    p.len[i] = ((v >> 6) & 63) / 16; p.rad[i] = (v & 63) / 40;
   }
   pose(p);
   return p;
@@ -224,6 +262,8 @@ function pose(p) {
 }
 export const LEAFY = [1, 0.55, 0.2, 0, 0, 0, 0, 0, 0, 0, 0];
 
+const ROOTS = Array.from({ length: CAP + 1 }, (_, i) => Math.sqrt(i));
+
 function addNode(p, parent, ang, len, ord, vig) {
   if (!room(p)) return -1;
   const i = p.n++;
@@ -231,20 +271,21 @@ function addNode(p, parent, ang, len, ord, vig) {
   return i;
 }
 
-const TRAITS = ['id', 'x', 'kind', 'e', 'nut', 'born', 'leaf', 'sick', 'dead', 'died', 'fall', 'fellAt', 'char', 'rope', 'graft', 'rot', 'hurt', 'stump', 'tested', 'told', 'gone'];   // whatever is zero is left out of a save
+const TRAITS = ['id', 'x', 'kind', 'e', 'nut', 'born', 'leaf', 'sick', 'dead', 'died', 'fall', 'fellAt', 'char', 'rope', 'graft', 'afar', 'rot', 'hurt', 'stump', 'tested', 'told', 'gone'];   // whatever is zero is left out of a save
+const short = (v) => Math.round(v * 1e4) / 1e4;
 const NONE = Object.fromEntries(TRAITS.map((k) => [k, 0]));
 const gone = new Uint8Array(CAP), slot = new Int16Array(CAP);
 // Drops every flagged node with all it carries; returns the share lost.
 function shed(p) {
-  const n0 = p.n;
+  const n0 = p.n, { par, ord, age, ang, len, rad, vig } = p;
   let m = 0;
   for (let i = 0; i < n0; i++) {
-    const q = p.par[i];
+    const q = par[i];
     if (q >= 0 && gone[q]) gone[i] = 1;
     if (gone[i]) continue;
     slot[i] = m;
-    if (m !== i) for (const k of KEEP) p[k][m] = p[k][i];
-    p.par[m] = q < 0 ? -1 : slot[q];
+    if (m !== i) { ord[m] = ord[i]; age[m] = age[i]; ang[m] = ang[i]; len[m] = len[i]; rad[m] = rad[i]; vig[m] = vig[i]; }
+    par[m] = q < 0 ? -1 : slot[q];
     m++;
   }
   p.n = m;
@@ -256,16 +297,52 @@ function shed(p) {
 /* ---------- the world ---------- */
 
 const F32 = (n, v = 0) => new Float32Array(n).fill(v);
-const FIELDS = { soil: CELLS, litter: CELLS, wet: CELLS, grass: CELLS, burn: CELLS, scorch: CELLS, trod: CELLS, low: CELLS, nurse: CELLS, floor: CELLS, blight: BINS, lit: ROWS * CELLS };
+const FIELDS = { lava: CELLS, bam: CELLS, clan: CELLS, brine: CELLS, soil: CELLS, litter: CELLS, wet: CELLS, grass: CELLS, burn: CELLS, scorch: CELLS, trod: CELLS, low: CELLS, nurse: CELLS, floor: CELLS, blight: BINS, lit: ROWS * CELLS };
+// Sheets that are pulled once, when the thing itself happens, and what each earns.
+export const RARE = {
+  rainbow: 20, fireflies: 25, firenight: 25, moonpine: 30, willowsnow: 30, bolt: 40, snowbloom: 40, wolfmoon: 50, cranesnow: 50, foxfire: 60, alone: 50, comet: 80, ancient: 80, wedded: 60, whitestag: 120, allforms: 100, skyscraper: 50,
+  breakers: 60, greatwave: 80, firemountain: 60, firstgreen: 60, bambooflower: 60, overbamboo: 60, moonbamboo: 60,
+};
 const PRINTS = 53;               // sheets in the album, as on the Tōkaidō; beyond this the commonest is given away
 
-export function createSim({ seed = 1, ablate = [] } = {}) {
+// What the traveller keeps, whatever ground they stand on.
+const LEDGER = ['clock', 'ink', 'renown', 'owned', 'album', 'series', 'pulled', 'tally', 'at', 'seenKeys', 'lastPull', 'away', 'wear'];
+
+export function createSim({ seed = 1, ablate = [], world } = {}) { return roam(plant(seed, ablate, world)); }
+export function loadSim(str) { return roam(wake(JSON.parse(str))); }
+
+// One sim that can stand on different grounds; the others sleep in `away`.
+function roam(first) {
+  let cur = first;
+  function travel(o) {
+    const to = o && typeof o === 'object' ? o.world : null, s = cur.state;
+    if (typeof to !== 'string' || !Object.hasOwn(GROUNDS, to) || to === s.world || !s.owned.includes('boat')) return false;
+    const fare = to === 'home' ? 0 : FARE; if (s.ink < fare) return false;
+    const pouch = cur.pouch(), seed = cur.rng.int(2 ** 31), held = { ...s.away, [s.world]: cur.pack() }, asleep = held[to];
+    delete held[to];
+    const next = asleep ? wake(asleep) : plant(seed, s.ablate, to);
+    for (const k of LEDGER) next.state[k] = s[k];
+    next.state.away = held; next.state.ink -= fare;
+    if (asleep) next.doze(Math.min(YEAR * 10, s.clock - (asleep.left ?? s.clock)));
+    next.arrive(pouch, !asleep); cur = next;
+    return true;
+  }
+  return {
+    get state() { return cur.state; },
+    tick() { cur.tick(); }, metrics: () => cur.metrics(), drainEvents: () => cur.drainEvents(), actions: () => cur.actions(),
+    act: (id, o) => (id === 'travel' ? travel(o) : cur.act(id, o)), shock: (k) => cur.shock(k), ask: (id) => cur.ask(id), pouch: () => cur.pouch(),
+    progress: () => cur.progress(), save: () => JSON.stringify(cur.pack(true)),
+  };
+}
+
+function plant(seed, ablate, ground) {
   const rng = makeRng(seed);
   const s = {
-    t: 0, ablate, nextId: 1, nextKind: 1,
+    cut: CUT, t: 0, world: Object.hasOwn(GROUNDS, ground) ? ground : 'home', ablate, nextId: 1, nextKind: 1,
     dryness: 0, deep: 0.6, wind: 0, gale: 0, galeFor: 0, galePeak: 0, wetFor: 0, snow: 0, falling: 0, showy: 0.3, fire: 0,
+    herd: 6, nursery: 10, year: { canopy: 25, height: 25, kinds: 12, forms: 6, litter: 0.6 }, fury: 0.3, erupt: 0, clans: {}, nextClan: 1, mast: [], era: 'calm', eraFrom: 0, eraTill: 0, air: [1, 1, 1, 1],
     plants: [], deer: [], wolves: [], props: [], cranes: [], kinds: {},
-    ink: 0, renown: 0, owned: [], album: [], pulled: 0, tally: {}, lastPull: -999, best: { top: 16, age: 9 }, topKind: 0, marks: {}, wear: {}, toll: {}, log: [],
+    clock: 0, ink: 0, renown: 0, owned: [], album: [], series: {}, pulled: 0, tally: {}, at: {}, seenKeys: {}, lastPull: -999, away: {}, sky: {}, best: { top: 16, age: 9 }, topKind: 0, marks: {}, wear: {}, toll: {}, log: [],
   };
   for (const [k, n] of Object.entries(FIELDS)) s[k] = F32(n, { soil: 1.4, litter: 0.5, wet: 0.5, grass: 0.4, lit: 1, blight: 0.02, floor: 1 }[k] ?? 0);
   s.land = [rng.range(0, 6.28), rng.range(0, 6.28), rng.range(0, 6.28), rng.range(0, 6.28)];
@@ -275,12 +352,13 @@ export function createSim({ seed = 1, ablate = [] } = {}) {
   return w.sim;
 }
 
-export function loadSim(str) {
-  const s = JSON.parse(str);
+function wake(saved) {
+  if (saved.cut !== CUT) throw new Error('unknown save');
+  const s = { ...saved }; delete s.left;
   for (const [k, n] of Object.entries(FIELDS)) s[k] = unpack(s[k], F32(n));
   s.plants = s.plants.map(({ nodes, n, ...p }) => {
     const q = Object.assign(blank(Math.max(16, n > 80 ? CAP : n * 2)), NONE, p, { n, g: Array.from(unpack(p.g, new Uint16Array(NG)), (v) => v / 1e3) });
-    for (const k of KEEP) unstow(k, nodes[k], q[k], n);
+    nodes.split(',').forEach((str, i) => unstow(KEEP[i], str, q[KEEP[i]], n));
     pose(q);
     return q;
   });
@@ -289,8 +367,10 @@ export function loadSim(str) {
 
 function world(s) {
   const rng = makeRng(s.rng);
+  const K = GROUNDS[s.world];
   const off = Object.fromEntries(s.ablate.map((k) => [k, true]));
   const den = F32(ROWS * CELLS);
+  const sea = (c) => !!K.salt && (c < SHORE[0] || c >= CELLS - SHORE[1]);
   const site = F32(CELLS).map((_, c) => rise(s.land, (c + 0.5) * CW));
   let events = [];
   const say = (type, d = {}) => { if (events.length < 400) events.push({ type, t: s.t, ...d }); };
@@ -305,15 +385,18 @@ function world(s) {
       if (p.dead) { if (p.fall) for (let y = 0; y < p.top; y += CW) s.nurse[cellOf(p.x + p.fall * y)] = 1; continue; }
       const on = leafing(p.g, ph) * 0.92 + 0.08, size = (0.42 + 0.3 * p.g[LEAF] + 0.25 * p.g[SHADE]) * on * (1 - 0.5 * p.sick);
       const taste = 1 - 0.85 * p.g[TANNIN];
-      for (let i = 0; i < p.n; i++) {
-        const a = LEAFY[p.up[i]];
+      const { px, py, up, n } = p;
+      for (let i = 0; i < n; i++) {
+        const a = LEAFY[up[i]];
         if (!a) continue;
-        const c = cellOf(p.x + p.px[i]), y = p.py[i], r = Math.min(ROWS - 1, y / 2 | 0);
+        const y = py[i], r = Math.min(ROWS - 1, y / 2 | 0); let c = (p.x + px[i]) / CW | 0; if (p.x + px[i] < 0 || c >= CELLS) c = cellOf(p.x + px[i]);
         den[r * CELLS + c] += a * size;
         if (y < REACH) s.low[c] += a * on * taste;
       }
     }
     for (let c = 0; c < CELLS; c++) s.low[c] *= 1 - 0.8 * s.nurse[c];
+    if (K.bamboo) for (let c = 0; c < CELLS; c++) if (s.bam[c]) { const b = s.bam[c], r = Math.round(CULM * Math.sqrt(b) / 2); for (let k = 0; k <= r; k++) den[k * CELLS + c] += b * (k > r - 5 ? 1.5 : 0.15); s.low[c] += 0.4 * b * (1 - b); }
+    if (K.salt) salting();
     if (off.shade) { s.lit.fill(1); s.floor.fill(1); return; }
     const T = tmp; T.fill(1);
     for (let r = ROWS - 1; r >= 0; r--) {
@@ -323,13 +406,23 @@ function world(s) {
         const into = 0.5 * here + 0.25 * (left + right);
         left = here;
         const d = den[r * CELLS + c];
-        s.lit[r * CELLS + c] = d ? into * Math.exp(-0.3 * d) : into;
-        T[c] = d ? into * Math.exp(-0.6 * d) : into;
+        s.lit[r * CELLS + c] = d ? into * Math.exp(-K.dim * d) : into;
+        T[c] = d ? into * Math.exp(-K.cast * d) : into;
       }
     }
     s.floor.set(T);
   }
   const tmp = F32(CELLS);
+  let bare = 0.5;                // share of the sky that reaches the ground
+  // Salt comes in over the beach and is combed out by every crown it passes; open ground lets it in again.
+  function salting() {
+    let q = 1;
+    for (let c = 0; c < CELLS; c++) {
+      if (sea(c)) { s.brine[c] = 1; q = 1; continue; }
+      s.brine[c] = q; let d = 0; for (let r = 1; r < ROWS; r++) d += den[r * CELLS + c];
+      q += 0.02 * (1 - q) - q * 0.35 * (1 - Math.exp(-0.3 * d));
+    }
+  }
   const litAt = (x, y) => s.lit[Math.min(ROWS - 1, Math.max(0, y / 2 | 0)) * CELLS + cellOf(x)];
 
   const spill = (x, amount) => { if (amount > 0) s.litter[cellOf(x)] += amount; };
@@ -372,9 +465,9 @@ function world(s) {
 
   function seedFrom(p, x, tries = 1) {
     const c = cellOf(x), g = p.g, big = g[SEED];
-    const need = 0.46 - 0.22 * big - 0.14 * g[SHADE];
+    const need = K.need - 0.22 * big - 0.14 * g[SHADE];
     if (!off.blight) for (const q of s.plants) if (q.kind === p.kind && !q.dead && q.top > 5 && gap(q.x, x) < 11 && rng.chance(0.55)) return null;
-    const ok = s.floor[c] * (1 - 0.35 * s.grass[c] * (1 - big) * (1 - s.nurse[c])) > need * rng.range(0.7, 1.3) && s.litter[c] < 1 + 1.2 * big + rng.next() && !s.burn[c] && !crowd(x, 1.3);
+    const ok = s.floor[c] * (1 - 0.35 * s.grass[c] * (1 - big) * (1 - s.nurse[c])) > need * rng.range(0.7, 1.3) && s.litter[c] < 1 + 1.2 * big + rng.next() && !s.burn[c] && s.lava[c] < 0.1 && !sea(c) && !crowd(x, K.crowd);
     if (!ok || rng.next() > 0.18 + 0.82 * big) return null;
     let mate = null;
     if (rng.chance(0.5)) { const o = s.plants[rng.int(s.plants.length)]; if (!o.dead && o.kind === p.kind) mate = o; }
@@ -386,29 +479,32 @@ function world(s) {
     const g = p.g, { par, ord, age, ang, len, rad, vig, px, py, tips, up, kids } = p;
     const tol = g[SHADE], amax = 2.2 - 1.5 * tol, ks = 0.8 - 0.68 * tol, resp = 0.15 - 0.11 * tol;
     const c = cellOf(p.x), was = p.leaf, on = leafing(g, ph) * (1 - p.hurt);
-    p.leaf = on; p.hurt = Math.max(0, p.hurt - 0.04);
+    p.leaf = short(on); p.hurt = Math.max(0, p.hurt - 0.04);
     const water = Math.min(1, 0.25 + s.wet[c] + 0.7 * g[ROOT] * s.deep);
     const size = 0.8 + 0.35 * g[LEAF];
-    const L = CELLS - 1;
-    let inc = 0, wood = 0;
+    const L = CELLS - 1, thick = 1.15 - 0.3 * g[DENS], { lit } = s;
+    let inc = 0, wood = 0, bent = false;
     const n = p.n;
     for (let i = 0; i < n; i++) {
       let cx = ((p.x + px[i]) / CW) | 0;
       if (cx < 0) cx += CELLS; else if (cx > L) cx -= CELLS;
       if (cx < 0 || cx > L) cx = cellOf(p.x + px[i]);
       const y = py[i], row = y > 38 ? ROWS - 1 : y < 0 ? 0 : (y / 2) | 0;
-      const q = s.lit[row * CELLS + cx];
+      const q = lit[row * CELLS + cx];
       vig[i] = fine(vig[i] + 0.2 * (q - vig[i]));
       if (age[i] < 60000) age[i]++;
+      // leaders bend back towards upright while the wood is young
+      if (ord[i] === 0 && age[i] < 160 && Math.abs(ang[i]) > 0.34) { ang[i] = fine(ang[i] * 0.988); bent = true; }
       const a = LEAFY[up[i]];
       // hanging leaves turn away from the light
       if (a) inc += (par[i] >= 0 && py[i] < py[par[i]] ? 0.7 * a : a) * (amax * q / (q + ks) * sun - resp);
       wood += tips[i] * len[i];
-      const r = 0.075 * Math.sqrt(tips[i]) * (1.15 - 0.3 * g[DENS]);
+      const r = 0.075 * ROOTS[tips[i]] * thick;
       if (r > rad[i]) rad[i] = fine(Math.min(rad[i] + 0.03, r));
     }
+    if (bent) pose(p);
     const tax = 1 - 0.1 * g[ROOT] - 0.06 * g[BARK] - 0.14 * g[TANNIN] - 0.28 * g[SPROUT] - (g[HOLD] > 0.5 ? 0.1 + 0.2 * (g[HOLD] - 0.5) : 0);
-    p.e += inc * on * size * tax * Math.pow(water, 0.6 + 0.8 * g[LEAF]) * (1 - 0.8 * p.sick) - 0.0072 * wood;
+    p.e += inc * on * size * tax * Math.pow(water, 0.6 + 0.8 * g[LEAF]) * (1 - 0.8 * p.sick) - K.upkeep * wood;
 
     // leaves out, leaves down
     const d = on - was;
@@ -423,14 +519,18 @@ function world(s) {
     // sickness
     if (!off.blight) {
       const b = s.blight[Math.min(BINS - 1, g[CHEM] * BINS | 0)];
-      p.sick += 0.21 * b * (0.4 + 0.9 * rng.next()) * (0.6 + 0.6 * s.wet[c]) * (1.1 - 0.3 * g[TANNIN]) - 0.016 * (p.rope ? 2 : 1) - (nested(p.x) ? 0.02 : 0);
+      p.sick += K.ill * b * (0.4 + 0.9 * rng.next()) * (0.6 + 0.6 * s.wet[c]) * (1.1 - 0.3 * g[TANNIN]) - 0.016 * (p.rope ? 2 : 1) - (nested(p.x) ? 0.02 : 0);
       if (p.sick < 0) p.sick = 0;
       if (p.sick >= 1) return kill(p, 'blight');
     }
 
+    // small hard leaves bear salt best
+    const bare = K.salt && !off.wind ? s.brine[c] * clamp((p.top - 3) / 7, 0, 1) * Math.max(0, s.wind) * (0.25 + 1.1 * g[LEAF]) * (1.25 - 0.6 * g[DENS]) * on : 0;
+    if (bare) { p.sick += K.salt * bare; p.e -= 0.06 * bare * p.all; if (p.sick >= 1) return kill(p, 'salt'); }
+
     // browsing, and shaded tips dying back
     let cut = 0;
-    const floor = wantsLight(g), bite = off.browsing ? 0 : 1 - Math.exp(-1.2 * s.trod[c] * (1 - 0.8 * s.nurse[c]) * (1 - 0.85 * g[TANNIN]));
+    const floor = wantsLight(g), bite = off.browsing ? 0 : 1 - Math.exp(-K.nip * s.trod[c] * (1 - 0.8 * s.nurse[c]) * (1 - 0.85 * g[TANNIN]));
     // when snow hides the grass, deer strip bark
     if (bite && s.snow > 0.3 && p.top > REACH && p.top < 15 && rng.chance(0.08 * bite * (1 - g[BARK]))) return kill(p, 'eaten');
     let worst = -1, low = 9;
@@ -438,6 +538,7 @@ function world(s) {
       if (kids[i]) continue;
       if (py[i] < REACH && bite && rng.next() < bite) { gone[i] = 1; cut++; continue; }
       if (vig[i] < floor && age[i] > 9 && on > 0.5) { gone[i] = 1; cut++; continue; }
+      if (bare && px[i] < -0.5 && rng.next() < 0.06 * bare) { gone[i] = 1; cut++; continue; }
       if (vig[i] < low && age[i] > 4) { low = vig[i]; worst = i; }
     }
     if (p.e < 0) {
@@ -452,7 +553,7 @@ function world(s) {
     }
     if (p.rot >= 1) return kill(p, p.top < 4 ? 'shade' : 'hunger');
     const years = (s.t - p.born) / YEAR;
-    if (years > 6 && rng.chance(0.00012 * (years - 6) ** 1.6 * (2 - 1.8 * g[DENS]) * (p.rope ? 0.35 : 1))) return kill(p, 'age');
+    if (years > K.prime && rng.chance(0.00012 * (years - K.prime) ** 1.6 * (2 - 1.8 * g[DENS]) * (p.rope ? 0.35 : 1))) return kill(p, 'age');
 
     if (ph > 0.03 && ph < 0.48 && on > 0.3) extend(p, c);
     else if (ph > 0.4 && ph < 0.62 && p.all > 5 && p.e > p.all * 0.35) fruit(p);
@@ -461,12 +562,12 @@ function world(s) {
   function extend(p, c) {
     const g = p.g, cost = (0.9 + 0.5 * g[DENS] + 0.2 * g[BARK]) * (0.7 + 0.6 * g[INTER]);
     const feed = s.soil[c] / (s.soil[c] + 0.15 + 0.5 * g[LEAF] + (g[HOLD] > 0.5 ? 0 : 0.15));
-    let tries = Math.min(3, p.e * 0.4 * feed / cost);
+    let tries = Math.min(3, p.e * K.push * feed / cost);
     tries = (tries | 0) + (rng.next() < tries % 1 ? 1 : 0);
     while (tries-- > 0) {
       const { n, par, ord, age, ang, vig, py, px, kids, up } = p;
       let best = -1, all = 0, side = 0;
-      const api = g[APICAL], tall = p.top / (19 + 22 * api);
+      const api = g[APICAL], tall = p.top / (K.reach + 26 * api);
       for (let i = 0; i < n; i++) {
         const o = ord[i], k = kids[i], v = vig[i];
         let w;
@@ -518,7 +619,7 @@ function world(s) {
     }
   }
 
-  const DEATHS = { blight: 1, eaten: 2, shade: 3, hunger: 4, age: 5, fire: 6, storm: 7, axe: 8, snow: 9 };
+  const DEATHS = { blight: 1, eaten: 2, shade: 3, hunger: 4, age: 5, fire: 6, storm: 7, axe: 8, snow: 9, salt: 10, lava: 11 };
   function kill(p, how, dir = 0) {
     if (p.dead) return;
     if (p.top > 4) s.toll[how] = (s.toll[how] ?? 0) + 1;
@@ -548,15 +649,27 @@ function world(s) {
 
   /* weather */
   const EMPTY = F32(CELLS);
+  const AIR = [0, 0, 0, 0];
+  function age() {
+    if (s.t >= s.eraTill) {
+      const all = Object.keys(ERAS).filter((k) => k !== s.era);
+      if (s.t > 0) s.era = rng.pick(all);
+      s.eraFrom = s.t; s.eraTill = s.t + Math.round(YEAR * (8 + 9 * rng.next()));
+      if (s.t > 0) say('era', { k: s.era });
+    }
+    AIRS.forEach((k, i) => { s.air[i] += (ERAS[s.era][k] - s.air[i]) * 0.01; AIR[i] = s.air[i] * K[k]; });
+  }
   function weather(ph) {
+    age();
+    const [gales, rains, snows] = AIR;
     s.dryness += -s.dryness * 0.0035 + rng.gauss() * 0.035;
-    s.wind += (0.12 * Math.sin(s.t / 47) - s.wind) * 0.05 + rng.gauss() * 0.08;
+    s.wind += (K.blow + 0.12 * Math.sin(s.t / 47) - s.wind) * 0.05 + rng.gauss() * 0.08;
     const wetSeason = 1 + 1.1 * bump(ph, 0.24, 0.34, 0.03) + 0.5 * bump(ph, 0.46, 0.6, 0.04) + 0.5 * bump(ph, 0.76, 1, 0.03) - 0.4 * bump(ph, 0.34, 0.46, 0.03);
     if (s.wetFor > 0) s.wetFor--;
-    else if (rng.chance(0.013 * wetSeason * Math.exp(-1.1 * s.dryness))) s.wetFor = 8 + rng.int(22);
+    else if (rng.chance(0.013 * rains * wetSeason * Math.exp(-1.1 * s.dryness))) s.wetFor = 8 + rng.int(22);
     const cold = ph > 0.75 || ph < 0.015;
     s.falling = s.wetFor > 0 ? (cold ? 2 : 1) : 0;
-    if (s.falling === 2) { if (s.snow < 0.05) say('firstsnow'); s.snow = Math.min(1.5, s.snow + 0.045); }
+    if (s.falling === 2) { if (s.snow < 0.05) say('firstsnow'); s.snow = Math.min(1.5, s.snow + 0.045 * snows); }
     else if (s.snow > 0) s.snow = Math.max(0, s.snow - (cold ? 0.002 : 0.05));
     s.deep += ((s.falling === 1 ? 1.6 : s.falling === 2 ? 0.8 : 0) - s.deep) * 0.004;
     if (s.galeFor > 0) {
@@ -565,7 +678,7 @@ function world(s) {
       s.wind += (Math.sign(s.wind || 1) * s.gale - s.wind) * 0.2;
     } else {
       s.gale = 0;
-      if (rng.chance(0.009 + 0.03 * bump(ph, 0.42, 0.62, 0.05))) gale(0.6 + 0.72 * rng.next() ** 2.4);
+      if (rng.chance(gales * (0.009 + 0.03 * bump(ph, 0.42, 0.62, 0.05)))) gale(0.6 + 0.72 * rng.next() ** 2.4);
     }
     // a cold snap after the early leaves are out
     if (ph > 0.05 && ph < 0.14 && s.falling === 0 && rng.chance(0.012)) {
@@ -574,9 +687,20 @@ function world(s) {
     }
   }
   function gale(peak) {
-    s.galePeak = Math.min(1.7, peak); s.galeFor = 26; s.galeAt = rng.range(0, WORLD); s.galeWide = 20 + 30 * rng.next();
-    if (rng.chance(0.3)) s.wind = -s.wind;
+    s.galePeak = Math.min(1.7, peak); s.galeFor = 26; s.galeAt = rng.range(0, WORLD); s.galeWide = 14 + 24 * rng.next();
+    if (!K.blow && rng.chance(0.3)) s.wind = -s.wind;
+    if (K.salt && s.galePeak > 1) surge();
+    if (s.galePeak > 0.8 && !off.fire && rng.chance(0.12)) { const p = living((q) => q.top > 24)[0]; if (p && !p.rope) { say('bolt', { x: p.x, top: p.top }); tell('bolt', p); p.char = 1; kill(p, 'fire'); ignite(cellOf(p.x)); } }
     if (s.galePeak > 0.8) { say('storm', { force: s.galePeak }); s.wetFor = Math.max(s.wetFor, 22); }
+  }
+
+  // The sea comes over the beach and takes what is young or loosely rooted.
+  function surge() {
+    const far = SHORE[0] + Math.round(3 + 26 * (s.galePeak - 1));
+    for (const p of s.plants) if (!p.dead && cellOf(p.x) < far) { if (p.top < 6) kill(p, 'salt'); else p.sick += 0.5 * rng.next() * (1.2 - p.g[ROOT]); }
+    for (let c = 0; c < far; c++) { s.soil[c] *= 0.7; s.grass[c] *= 0.3; s.litter[c] *= 0.4; }
+    say('surge', { x: far * CW });
+    if (s.galePeak > 1.2) tell('greatwave', living((p) => p.top > 10 && cellOf(p.x) < 30)[0]);
   }
 
   function blow(p) {
@@ -584,7 +708,7 @@ function world(s) {
     const up = litAt(p.x, p.top), open = 0.45 + 0.55 * up;
     const sway = g[TROP] < 0.35 ? 0.75 : 1;
     const path = Math.exp(-((gap(p.x, s.galeAt) / s.galeWide) ** 2));
-    const drag = 1.4 * s.gale * s.gale * (0.2 + 0.8 * path) * open * sway * p.top * (0.35 + 0.65 * p.leaf) * (0.8 + 0.4 * g[LEAF]) * (1.1 - 0.5 * g[APICAL]);
+    const drag = K.gust * s.gale * s.gale * (0.2 + 0.8 * path) * open * sway * p.top * Math.pow(p.top / 20, K.sail) * (0.35 + 0.65 * p.leaf) * (0.8 + 0.4 * g[LEAF]) * (1.1 - 0.5 * g[APICAL]);
     const hold = (3 + 9 * g[ROOT] + 11 * g[DENS]) * (0.8 + 0.12 * Math.sqrt(p.all)) * (1 - 0.6 * p.sick) * (p.top < 7 ? 5 : 1);
     if (drag * rng.range(0.6, 1.3) > hold) { say('fall', { id: p.id, x: p.x, top: p.top }); if (p.top > 18) tell('fallen', p); kill(p, 'storm', dir); }
     else if (drag > hold * 0.45) lose(p, (i) => !p.kids[i] && p.ord[i] > 0 && rng.chance(0.12 * drag / hold));
@@ -604,7 +728,7 @@ function world(s) {
   /* ground */
   function ground(ph, sun) {
     const evap = 0.006 + 0.022 * sun, rain = s.falling === 1 ? 0.07 : s.snow > 0 && ph < 0.15 ? 0.04 : 0;
-    const warm = 0.3 + 0.7 * sun, rot = off.decay ? 0 : 0.0042;
+    const warm = 0.3 + 0.7 * sun, rot = off.decay ? 0 : K.rot;
     for (let c = 0; c < CELLS; c++) {
       let w = s.wet[c];
       const k = site[c];
@@ -613,7 +737,9 @@ function world(s) {
       const d = s.litter[c] * rot * (0.35 + 0.9 * w) * warm;
       s.litter[c] -= d; s.soil[c] += d;
       const out = 0.0006 * s.soil[c] * s.soil[c] * (0.3 + w) * (1 + 0.7 * k);
-      s.soil[c] += 0.00042 * (1 - 0.6 * k) - out;
+      s.soil[c] += K.lean * (1 - 0.6 * k) - out;
+      if (s.lava[c] > 0) { s.lava[c] = Math.max(0, s.lava[c] - 0.004); s.grass[c] = 0; continue; }
+      if (sea(c)) { s.grass[c] = s.litter[c] = 0; continue; }
       const green = s.floor[c] * s.soil[c] / (s.soil[c] + 0.4) * (0.4 + 0.6 * w);
       s.grass[c] += 0.07 * sun * (s.grass[c] + 0.03) * (green - s.grass[c]) - 0.0012 * s.grass[c];
       if (s.scorch[c] > 0) s.scorch[c] = Math.max(0, s.scorch[c] - 0.006);
@@ -624,7 +750,8 @@ function world(s) {
 
   /* fire */
   const fuel = (c) => 0.75 * s.litter[c] + 0.55 * s.grass[c];
-  const dry = (c) => clamp(1.15 - 1.35 * s.wet[c], 0, 1) * (s.snow > 0.05 || s.falling ? 0 : 1);
+  // hollows hold their damp, and so does the still air under crowns
+  const dry = (c) => clamp(1.15 - 1.35 * s.wet[c] + 0.5 * Math.min(0, site[c] + 0.25), 0, 1) * (s.snow > 0.05 || s.falling ? 0 : 1);
   function ignite(c, force = false) {
     if (s.burn[c] > 0 || (!force && fuel(c) * dry(c) < 0.16)) return false;
     const heat = fuel(c) * (force ? Math.max(0.6, dry(c)) : dry(c));
@@ -643,7 +770,7 @@ function world(s) {
     const flame = heat * (5 + 4 * (1 - g[LEAF]));
     p.char = Math.min(1, p.char + 0.6);
     const part = lose(p, (i) => !p.kids[i] && p.py[i] < flame);
-    const guard = 0.08 + (0.2 + 2.3 * g[BARK]) * r;
+    const guard = 0.08 + (K.girth + 2.3 * g[BARK]) * r;
     if (part > 0.75) s.litter[c] += 0.1;
     if (heat * rng.range(0.6, 1.2) > guard || part > 0.75 || !p.n) {
       if (rng.chance(0.95 * g[SPROUT])) {
@@ -661,7 +788,7 @@ function world(s) {
       s.burn[c]--;
       for (const d of [-1, 1]) {
         const n = (c + d + CELLS) % CELLS;
-        if (s.burn[n] <= 0 && rng.chance(0.5 * clamp(fuel(n) * dry(n) * 2.2, 0, 1) * (1 + 0.7 * d * clamp(s.wind, -1, 1)))) ignite(n);
+        if (s.burn[n] <= 0 && rng.chance(0.5 * clamp(fuel(n) * dry(n) * 2.2, 0, 1) * (0.55 + 0.45 * s.floor[n]) * (1 + 0.7 * d * clamp(s.wind, -1, 1)))) ignite(n);
       }
     }
     if (s.fire && !lit) {
@@ -672,10 +799,67 @@ function world(s) {
       }
     }
     if (lit) s.fire = Math.max(s.fire, lit);
-    if (!off.fire && rng.chance(0.045 * (0.15 + bump(ph, 0.2, 0.75, 0.08)))) {
-      const c = rng.int(CELLS);
+    if (!off.fire && rng.chance(0.045 * AIR[3] * (0.15 + bump(ph, 0.2, 0.75, 0.08)))) {
+      // it takes hold where leaves lie deepest
+      let c = rng.int(CELLS); for (let k = 0; k < 2; k++) { const o = rng.int(CELLS); if (s.litter[o] > s.litter[c]) c = o; }
       if (ignite(c)) say('fire', { x: (c + 0.5) * CW });
     }
+  }
+
+  /* the mountain */
+  function vent() {
+    if (s.erupt > 0) s.erupt--;
+    s.fury += K.vent * (0.4 + 1.2 * rng.next());
+    if (s.fury < 0.35 || !rng.chance(0.006 * s.fury ** 3)) return;
+    const f = Math.min(1.6, s.fury), flows = 1 + rng.int(1 + 1.7 * f); let widest = 0, at = 0;
+    s.erupt = Math.round(30 + 50 * f); s.fury *= 0.15 + 0.4 * rng.next();
+    for (let k = 0; k < flows; k++) {
+      const mid = rng.int(CELLS), half = Math.round((2 + 11 * rng.next() ** 1.6) * (0.4 + 0.6 * f));
+      if (half > widest) { widest = half; at = mid; }
+      for (let d = -half; d <= half; d++) {
+        const c = (mid + d + CELLS) % CELLS;
+        s.lava[c] = 1; s.soil[c] = 0.05 + 0.1 * s.soil[c]; s.litter[c] = 0; s.grass[c] = 0; s.wet[c] *= 0.3; s.burn[c] = 0;
+        for (const p of s.plants) if (cellOf(p.x) === c && !p.gone) { if (!p.dead) { if (p.top > 4) s.toll.lava = (s.toll.lava ?? 0) + 1; p.dead = DEATHS.lava; p.died = s.t; p.leaf = 0; } p.gone = 1; }
+      }
+      for (const d of [-half - 1, half + 1]) ignite((mid + d + 2 * CELLS) % CELLS, s.falling === 0);
+    }
+    // ash settles on everything: leaves suffer now, the soil is glad of it later
+    for (let c = 0; c < CELLS; c++) if (!s.lava[c]) s.soil[c] += 0.1 * f;
+    for (const p of s.plants) if (!p.dead) p.hurt = Math.max(p.hurt, 0.5 * f * p.leaf);
+    s.plants = s.plants.filter((p) => !p.gone);
+    say('erupt', { force: f, x: (at + 0.5) * CW });
+  }
+
+  /* bamboo: one plant may be a whole hillside, and it dies as one */
+  function clone(x, span) {
+    const c = cellOf(x); if (s.bam[c] > 0) return 0;
+    const id = s.nextClan++; s.clans[id] = { id, born: s.t, span: Math.round(YEAR * (span ?? 13 + 14 * rng.next())), x, n: 1 };
+    s.bam[c] = 0.12; s.clan[c] = id; return id;
+  }
+  function bamboo(ph) {
+    const spring = bump(ph, 0.02, 0.42, 0.06), row = CULM / 2 - 2, n = {};
+    for (let c = 0; c < CELLS; c++) {
+      const b = s.bam[c]; if (!b) continue;
+      const k = s.clans[s.clan[c]]; if (!k) { s.bam[c] = 0; continue; }
+      n[k.id] = (n[k.id] ?? 0) + 1;
+      if (k.ends) { const d = Math.min(b, 0.012 + 0.05 * b); s.bam[c] = b - d < 0.02 ? 0 : b - d; s.litter[c] += 0.28 * d; continue; }
+      const up = s.lit[row * CELLS + c], feed = s.soil[c] / (s.soil[c] + 0.3), young = b < 0.4 && !off.browsing ? 0.02 * s.trod[c] : 0;
+      const got = 0.16 * spring * b * (1 - b) * Math.min(1, 0.3 + up) * feed;
+      s.bam[c] = Math.min(1, b + got - b * (0.0016 + 0.01 * Math.max(0, 0.3 - up)) - young * b);
+      const take = Math.min(s.soil[c] * 0.2, 0.05 * got); s.soil[c] -= take; s.litter[c] += 0.0004 * b;
+      if (s.bam[c] < 0.03) { s.bam[c] = 0; continue; }
+      if (b > 0.4 && spring > 0.3) for (const d of [1, CELLS - 1]) { const m = (c + d) % CELLS; if (!s.bam[m] && s.lava[m] < 0.1 && rng.chance(0.06 * feed * (0.4 + s.floor[m]))) { s.bam[m] = 0.08; s.clan[m] = k.id; } }
+    }
+    for (const id in s.clans) {
+      const k = s.clans[id]; k.n = n[id] ?? 0;
+      if (!k.n) { delete s.clans[id]; continue; }
+      if (!k.ends && s.t - k.born > k.span) {
+        k.ends = s.t; say('bambooflower', { x: k.x, n: k.n });
+        for (let i = 0; i < 1 + k.n / 14; i++) s.mast.push([Math.round(wrapX(k.x + rng.gauss() * (8 + k.n)) * 10) / 10, s.t + Math.round(YEAR * (1.2 + 2.5 * rng.next()))]);
+      }
+    }
+    s.mast = s.mast.filter(([x, t]) => { if (t > s.t) return true; clone(x); return false; });
+    if (rng.chance(0.004) && Object.keys(s.clans).length < 3) clone(rng.range(0, WORLD));
   }
 
   /* blight: each strain eats one leaf chemistry and drifts into the next */
@@ -692,7 +876,7 @@ function world(s) {
     let last = s.blight[BINS - 1]; const first = s.blight[0];
     for (let b = 0; b < BINS; b++) {
       const v = s.blight[b], nx = b === BINS - 1 ? first : s.blight[b + 1];
-      let d = v * (0.84 * damp * host[b] / all * (1 - v) - 0.055) + 0.03 * (last + nx - 2 * v) + 0.0006;
+      let d = v * (K.spread * damp * host[b] / all * (1 - v) - 0.055) + 0.03 * (last + nx - 2 * v) + 0.0006;
       last = v;
       s.blight[b] = v + d;
       if (v < 0.35 && v + d >= 0.35) { say('blight', { strain: b }); }
@@ -707,11 +891,11 @@ function world(s) {
       const c = cellOf(d.x);
       const calm = !d.flee;
       if (calm) {
-        const bite = Math.min(0.05, 0.12 * s.grass[c] + (off.browsing ? 0 : 0.07 * Math.min(1.5, s.low[c])));
+        const bite = Math.min(0.05, 0.13 * s.grass[c] * Math.min(1, 0.3 + 4 * s.grass[c]) + (off.browsing ? 0 : 0.11 * Math.min(1.5, s.low[c])));
         s.grass[c] = Math.max(0.02, s.grass[c] - 0.045 * s.grass[c]);
         d.e += bite * (s.snow > 0.3 ? 0.6 : 1); s.trod[c] += 1;
       } else d.flee--;
-      d.e -= 0.0125 + 0.005 * (1 - sun) + (calm ? 0 : 0.015);
+      d.e -= K.hunger + 0.005 * (1 - sun) + (calm ? 0 : 0.015);
       if (rng.chance(0.1) || gap(d.x, d.go) < 1) {
         let best = -1;
         for (let k = 0; k < 5; k++) {
@@ -723,7 +907,7 @@ function world(s) {
             if (o.k === 'shrine' && near < 14) v += 0.7;
           }
           for (const w of s.wolves) if (gap(w.x, x) < 18) v -= 1;
-          if (s.burn[q]) v -= 2;
+          if (s.burn[q] || s.lava[q] > 0.1 || sea(q)) v -= 2;
           if (v > best) { best = v; d.go = x; }
         }
       }
@@ -735,8 +919,9 @@ function world(s) {
     for (let i = s.deer.length - 1; i >= 0; i--) {
       const d = s.deer[i];
       if (d.e < 0 || d.age > YEAR * 9 || d.gone) { spill(d.x, 0.06); s.deer.splice(i, 1); }
-      else if (d.e > 2.6 && d.age > YEAR * 0.7 && ph > 0.05 && ph < 0.3 && rng.chance(0.035)) { d.e -= 1.3; s.deer.push(beast(d.x, 1.2)); }
+      else if (d.e > 2.6 && d.age > YEAR * 0.7 && ph > 0.05 && ph < 0.3 && rng.chance(K.fawns)) { d.e -= 1.3; s.deer.push(beast(d.x, 1.2)); if (rng.chance(0.0012)) { s.deer.at(-1).white = 1; say('whitestag', { x: d.x }); } }
     }
+    const herd = s.deer.length / (s.deer.length + 5); // the last few are hard to find
     for (const w of s.wolves) {
       let prey = null, far = 40;
       for (const d of s.deer) { const q = gap(w.x, d.x); if (q < far) { far = q; prey = d; } }
@@ -745,18 +930,19 @@ function world(s) {
       if (prey && w.e < 1.6) {
         v = Math.sign(toward(w.x, prey.x)) * Math.min(3, far) * (far < 14 ? 1 : 0.45);
         if (far < 12) prey.flee = Math.max(prey.flee, 5);
-        if (far < 2.5 && rng.chance(0.2)) { prey.gone = 1; w.e += 0.55; s.toll.hunted = (s.toll.hunted ?? 0) + 1; say('hunt', { x: w.x }); }
+        if (far < 2.5 && rng.chance(0.24 * herd * (1 - 0.7 * s.nurse[cellOf(prey.x)]))) { prey.gone = 1; w.e += 0.55; s.toll.hunted = (s.toll.hunted ?? 0) + 1; say('hunt', { x: w.x }); }
       } else v = clamp(toward(w.x, w.go) * 0.2, -0.8, 0.8);
       if (rng.chance(0.03)) w.go = wrapX(w.x + rng.gauss() * 50);
       w.x = wrapX(w.x + v); w.v = v; w.age++;
     }
     for (let i = s.wolves.length - 1; i >= 0; i--) {
       const w = s.wolves[i];
-      if (w.e < 0 || w.age > YEAR * 8) s.wolves.splice(i, 1);
+      if (w.e < 0 || w.age > YEAR * 8 || (s.deer.length < 4 && rng.chance(0.05))) s.wolves.splice(i, 1);
       else if (w.e > 1.2 && w.age > YEAR * 0.7 && ph > 0.05 && ph < 0.2 && rng.chance(0.03 * Math.min(1, s.deer.length / 12))) { w.e -= 0.5; s.wolves.push(beast(w.x, 0.9)); }
     }
-    // travellers from the next valley
-    if (rng.chance(0.003)) s.deer.push(beast(rng.range(0, WORLD), 1.6));
+    // travellers from the next valley, sooner where grass stands uneaten
+    let green = 0; for (let c = 0; c < CELLS; c++) green += s.grass[c];
+    if (rng.chance(0.002 + (0.018 + 0.05 * green / CELLS) / (1 + s.deer.length ** 2))) s.deer.push(beast(rng.range(0, WORLD), 1.6));
     if (!off.wolves && rng.chance(0.00002 * s.deer.length ** 2)) {
       const x = rng.range(0, WORLD); s.wolves.push(beast(x, 1), beast(x + 3, 1));
       say('wolf'); tell('wolves', nearest(x));
@@ -788,35 +974,65 @@ function world(s) {
     }
   }
 
-  /* the printmaker: notices a moment, and pulls a sheet if there is fresh paper */
-  const WORTH = { giant: 14, newform: 16, survivor: 16, elder: 12, last: 14, graft: 18, sacred: 14, crane: 14 };
+  /* the printmaker: notices a moment, and pulls a sheet if it is a new one and there is fresh paper */
+  const WORTH = { giant: 14, newform: 16, survivor: 16, elder: 12, last: 14, graft: 18, sacred: 14, crane: 14, afar: 30 };
+  const gapFor = (n) => Math.min(5400, 150 + 14 * n ** 1.35);
+  // the lesser wonders wait their turn; the great ones are pulled whenever they come
+  const waits = (k) => RARE[k] < 60 && s.clock - (s.at.rare ?? 0) < Math.min(DAY * 700, 1000 * 1.3 ** Object.keys(s.series).length);
   function tell(k, p, by = 0) {
-    if (!p || !p.n || s.t < 0) return false;
-    const count = s.tally[k] ?? 0;
-    if (!by) {
-      const rest = Math.min(9000, 420 * 1.35 ** count);
-      if (s.t - s.lastPull < 60 || s.t - (s.marks['at-' + k] ?? -1e9) < rest) return false;
-    }
-    s.marks['at-' + k] = s.t; s.lastPull = s.t; s.tally[k] = count + 1;
+    if (!p || !p.n || s.t < 0 || dozing) return false;
+    const rare = Object.hasOwn(RARE, k), count = s.tally[k] ?? 0, key = `${k} ${formOf(p.g)} ${light4()}`;
+    if (rare ? s.series[k] || waits(k) : !by && (s.seenKeys[key] || s.clock - s.lastPull < gapFor(Object.keys(s.seenKeys).length) || s.clock - (s.at[k] ?? -1e9) < Math.min(9000, 420 * 1.35 ** count))) return false;
+    if (!rare) { s.at[k] = s.lastPull = s.clock; if (!by) s.seenKeys[key] = 1; }
+    s.tally[k] = count + 1;
     const kind = s.kinds[p.kind];
     let near = null, nv = 0;
     for (const q of s.plants) if (q !== p && !q.dead && q.top > 7) { const d = gap(q.x, p.x), v = q.top / (d + 6) * (q.kind === p.kind ? 0.6 : 1); if (d > 4 && d < 34 && v > nv) { nv = v; near = q; } }
     const leaf = (q) => q.g.map((v) => A64[Math.round(v * 63)]).join('');
-    s.album.push({
-      n: ++s.pulled, k, t: s.t, no: count + 1, form: kind?.form ?? formOf(p.g), mod: kind?.mod ?? 0, g: leaf(p), sk: sketch(p), top: Math.round(p.top), age: Math.round((s.t - p.born) / YEAR),
+    const rec = {
+      n: ++s.pulled, k, t: s.t, w: s.world, era: s.era, no: count + 1, form: kind?.form ?? formOf(p.g), mod: kind?.mod ?? 0, g: leaf(p), sk: sketch(p), top: Math.round(p.top), age: Math.round((s.t - p.born) / YEAR),
       sick: Math.round(p.sick * 9) / 10, ...(p.char ? { char: 1 } : {}), ...(p.rope ? { rope: 1 } : {}), snow: Math.round(s.snow * 10) / 10, sky: s.falling, wind: Math.round(s.wind * 100) / 100,
       ...(near ? { nb: [Math.round(toward(p.x, near.x)), leaf(near), sketch(near, 24)] } : {}),
-    });
-    if (s.album.length > PRINTS) giveAway();
-    earn((WORTH[k] ?? 9) / (1 + 0.12 * count));
-    say('print', { k, n: s.pulled, id: p.id });
+    };
+    if (rare) { s.series[k] = rec; s.at.rare = s.clock; } else { s.album.push(rec); if (s.album.length > PRINTS) giveAway(); }
+    earn(rare ? RARE[k] : (WORTH[k] ?? 9) / (1 + 0.12 * count));
+    say('print', { k, n: s.pulled, id: p.id, rare });
     return true;
   }
+  const light4 = () => { const h = (s.t % DAY) / DAY; return s.falling ? (s.falling === 2 ? 'snow' : 'rain') : h < 0.12 || h > 0.95 ? 'dawn' : h < 0.5 ? 'day' : h < 0.66 ? 'dusk' : 'night'; };
   function giveAway() {
     const c = {};
     for (const a of s.album) c[a.k] = (c[a.k] ?? 0) + 1;
     const most = Object.keys(c).sort((a, b) => c[b] - c[a])[0];
     s.album.splice(s.album.findIndex((a) => a.k === most), 1);
+  }
+
+  /* things seldom seen, and the sheets that wait for them */
+  function wonders(ph) {
+    const hour = (s.t % DAY) / DAY, night = hour > 0.68 && hour < 0.93, clear = !s.falling, moon = moonOf(s.t), { sky } = s;
+    if (sky.comet && s.t > sky.comet) delete sky.comet;
+    if (!sky.comet && rng.chance(20 / (YEAR * 360))) { sky.comet = s.t + DAY * 2; say('comet'); }
+    if (sky.bow && s.t > sky.bow) delete sky.bow;
+    if (s.falling === 1 && s.wetFor <= 20 && s.wetFor > 0 && hour > 0.1 && hour < 0.56 && !sky.bow && rng.chance(0.25)) { sky.bow = s.t + Math.min(45, (0.6 - hour) * DAY); say('rainbow'); }
+    if (sky.fox && s.t > sky.fox[1]) delete sky.fox;
+    if (!sky.fox && ph > 0.76 && night && clear && moon < 0.3 && rng.chance(0.03)) { const p = living((q) => q.top > 15 && q.g[HOLD] <= 0.5)[0]; if (p) { sky.fox = [p.x, s.t + 24]; say('foxfire', { x: p.x }); tell('foxfire', p); } }
+    const tall = living((p) => p.top > 14); if (!tall.length) return;
+    const any = (f) => tall.find(f), by = (x, d) => tall.filter((p) => gap(p.x, x) < d)[0];
+    if (sky.comet && night && clear) tell('comet', tall[0]);
+    if (sky.bow && clear) tell('rainbow', tall[rng.int(Math.min(3, tall.length))]);
+    if (s.snow > 0.25) { tell('snowbloom', any((p) => inBloom(p.g, ph) > 0.7)); if (s.falling === 2) { tell('willowsnow', any((p) => formOf(p.g) === 'yanagi' && p.top > 20)); const c = s.cranes.find((q) => q.home); if (c) tell('cranesnow', s.plants.find((p) => p.id === c.home)); } }
+    if (night && clear && moon > 0.85) { tell('moonpine', any((p) => formOf(p.g) === 'matsu' && p.top > 24)); if (s.wolves.length && s.snow > 0.1) tell('wolfmoon', by(s.wolves[0].x, 14)); if (K.bamboo) tell('moonbamboo', any((p) => s.bam[cellOf(p.x)] > 0.5)); }
+    if (night && clear && ph > 0.3 && ph < 0.46 && s.deep > 0.7) tell('fireflies', tall[rng.int(tall.length)]);
+    if (night && s.fire > 6) { const c = s.burn.findIndex((b) => b > 0); if (c >= 0) tell('firenight', by(c * CW, 20)); }
+    const stag = s.deer.find((d) => d.white); if (stag) tell('whitestag', by(stag.x, 9));
+    if (s.t - tall.reduce((a, p) => Math.min(a, p.born), s.t) > YEAR * 26) tell('ancient', tall.reduce((a, b) => (b.born < a.born ? b : a)));
+    if (tall[0].top > 47) tell('skyscraper', tall[0]);
+    const roped = tall.filter((p) => p.rope); if (roped.length > 1 && roped.some((a) => roped.some((b) => a !== b && gap(a.x, b.x) < 9))) tell('wedded', roped[0]);
+    if (new Set(tall.map((p) => formOf(p.g))).size >= 8) tell('allforms', tall[0]);
+    if (s.galePeak > 1.1 && s.galeFor > 0) { const one = any((p) => gap(p.x, s.galeAt) < 12 && !tall.some((q) => q !== p && gap(q.x, p.x) < 14)); if (one) tell('alone', one); }
+    if (K.salt) { tell('breakers', any((p) => cellOf(p.x) < SHORE[0] + 5 && p.top > 22)); }
+    if (K.vent) { if (s.erupt && night) tell('firemountain', tall[0]); const c = s.plants.find((p) => !p.dead && p.top > 8 && s.soil[cellOf(p.x)] < 0.16); if (c) tell('firstgreen', c); }
+    if (K.bamboo) { if (Object.values(s.clans).some((k) => k.ends && k.n > 6)) tell('bambooflower', tall[0]); tell('overbamboo', any((p) => p.top > 34 && s.bam[cellOf(p.x)] > 0.6)); }
   }
   const earn = (v) => { s.ink += v; s.renown += v; };
   const nearest = (x, min = 8) => { let b = null, d = 1e9; for (const p of s.plants) if (!p.dead && p.top >= min) { const q = gap(p.x, x); if (q < d) { d = q; b = p; } } return b; };
@@ -825,9 +1041,9 @@ function world(s) {
   function census(ph) {
     for (const id in s.kinds) { s.kinds[id].n = 0; s.kinds[id].mass = 0; }
     for (const p of s.plants) if (!p.dead) { const k = s.kinds[p.kind]; k.n++; k.mass += p.all; }
-    let showy = 0, all = 1;
-    for (const p of s.plants) if (!p.dead) { showy += p.all * p.g[BLOOM] ** 2; all += p.all; }
-    s.showy = showy / all;
+    let showy = 0, all = 1, young = 0;
+    for (const p of s.plants) if (!p.dead) { if (p.top < 7) young++; showy += p.all * p.g[BLOOM] ** 2; all += p.all; }
+    s.showy = showy / all; s.nursery += (young - s.nursery) * 20 / YEAR;
     let top = 0;
     for (const id in s.kinds) {
       const k = s.kinds[id];
@@ -858,6 +1074,7 @@ function world(s) {
       if (p.stump && s.t - p.stump > 50 && p.all >= 7) { p.stump = 0; tell('resprout', p); }
       if (p.rope && s.t - p.born > YEAR * 10 && !p.told) { p.told = 1; tell('sacred', p); }
       if (p.graft && p.top > 11) { p.graft = 0; tell('graft', p); }
+      if (p.afar && p.top > 13) { p.afar = 0; tell('afar', p); }
     }
     for (const p of tall.slice(0, 12)) { let k = 0; for (const d of s.deer) if (gap(d.x, p.x) < 9) k++; if (k >= 3) { tell('deer', p); break; } }
     const hour = (s.t % DAY) / DAY;
@@ -868,23 +1085,25 @@ function world(s) {
   }
 
   function tick() {
-    s.t++;
+    s.t++; s.clock++;
     const ph = phase(), sun = 0.22 + 0.78 * Math.max(0, Math.sin(Math.PI * clamp((ph + 0.09) / 0.84, 0, 1)));
     weather(ph);
     ground(ph, sun);
     fires(ph);
-    if (s.t % STAGGER === 0) { light(); blights(); }
+    if (K.vent) vent();
+    if (s.t % STAGGER === 0) { light(); blights(); if (K.bamboo) bamboo(ph); }
     const { plants } = s, turn = (s.t % STAGGER + STAGGER) % STAGGER;
     const n0 = plants.length;
     let lost = false;
     for (let i = 0; i < n0; i++) {
       const p = plants[i];
       if (p.id % STAGGER !== turn) continue;
+      p.e = short(p.e); p.nut = short(p.nut); p.sick = short(p.sick); p.char = short(p.char); p.hurt = short(p.hurt); p.rot = short(p.rot);
       if (p.dead) {
         const age = s.t - p.died;
         if (!p.gone && !p.fall && age > 70 + (p.id % 50) + 60 * p.g[DENS]) { p.fall = p.id & 1 ? 1 : -1; p.fellAt = s.t; }
         if (p.fall && !off.decay) { const k = p.nut * 0.035; p.nut -= k; spill(p.x + p.fall * rng.next() * p.top * 0.8, k); }
-        if (p.gone || (p.fall && s.t - p.fellAt > 260)) { spill(p.x, off.decay ? 0 : p.nut); p.gone = 1; lost = true; }
+        if (p.gone || (p.fall && s.t - p.fellAt > (p.top > 9 ? 240 : 90))) { spill(p.x, off.decay ? 0 : p.nut); p.gone = 1; lost = true; }
         continue;
       }
       grow(p, ph, sun);
@@ -897,11 +1116,13 @@ function world(s) {
     animals(ph, sun);
     if (s.cranes.length) cranes();
     // a seed on the wind, from somewhere else
-    if (rng.chance(0.015)) {
-      const f = FOUNDERS[rng.int(FOUNDERS.length)], x = rng.range(0, WORLD);
-      if (s.floor[cellOf(x)] > 0.3 && !crowd(x, 1.3)) sprout(f.map((v, i) => (i === CHEM ? milli(rng.next()) : milli(clamp(v + rng.gauss() * 0.08, 0, 1)))), x, 0, 1.5);
+    if (s.t % STAGGER === 0) { bare = 0; for (let c = 0; c < CELLS; c++) bare += s.floor[c] / CELLS; }
+    if (rng.chance(K.drift * (0.5 + 4 * bare * bare))) {
+      const f = FOUNDERS[rng.pick(K.seeds)], x = rng.range(0, WORLD);
+      if (s.floor[cellOf(x)] > 0.3 && s.lava[cellOf(x)] < 0.1 && !sea(cellOf(x)) && !crowd(x, 1.3)) sprout(f.map((v, i) => (i === CHEM ? milli(rng.next()) : milli(clamp(v + rng.gauss() * 0.08, 0, 1)))), x, 0, 1.5);
     }
-    if (s.t % 20 === 0) census(ph);
+    s.herd += (s.deer.length - s.herd) / YEAR;
+    if (s.t % 20 === 0) { census(ph); if (s.t > 0) wonders(ph); }
     if (s.t % YEAR === 0) {
       let most = 0, all = 0; for (const id in s.kinds) { const m = s.kinds[id].mass; all += m; if (m > most) most = m; }
       const m = vitals(); for (const k in m) m[k] = Math.round(m[k] * 100) / 100;
@@ -912,22 +1133,24 @@ function world(s) {
       for (const o of s.props) if (s.t - o.t > YEAR * 12) o.gone = 1;
       s.props = s.props.filter((o) => !o.gone);
       for (const k in s.wear) if ((s.wear[k] *= 0.989) < 0.02) delete s.wear[k];
-      if (s.t >= 0) { const m = vitals(); earn(10 * (0.02 + 0.011 * Math.min(8, m.kinds) * Math.min(1.5, m.height / 20))); }
+      const m = vitals(); for (const k in s.year) s.year[k] += (m[k] - s.year[k]) * 10 / YEAR;
+      if (s.t >= 0) { earn(10 * (0.02 + 0.011 * Math.min(9, m.even) * Math.min(1.5, m.height / 22))); }
     }
   }
 
   function vitals() {
     let cover = 0, kinds = 0, mass = 0, soil = 0, litter = 0, sick = 0, n = 0, big = 0;
     for (let c = 0; c < CELLS; c++) { soil += s.soil[c]; litter += s.litter[c]; }
-    const tops = [], m = {}, under = new Uint8Array(CELLS);
-    for (const p of s.plants) if (!p.dead) { n++; sick += Math.min(1, p.sick); if (p.top > 12) big++; if (p.top > 3) { tops.push(p.top); for (let x = p.lo - 1; x <= p.hi + 1; x += CW) under[cellOf(p.x + x)] = 1; } const w = Math.sqrt(p.all); m[p.kind] = (m[p.kind] ?? 0) + w; mass += w; }
+    const tops = [], m = {}, under = new Uint8Array(CELLS), shapes = new Set();
+    for (const p of s.plants) if (!p.dead) { n++; sick += Math.min(1, p.sick); if (p.top > 12) big++; if (p.top >= 7) shapes.add(formOf(p.g)); if (p.top > 3) { tops.push(p.top); for (let x = p.lo - 1; x <= p.hi + 1; x += CW) under[cellOf(p.x + x)] = 1; } const w = Math.sqrt(p.all); m[p.kind] = (m[p.kind] ?? 0) + w; mass += w; }
     for (const k in m) { const q = m[k] / mass; kinds -= q * Math.log(q); }
     tops.sort((a, b) => b - a);
-    for (const u of under) cover += u;
+    for (let c = 0; c < CELLS; c++) cover += under[c] || s.bam[c] > 0.3;
     const h = Math.max(1, Math.min(10, tops.length));
     let height = 0;
     for (let i = 0; i < Math.min(10, tops.length); i++) height += tops[i];
-    return { cover: cover / CELLS, canopy: big, height: height / h, kinds: mass ? Math.exp(kinds) : 0, litter: litter / CELLS, soil: soil / CELLS, deer: s.deer.length, blight: n ? sick / n : 0 };
+    let held = 0; for (let c = 0; c < CELLS; c++) held += K.salt ? (sea(c) ? 0 : s.brine[c]) : K.vent ? s.soil[c] < 0.3 : s.bam[c] > 0.3;
+    return { held: held / CELLS, kinds: Object.keys(m).length, even: mass ? Math.exp(kinds) : 0, deer: s.herd, nursery: s.nursery, forms: shapes.size, cover: cover / CELLS, canopy: big, height: height / h, litter: litter / CELLS, soil: soil / CELLS, blight: n ? sick / n : 0 };
   }
 
   /* hands */
@@ -968,11 +1191,16 @@ function world(s) {
     shrine: (o) => put('shrine', spot(o.x), 2),
     crane(o) { if (s.cranes.length >= 3) return false; s.cranes.push({ id: s.nextId++, x: spot(o.x), home: 0, t: s.t }); say('cranes'); return true; },
     wolf(o) { if (s.wolves.length >= 6) return false; for (let k = 0; k < 2; k++) s.wolves.push(beast(spot(o.x), 1)); say('wolf'); return true; },
+    era(o) {
+      const all = Object.keys(ERAS), k = Object.hasOwn(ERAS, String(o.era)) ? String(o.era) : all[Math.floor((spot(o.x) / WORLD) * all.length) % all.length];
+      if (k === s.era) return false;
+      s.era = k; s.eraFrom = s.t; s.eraTill = s.t + YEAR * 15; say('era', { k, by: 1 }); return true;
+    },
     rain() { if (s.wetFor > 5) return false; s.wetFor = 30; s.dryness -= 0.25; say('rainfall'); return true; },
   };
 
   function actions() {
-    const out = ['sow', ...s.owned].map((id) => ({ id, label: id, cost: price(id), ready: s.ink >= price(id) }));
+    const out = ['sow', ...s.owned.filter((id) => id !== 'boat')].map((id) => ({ id, label: id, cost: price(id), ready: s.ink >= price(id) }));
     SEALS.filter((q) => !owns(q.id)).slice(0, 3).forEach((q) => out.push({ id: `carve:${q.id}`, label: `carve ${q.id}`, cost: q.cost, ready: s.ink >= q.cost }));
     return out;
   }
@@ -982,14 +1210,15 @@ function world(s) {
     o = o && typeof o === 'object' ? o : {};
     if (id.startsWith('carve:')) { s.owned.push(id.slice(6)); say('carved', { id: id.slice(6) }); }
     else { if (!HANDS[id](o)) return false; s.wear[id] = (s.wear[id] ?? 0) + 1; }
-    s.ink -= a.cost; s.renown += a.cost * 0.5;
+    s.ink -= a.cost; s.renown += a.cost * 0.8;
     return true;
   }
 
   function shock(k) {
-    if (k === 'typhoon') { s.galePeak = 1.7; s.galeFor = 26; s.wetFor = 26; for (const p of s.plants) if (!p.dead && p.top > 5 && rng.chance(0.88)) kill(p, 'storm', s.wind >= 0 ? 1 : -1); say('storm', { force: 2 }); }
+    if (k === 'typhoon') { s.galePeak = 1.7; s.galeFor = 26; s.wetFor = 26; for (const p of s.plants) if (!p.dead && p.top > 4 && rng.chance(0.97)) kill(p, 'storm', s.wind >= 0 ? 1 : -1); say('storm', { force: 2 }); }
     if (k === 'greatfire') { s.wet.fill(0.05); s.wetFor = 0; s.snow = 0; s.falling = 0; for (let c = 0; c < CELLS; c++) { s.litter[c] += 0.5; ignite(c, true); } say('fire', { x: 0 }); }
-    if (k === 'pestilence') { s.blight.fill(0.9); for (const p of s.plants) if (!p.dead) p.sick = Math.min(0.95, p.sick + 0.6 * rng.next()); say('blight', { strain: 0 }); }
+    if (k === 'pestilence') { s.blight.fill(0.9); for (const p of s.plants) if (!p.dead) { p.sick += 0.72 + 0.5 * rng.next(); if (p.sick >= 1) kill(p, 'blight'); } say('blight', { strain: 0 }); }
+    const m = vitals(); for (const q in s.year) s.year[q] = m[q]; // the averages start again
   }
 
   // The wood is planted in five waves, so that it opens with old, middling and young trees.
@@ -1001,16 +1230,37 @@ function world(s) {
     const start = s.t = -YEAR * 9;
     for (let k = 0; s.t < 6; ) {
       while (k < N && s.t >= start + Math.floor(k / 18) * YEAR * 1.8) {
-        const j = k % FOUNDERS.length, x = ((order[k] + rng.range(0.1, 0.9)) / N) * WORLD;
+        const j = K.seeds[k % K.seeds.length], x = ((order[k] + rng.range(0.1, 0.9)) / N) * WORLD;
         const f = FOUNDERS[j].map((v, q) => (q === CHEM ? v : milli(clamp(v + rng.gauss() * 0.04, 0, 1))));
-        if (!crowd(x, 1)) sprout(f, x, j + 1, 5);
+        if (!crowd(x, 1) && !sea(cellOf(x))) sprout(f, x, j + 1, 5);
         k++;
       }
-      if (s.t === start) light();
+      if (s.t === start) { light(); if (K.bamboo) for (let i = 0; i < 5; i++) clone(rng.range(0, WORLD), 9 + 5 * i); }
       tick();
     }
-    events = [];
+    events = []; s.clock = 0; s.lastPull = -999; s.at = {};
   }
+
+  /* leaving and arriving */
+  // The seed that travels: from the roped trees, or from the tallest if none is roped.
+  function pouch() {
+    const roped = s.plants.filter((p) => p.rope && !p.dead).sort((a, b) => a.rope - b.rope).slice(0, 3);
+    return (roped.length ? roped : living((p) => p.top > 6).slice(0, 1)).map((p) => ({ g: p.g.slice(), form: formOf(p.g), mod: s.kinds[p.kind]?.mod ?? 0 }));
+  }
+  function arrive(seeds, first) {
+    for (const q of seeds) {
+      const spots = Array.from({ length: CELLS }, (_, c) => c).filter((c) => !sea(c) && s.lava[c] < 0.1 && !s.bam[c]).sort((a, b) => s.floor[b] - s.floor[a]).slice(0, 40);
+      let kind = 0;
+      for (let k = 0; k < 6 && spots.length; k++) {
+        const x = (spots.splice(rng.int(spots.length), 1)[0] + rng.next()) * CW; if (crowd(x, 1)) continue;
+        const p = sprout(q.g.slice(), x, kind, 5); p.afar = 1;
+        if (!kind) { kind = p.kind; Object.assign(s.kinds[kind], { mod: q.mod, afar: 1, crowned: 0 }); }
+      }
+    }
+    say('arrive', { world: s.world, first, seeds: seeds.length });
+  }
+  let dozing = false;
+  function doze(n) { dozing = true; for (let i = 0; i < n; i++) tick(); dozing = false; events = []; }
 
   // What is happening to one tree, for whoever asks.
   function ask(id) {
@@ -1027,21 +1277,22 @@ function world(s) {
 
   const sim = {
     state: s,                    // for the view, which only reads
-    tick,
-    metrics: vitals,
+    rng, pouch, arrive, doze, tick,
+    metrics: () => ({ ...vitals(), ...s.year }),
     drainEvents() { const e = events; events = []; return e; },
     actions, act, shock, ask,
     progress: () => ({ score: s.renown, unlocks: s.owned.slice(), collection: s.pulled }),
-    save() {
+    pack(whole = false) {
       const o = { ...s, rng: rng.state() };
+      if (!whole) { for (const k of LEDGER) delete o[k]; o.left = s.clock; }
       for (const k of Object.keys(FIELDS)) o[k] = pack(s[k]);
       o.plants = s.plants.map((p) => {
         const rest = { n: p.n, g: pack(Uint16Array.from(p.g, (v) => Math.round(v * 1e3))) };
         for (const k of TRAITS) if (p[k]) rest[k] = p[k];
-        rest.nodes = Object.fromEntries(KEEP.map((k) => [k, stow(k, p[k], p.n)]));
+        rest.nodes = KEEP.map((k) => stow(k, p[k], p.n)).join();
         return rest;
       });
-      return JSON.stringify(o);
+      return o;
     },
   };
   return { sim, populate };

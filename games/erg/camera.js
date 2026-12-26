@@ -68,7 +68,7 @@ export function makeRig(eye, cam, land, scenes) {
       if (dt > 0 || !rig.placed) { place(rig.placed ? dt : 1e9); rig.placed = true; }
     },
     begin(shot) { Object.assign(eye, { x: shot.x, z: shot.z, yaw: shot.eye.yaw, tilt: shot.eye.tilt, dist: shot.eye.dist, up: 0 }); want = eye.dist; eye.y = land.height(eye.x, eye.z); lift = 0; rig.placed = false; },
-    leave() { quiet = 1e3; }, stir() { if (quiet > 1) quiet = 1; }, turnPage() { if (due) { due = false; cut(); next(); } },
+    leave() { quiet = 1e3; }, hurry() { if (act && act.t > 7) due = true; }, stir() { if (quiet > 1) quiet = 1; }, turnPage() { if (due) { due = false; cut(); next(); } },
   };
   function next() { const s = scenes(act?.name); if (!s) return; rig.begin(s); act = { ...s, t: 0 }; rig.follow = null; flight = null; }
   return rig;

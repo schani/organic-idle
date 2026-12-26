@@ -1,5 +1,5 @@
 // The press: takes flat ink shapes, prints them on paper with grain, bokashi and a slightly loose register.
-import { carveFoliage, carveBeasts, carveMountain, carveRange, carveHills, carveShore } from './blocks.js';
+import { carveFoliage, carveBeasts, carveMountain, carveRange, carveHills, carveShore, carveWood, carveCone, carveGorge, carveStacks } from './blocks.js';
 
 const VS_FULL = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv = p*0.5+0.5; gl_Position = vec4(p,0.,1.); }`;
@@ -26,7 +26,7 @@ void main(){
 
 const FS_SKY = `#version 300 es
 precision highp float; in vec2 uv; layout(location=0) out vec4 c0; layout(location=1) out vec4 c1;
-uniform vec3 top,mid,low,glow,sunCol; uniform vec4 sun; uniform float hz,asp,stars,band,cam,seed; ${NOISE}
+uniform vec3 top,mid,low,glow,sunCol; uniform vec4 sun; uniform float hz,asp,stars,band,phase,halo,seed; ${NOISE}
 void main(){
   float y=(1.-uv.y)/hz; vec2 q=vec2(uv.x*asp,1.-uv.y);
   float wob=(vn(vec2(uv.x*5.+seed,2.))-.5)*.05;
@@ -36,6 +36,11 @@ void main(){
   float lit=1.;
   float d=length(q-sun.xy)-sun.z; float aa=fwidth(d);
   float disc=smoothstep(aa,-aa,d);
+  // phase runs -1..1: the shadow slides off one side and on again from the other
+  float shade=smoothstep(-aa,aa,sun.z-length((q-sun.xy)-vec2(phase*2.05*sun.z,0.)));
+  c+=(sunCol-c)*halo*sun.w*smoothstep(-.012,.0,d)*(.34*exp(-max(d,0.)/(sun.z*.9))+.16*exp(-max(d,0.)/(sun.z*3.4)));
+  if(abs(phase)<1.) c=mix(c,mix(c,sunCol,.07),disc*sun.w);
+  disc*=abs(phase)<1.?1.-shade:1.;
   c=mix(c,sunCol,disc*sun.w);
   if(stars>.01){ vec2 g=q*26.; vec2 id=floor(g); float r=h21(id+seed); vec2 o=fract(g)-.5-.35*(vec2(h21(id+3.),h21(id+7.))-.5)*2.; float s=smoothstep(.05,.02,length(o))*step(.86,r)*(1.-smoothstep(.3,.75,y)); c=mix(c,vec3(.93,.92,.84),s*stars*(1.-disc)); }
   c0=vec4(c,1.); c1=vec4(0.,.95*(1.-disc*.7),lit,1.);
@@ -47,7 +52,7 @@ void main(){ q=p*.5+.5; px=box.xy+vec2(q.x,1.-q.y)*box.zw; gl_Position=vec4(px/r
 // One long block of scenery, upright or as its reflection.
 const FS_SHEET = `#version 300 es
 precision highp float; in vec2 q; in vec2 px; layout(location=0) out vec4 c0; layout(location=1) out vec4 c1;
-uniform sampler2D tex; uniform vec4 map; uniform vec3 dark,pale,foot,cap,light; uniform vec4 opt; uniform vec2 res; uniform float time,grain;
+uniform sampler2D tex; uniform vec4 map; uniform vec3 dark,pale,foot,cap,light; uniform vec4 opt; uniform vec2 res; uniform float time,grain,fade;
 // opt: cap amount, foot fade start, line, reflect
 void main(){
   vec2 u=vec2(q.x*map.x+map.y,1.-q.y);
@@ -55,7 +60,7 @@ void main(){
   if(opt.w>0.){ u.y=1.-u.y; float d=u.y; u.x+=(sin(px.y*.32+time*.9)*.5+sin(px.y*.11-time*.5))*map.x*2.4/res.x*(1.+(1.-d)*2.); a=opt.w*smoothstep(0.02,.35,u.y)*(.75+.25*step(0.,sin(px.y*.55+sin(px.x*.012)*3.))); if(u.y>1.)discard; }
   vec4 s=texture(tex,u); if(map.z>0.&&(u.x<0.||u.x>1.)) s=vec4(0);
   vec3 c=mix(dark,pale,s.r); c=mix(c,foot,smoothstep(opt.y,1.,u.y)); c=mix(c,cap,s.b*opt.x);
-  a*=s.a; c0=vec4(c*light*a,a); c1=vec4(s.g*opt.z*a*(1.-smoothstep(opt.y,1.,u.y)*.8),grain*a,0.,a);
+  a*=s.a*fade; c0=vec4(c*light*a,a); c1=vec4(s.g*opt.z*a*(1.-smoothstep(opt.y,1.,u.y)*.8),grain*a,0.,a);
 }`;
 
 const FS_WATER = `#version 300 es
@@ -92,9 +97,11 @@ void main(){
     if(w>5.*dpr){ int b=int(misc.w*255.+.5); float t=0.;
       if(b==0){ vec2 g=vec2(q.x*1.15,q.y*1.6); g.x+=floor(g.y)*.5; vec2 f=fract(g)-.5; float r=length(f*vec2(1.,1.15)+.12*(vec2(vn(g*3.),vn(g*3.+5.))-.5)); t=smoothstep(.36,.42,r)*smoothstep(.62,.5,r); }
       else if(b==1){ t=smoothstep(.66,.8,vn(vec2(q.x*.55,q.y*7.+vn(vec2(q.x*.7,3.))*1.5))); }
+      else if(b==4){ t=0.; }
       else if(b==2){ t=smoothstep(.7,.8,vn(vec2(q.x*7.,q.y*1.3+4.)))*smoothstep(.45,.6,vn(vec2(q.x*2.2,q.y*3.))); }
       else { t=smoothstep(.72,.84,vn(vec2(q.x*2.2,q.y*3.2))); }
       l=max(l,t*.55*smoothstep(5.*dpr,11.*dpr,w)); }
+    if(int(misc.w*255.+.5)==4){ float f=fract(q.x/2.3); l=max(l,(1.-smoothstep(.0,.05,f))*.9); c=mix(c,c1i.rgb,smoothstep(.93,.98,f)*.8); }
     if(w<2.4*dpr) l=max(l,1.-smoothstep(1.2*dpr,2.4*dpr,w));
     float sn=cap.a*smoothstep(.2,-.35,q.y+.5*(vn(vec2(q.x*1.6,7.))-.5)); 
     c=mix(c,cap.rgb,sn); l*=1.-sn*.75*step(q.y,.4); l*=misc.y;
@@ -103,10 +110,16 @@ void main(){
     float dd=d+16.*dpr*(vn(vec2(q.x*.008/dpr,2.))-.5); c=mix(c0i.rgb,c1i.rgb,smoothstep(0.,58.*dpr,dd)); c=mix(c,c0i.rgb*.92,smoothstep(80.*dpr,200.*dpr,d)*.8);
     c=mix(c,cap.rgb,cap.a*(.55+.45*smoothstep(.35,.6,vn(px*.05/dpr))));
     float lw=(.35+2.1*vn(vec2(q.x*.009/dpr,9.)))*dpr; l=(1.-smoothstep(lw-.6,lw+.6,d))*misc.y;
+    // short cuts of the knife, for turf
+    vec2 tk=vec2(q.x/(17.*dpr),d/(10.*dpr)); float rw=floor(tk.y); tk.x+=rw*.47+vn(vec2(rw,3.))*4.; vec2 ti=vec2(floor(tk.x),rw); float th=h21(ti); vec2 tf=fract(tk)-vec2(.5,.5); tf.x+=tf.y*(th-.5)*1.4;
+    float cut=smoothstep(.09,.03,abs(tf.x))*smoothstep(.5,.1,abs(tf.y))*step(.72,th*(.6+.8*vn(vec2(q.x*.004/dpr,d*.02/dpr)))+.12)*step(1.,rw);
+    c=mix(c,c0i.rgb*.8,cut*.55*misc.w*(1.-cap.a*.7));
   } else if(k==4){
     // q.x -1..1 along, q.y -1..1 across; misc.y = end roundness in units of half height
     float asp=misc.w*255.; vec2 e=vec2(max(abs(q.x)*asp-(asp-1.),0.),q.y); float r=length(e); float w=fwidth(q.y);
     a=misc.y>.5?smoothstep(1.,1.-1.5*w,r)*mix(.12,1.,smoothstep(.95,-.5,q.y)):(1.-smoothstep(0.,1.,abs(q.y)))*(1.-smoothstep(.75,1.,abs(q.x))); a*=a>0.?1.:0.; c=c0i.rgb; a*=c0i.a; self=1.; o0=vec4(c*a,a); o1=vec4(0.,grain*a,a,a); return;
+  } else if(k==6){ float r=length(q); a=max(0.,1.-r); a*=a*c0i.a; o0=vec4(c0i.rgb*a,a*.25); o1=vec4(0.,0.,a*.5,0.); return;
+  } else if(k==7){ float r=length(q); if(q.y>0.||r>1.||r<.84) discard; int b=int((1.-r)/.16*6.); c=b==0?vec3(.80,.33,.27):b==1?vec3(.90,.60,.32):b==2?vec3(.94,.85,.52):b==3?vec3(.50,.68,.48):b==4?vec3(.36,.53,.72):vec3(.50,.42,.64); a=smoothstep(1.,.985,r)*smoothstep(.84,.86,r)*(.35+.65*smoothstep(0.,-.55,q.y)); self=1.;
   } else { float r=length(q); float w=fwidth(r); a=smoothstep(1.,1.-w*1.5,r); c=c0i.rgb; }
   a*=c0i.a; if(a<.004) discard;
   c*=mix(light,vec3(1.),self);
@@ -137,7 +150,7 @@ void main(){
     float gr=b2.g; 
     vec3 pig=a.rgb;
     float plank=t.r*.62+.38*texture(tex,g*vec2(1.3,1.9)+.13).r;
-    float dens=1.-gr*(.17*(plank-.35)+.10*(t.b-.5)); dens-=.10*smoothstep(.62,.9,t2.a)*(.4+.6*gr);
+    gr*=1.-.45*night; float dens=1.-gr*(.17*(plank-.35)+.10*(t.b-.5)); dens-=.10*smoothstep(.62,.9,t2.a)*(.4+.6*gr);
     // ink gathers at the lip of a block
     vec4 n1=texture(C0,q+(off+vec2(1.6,0.))*one*dpr), n2=texture(C0,q+(off+vec2(0.,1.6))*one*dpr); float lip=clamp(length(a.rgb-n1.rgb)+length(a.rgb-n2.rgb),0.,1.);
     pig*=1.-.10*lip*(1.-b.r);
@@ -183,7 +196,7 @@ export function createPress(canvas) {
     if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
     return { t, w: img.w, h: img.h, cols: img.cols, rows: img.rows };
   };
-  const tex = { leaves: texture(carveFoliage()), beasts: texture(carveBeasts()), mount: texture(carveMountain()), range: texture(carveRange(), true), hills: texture(carveHills(), true), shore: texture(carveShore(), true) };
+  const tex = { leaves: texture(carveFoliage()), beasts: texture(carveBeasts()), mount: texture(carveMountain()), cone: texture(carveCone()), wood: texture(carveWood(), true), gorge: texture(carveGorge(), true), stacks: texture(carveStacks(), true), range: texture(carveRange(), true), hills: texture(carveHills(), true), shore: texture(carveShore(), true) };
   const P = { sky: program(gl, VS_FULL, FS_SKY), sheet: program(gl, VS_SHEET, FS_SHEET), water: program(gl, VS_SHEET, FS_WATER), ink: program(gl, VS_INK, FS_INK), press: program(gl, VS_FULL, FS_PRESS), bake: program(gl, VS_FULL, FS_BAKE) };
 
   const full = gl.createVertexArray(); gl.bindVertexArray(full);

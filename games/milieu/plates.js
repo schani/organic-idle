@@ -1,8 +1,8 @@
 // Field guide plates, painted once each on a 2D canvas. Everything follows from the guide entry.
 import { makeRng } from '../../shared/rng.js';
-import { CAUSES } from './sim.js';
+import { CAUSES, MASK } from './sim.js';
 import { SPRITE, LOBES } from './atlas.js';
-import { css, PAPER, INK } from './palette.js';
+import { css, setHost, hostNow, PAPER, INK } from './palette.js';
 
 const TAU = Math.PI * 2;
 const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -62,9 +62,12 @@ function walk(line, gap) {
   return out;
 }
 
-export function paintScene(c, w, h, g, detail = 1) {
+export function paintScene(c, w, h, g, detail = 1) { // in the colours of the body it was found in
+  const here = hostNow(); setHost(g.w); try { scene(c, w, h, g, detail); } finally { setHost(here); }
+}
+function scene(c, w, h, g, detail) {
   const r = makeRng(g.id * 7919 + 13), cause = CAUSES[g.by], U = Math.max(w, h) / 560, pw = w / U, ph = h / U;
-  const place = ['plasma', 'mucus', 'matrix'][r.int(3)], hot = cause === 'heat', thin = cause === 'starved' ? .5 : 1;
+  const place = { blood: 'plasma', lumen: 'mucus', tissue: 'matrix' }[g.at] ?? 'matrix', coat = g.tr & MASK ? (g.kind ? 'mustard' : 'sage') : null, hot = cause === 'heat', thin = cause === 'starved' ? .5 : 1;
   c.save(); c.translate(w / 2, h / 2); c.scale(U, U); c.lineJoin = c.lineCap = 'round';
 
   // ---- brushes ----
@@ -98,7 +101,7 @@ export function paintScene(c, w, h, g, detail = 1) {
   let spec, keyScale = 150, keyLight = 2;
 
   // ---- the specimen: the genus sets the body plan ----
-  const ax = Math.cos(ang), ay = Math.sin(ang), plan = g.genus ?? 0, accent = ['honey', 'salmon', 'celery', 'plasma', 'mustard', 'treg'][plan];
+  const ax = Math.cos(ang), ay = Math.sin(ang), plan = g.ge ?? 0, accent = ['honey', 'salmon', 'celery', 'plasma', 'mustard', 'treg'][plan];
   const along = (u, v = 0) => [ax * u - ay * v, ay * u + ax * v];
   const disc = ([cx, cy], R) => (x, y) => Math.hypot(x - cx, y - cy) - R;
   const rod = ([cx, cy], hl, R) => (x, y) => capsuleSd(x, y, cx, cy, ang, hl, R);
@@ -114,7 +117,7 @@ export function paintScene(c, w, h, g, detail = 1) {
     const nu = wobble(9, .035), deep = [.6 * R, .56 * R, .6 * R, .56 * R, .5 * R, 190][plan], nucleoid = (x, y) => body(x, y) + deep + nu(x, y);
     add({ name: 'nucleoid', sd: nucleoid, wash: mix(css(one, 2), css('plasma', 1), .55), pack: [['nucleosome', 9, 'chromatin', 2], ['knob', 7, one, 1.4], ['pair', 5.5, 'wax', 2], ['seed', 4, 'wax', 1]] });
     add({ name: 'cytoplasm', sd: (x, y) => spec(x, y) + 30, wash: css(one, 1), pack: [['ribosome', 14.5, one, cause === 'phage' ? .5 : 5], ['barrel', 13, two, .8], ['ring', 11, 'wax', .8], ['lump', 10, one, 3], ['cleft', 9, 'wax', 1.5], ['trio', 8, one, 3], ['knob', 7, two, 2], ['pair', 5.6, one, 4], ['bean', 5, 'wax', 1.5], ['seed', 4, one, 5]], skin: { fam: one, hw: 5 } });
-    add({ name: 'periplasm', sd: spec, wash: mix(css(one, 2), css('wax', 2), .5), pack: [['pair', 5, 'wax', 3], ['trefoil', 5, one, 1.5], ['seed', 3.6, 'wax', 4]], skin: { fam: one, hw: 5.5, ports: 1 }, keys: 1 });
+    add({ name: 'periplasm', sd: spec, wash: coat ? css(coat, 1) : mix(css(one, 2), css('wax', 2), .5), pack: [['pair', 5, coat ?? 'wax', 3], ['trefoil', 5, coat ?? one, 1.5], ['seed', 3.6, coat ?? 'wax', 4]], skin: { fam: coat ?? one, hw: 5.5, ports: 1 }, keys: 1 });
     later.push(() => { // flagella: a tuft behind, or all around
       const rim = trace(spec, pw + 40, ph + 40).flatMap((L) => walk(L, 9)).filter((q) => Math.abs(q[0]) < pw / 2 && Math.abs(q[1]) < ph / 2), out = [], round = plan >= 4, picked = [], want = [4, 3, 1, 5, 7, 5][plan];
       for (let k = 0; k < 300 && picked.length < want && rim.length; k++) { const q = r.pick(rim), back = q[2] * ax + q[3] * ay; if ((round || back > (plan === 2 ? .97 : .82)) && picked.every((o) => Math.hypot(o[0] - q[0], o[1] - q[1]) > (round ? 80 : 30))) picked.push(q); }
@@ -132,7 +135,7 @@ export function paintScene(c, w, h, g, detail = 1) {
     add({ name: 'nucleoid', sd: nucleoid, wash: mix(css('aubergine', 2), css('plasma', 1), .5), pack: [['nucleosome', 9, 'chromatin', 2], ['knob', 7, 'wax', 1.4], ['seed', 4, 'aubergine', 2]] });
     add({ name: 'cytoplasm', sd: cyto, wash: css('aubergine', 1), pack: [['ribosome', 14, 'aubergine', 4], ['ring', 11, 'plum', 1], ['lump', 10, 'aubergine', 3], ['trio', 8, 'plum', 2.4], ['cleft', 8, 'wax', 1.6], ['pair', 5.6, 'aubergine', 4], ['seed', 4, 'aubergine', 5]], skin: { fam: 'aubergine', hw: 5 } });
     add({ name: 'wax', sd: (x, y) => spec(x, y) + 14, wash: css('wax', 1), pack: [], skin: { fam: 'wax', hw: 6 }, hairs: T - 21 });
-    add({ name: 'capsule', sd: spec, wash: css('wax', 2), pack: [['sugar', 9, 'wax', 3], ['seed', 4, 'mucus', 4], ['pair', 5, 'wax', 2]], keys: 1, edge: 'wax' });
+    add({ name: 'capsule', sd: spec, wash: css(coat ?? 'wax', 2), pack: [['sugar', 9, coat ?? 'wax', 3], ['seed', 4, coat ?? 'mucus', 4], ['pair', 5, coat ?? 'wax', 2]], keys: 1, edge: coat ?? 'wax' });
     keyScale = 175; keyLight = 1;
   } else {
     const c0 = [r.range(-10, 10), cause === 'killer' ? 34 : -34], spin = r.range(0, 1), off = ([u, v]) => [c0[0] + u, c0[1] + v];
@@ -158,13 +161,15 @@ export function paintScene(c, w, h, g, detail = 1) {
   const kin = { cell: [['ribosome', 14, 'mito', 2], ['ring', 11, 'rose', .8], ['lump', 10, 'rose', 3], ['barrel', 12, 'salmon', .7], ['trio', 8, 'rose', 3], ['cleft', 8, 'ochre', 1.5], ['pair', 5.6, 'rose', 4], ['seed', 4, 'salmon', 5]] };
   const whitePack = (a, b, gran) => [['ribosome', 14, a, 2.4], ['lump', 10.5, a, 3], ['barrel', 12, b, .7], ['ring', 11, b, .8], ['trio', 8, a, 3], ['cleft', 8, b, 1.6], ['knob', 7.5, gran, 1.2], ['pair', 5.6, a, 4], ['seed', 4, b, 5]];
   const wrap = (away, thick, spread) => { const wb = wobble(6, .024); return (x, y) => { const s = spec(x, y), plane = away - (x * sx + y * sy) + wb(x, y), d = Math.hypot(x, y) || 1, toward = (x * sx + y * sy) / d, band = Math.max(s - thick + wb(y, x) * .8, (spread - toward) * 130); return Math.max(smin(plane, band, 60), 25 - s); }; };
-  if (cause === 'engulfed' || cause === 'swarmed') {
-    const big = cause === 'engulfed';
+  if (cause === 'engulfed' || cause === 'swarmed' || g.deed === 'stowaway') {
+    const big = cause !== 'swarmed';
     const m = wrap(big ? 128 : 150, big ? 92 : 66, big ? -.35 : .1);
     if (big) { const lx = sx * 236 + r.range(-40, 40), ly = sy * 236 + r.range(-40, 40); add({ sd: (x, y) => Math.max(Math.hypot(x - lx, y - ly) - 58 + wob(x, y), m(x, y) + 24), wash: css('honey', 1), pack: [['cleft', 9, 'honey', 2], ['trio', 8, 'mustard', 2], ['pair', 5.5, 'honey', 4], ['seed', 4, 'mustard', 3]], skin: { fam: 'macro', hw: 4.5 } }); }
     add({ sd: m, wash: css(big ? 'macro' : 'neutro', 1), pack: whitePack(big ? 'macro' : 'neutro', big ? 'core' : 'macro', big ? 'teal' : 'honey'), skin: { fam: big ? 'macro' : 'neutro', hw: 5.5, ports: 1 } });
     if (!big) later.push(() => Array.from({ length: 5 }, () => { const pts = []; let x = sx * 190 + r.range(-150, 150), y = sy * 190 + r.range(-150, 150), a = Math.atan2(-y, -x) + r.range(-.3, .3); for (let i = 0; i < 44; i++) { pts.push([x, y]); a += r.range(-.3, .3); x += Math.cos(a) * 11; y += Math.sin(a) * 11; } return { pts, wd: 4, fam: 'neutro', twist: 1, top: 1 }; }));
   }
+  if (cause === 'sacrifice') add({ sd: wrap(96, 74, -.1), wash: css('umber', 1), pack: [['lump', 10, 'umber', 3], ['hook', 9, 'umber', 2], ['cleft', 8, 'rose', 1], ['pair', 5.5, 'umber', 4], ['seed', 4, 'ochre', 4]], skin: { fam: 'umber', hw: 5.5 } });
+  if (cause === 'swept') later.push(() => Array.from({ length: 6 }, (_, k) => { const pts = [], b = ang + .5; let x = -Math.cos(b) * 420 - Math.sin(b) * (k - 2.5) * 105, y = -Math.sin(b) * 420 + Math.cos(b) * (k - 2.5) * 105; for (let i = 0; i < 90; i++) { const d = spec(x, y), push = d < 60 ? (60 - d) * .1 : 0, l = Math.hypot(x, y) || 1; pts.push([x, y]); x += Math.cos(b) * 10 + x / l * push; y += Math.sin(b) * 10 + y / l * push + Math.sin(i * .2 + k) * 1.5; } return { pts, wd: 4.5, fam: 'honey' }; }));
   if (cause === 'crowded') for (let k = 0, n = 0; k < 40 && n < 6; k++) {
     const a = r.range(0, TAU), f = r.int(2), hl = f ? 0 : r.range(40, 70), R = f ? r.range(44, 58) : r.range(38, 50), b = a + Math.PI / 2 + r.range(-.5, .5);
     let d = 60; while (d < 420 && Math.min(...Array.from({ length: 9 }, (_, i) => spec(Math.cos(a) * d + Math.cos(b) * hl * (i / 4 - 1), Math.sin(a) * d + Math.sin(b) * hl * (i / 4 - 1)))) < R + 24) d += 6;

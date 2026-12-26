@@ -25,9 +25,9 @@ export function drawJar(g, x, y, w, h, col, fill = 1, label = null) {
     if (w > 50 && label) {
       g.fillStyle = '#3a2413'; g.textAlign = 'center'; g.textBaseline = 'middle';
       const words = label.name.replace(/, /g, ',\n').replace(' & ', '\n& ').replace(' wildflower', '\nwildflower').replace('Pure ', 'Pure\n').split('\n'), n = words.length; let fs = w * (n > 2 ? 0.115 : 0.135);
-      g.font = `${fs}px FellSC, Georgia`; for (const t of words) { const m = g.measureText(t).width; if (m > w * 0.68) { fs *= (w * 0.68) / m; g.font = `${fs}px FellSC, Georgia`; } }
+      g.font = `${fs}px Radley, Georgia`; for (const t of words) { const m = g.measureText(t).width; if (m > w * 0.68) { fs *= (w * 0.68) / m; g.font = `${fs}px Radley, Georgia`; } }
       words.forEach((t, i) => g.fillText(t, w / 2, ly + lh * 0.40 + (i - (n - 1) / 2) * fs * 1.06));
-      g.font = `italic ${w * 0.082}px Fell, Georgia`; g.fillText(label.sub, w / 2, ly + lh * 0.80);
+      g.font = `italic ${w * 0.082}px Radley, Georgia`; g.fillText(label.sub, w / 2, ly + lh * 0.80);
     }
   }
   // glass: a tall soft window, a hard edge

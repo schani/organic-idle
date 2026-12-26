@@ -23,20 +23,38 @@ export function plaster() {
   });
 }
 
-/** Old turned wood. axis: 'x' or 'y' is the way the grain runs. */
-export function wood(axis = 'y', tone = [0.36, 0.215, 0.12], seed = 0) {
+/** Knife work: daisy wheels between bands of notches, with old paint left in the cuts. p in room units, y along the timber. */
+const CARVE = /* glsl */`
+  float lens(vec2 p, float R) { float r = length(p), a = abs(mod(atan(p.y, p.x) + .5236, 1.0472) - .5236); return clamp(1. - r * sin(a) / max(R * .30 * sin(3.14159 * clamp(r / R, 0., 1.)), 1e-4), 0., 1.) * step(r, R); }
+  vec2 cut(vec2 p, float half_, float every) { // x depth, y which paint
+    float n = floor(p.y / every), y = (fract(p.y / every) - .5) * every, R = half_ * .62, d = lens(vec2(p.x, y), R), k = mod(n, 3.);
+    float r = length(vec2(p.x, y)); d = max(d, 1. - smoothstep(0., .0045, abs(r - R * 1.12)));
+    float w = abs(p.x) - half_ * .80, t = abs(fract(p.y / (half_ * .24)) - .5) * 2., tooth = clamp((t * half_ * .20 - abs(w)) / (half_ * .10), 0., 1.) * step(w, half_ * .1);
+    if (tooth > d) { d = tooth; k = 3.; }
+    float gap = abs(y) - every * .5 + half_ * .42, q = abs(abs(p.x) - half_ * .28), dia = clamp(1. - (q + abs(gap)) / (half_ * .20), 0., 1.) * step(R * 1.2, r);
+    if (dia > d) { d = dia; k = 1.; }
+    return vec2(d, k);
+  }`;
+/** Old turned wood. axis: 'x' or 'y' is the way the grain runs. carve: [half width, repeat] of knife work on the front face. coat: paint, worn through at the edges. */
+export function wood(axis = 'y', tone = [0.36, 0.215, 0.12], seed = 0, { carve = null, coat = null } = {}) {
   const u = axis === 'y' ? 'vec2(q.x + q.z * .7, q.y)' : 'vec2(q.y + q.z * .7, q.x)';
   return patch(std({ color: 0xffffff, roughness: 0.62 }), {
-    key: `wood${axis}${tone}${seed}`, vertHead: 'varying vec3 vOP;', vert: 'vOP = position;',
-    fragHead: `varying vec3 vOP; float grain(vec3 q) { vec2 p = ${u} + ${seed.toFixed(1)}; p.x += (fbm(p * vec2(2., .35)) - .5) * .10; float r = vn(vec2(p.x * 90., p.y * 1.3)); return r * .55 + vn(vec2(p.x * 260., p.y * 5.)) * .3 + fbm(p * vec2(9., 1.2)) * .35; }`,
+    key: `wood${axis}${tone}${seed}${carve}${coat}`, vertHead: 'varying vec3 vOP; varying vec3 vON;', vert: 'vOP = position; vON = normal;',
+    fragHead: `varying vec3 vOP; varying vec3 vON; ${carve ? CARVE : ''} float grain(vec3 q) { vec2 p = ${u} + ${seed.toFixed(1)}; p.x += (fbm(p * vec2(2., .35)) - .5) * .10; float r = vn(vec2(p.x * 90., p.y * 1.3)); return r * .55 + vn(vec2(p.x * 260., p.y * 5.)) * .3 + fbm(p * vec2(9., 1.2)) * .35; }`,
     colour: /* glsl */`
       float g = grain(vOP);
       diffuseColor.rgb = vec3(${tone.map((v) => v.toFixed(3))}) * mix(.70, 1.22, smoothstep(.2, .95, g));
       diffuseColor.rgb *= 1. - .22 * smoothstep(.62, .85, g);
       float worn = fbm(vOP.xy * 3.4 + ${seed.toFixed(1)});
-      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.33))) * vec3(1.25, 1.06, .86), smoothstep(.40, .70, worn) * .55);`,
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(.33))) * vec3(1.25, 1.06, .86), smoothstep(.40, .70, worn) * .55);
+      ${coat ? `float chipd = smoothstep(.62, .70, fbm(vOP.xy * vec2(22., 7.) + ${seed.toFixed(1)}) + .22 * vn(vOP.xy * vec2(120., 24.)) - .02); diffuseColor.rgb = mix(vec3(${coat.map((v) => v.toFixed(3))}) * (.86 + .24 * worn) * (.95 + .1 * g), diffuseColor.rgb, chipd);` : ''}
+      ${carve ? `vec2 cu = cut(vec2(${axis === 'y' ? 'vOP.x, vOP.y' : 'vOP.y, vOP.x'}) , ${carve[0].toFixed(4)}, ${carve[1].toFixed(4)}) * vec2(step(.6, vON.z), 1.);
+      vec3 paint = cu.y < .5 ? vec3(.27, .075, .05) : cu.y < 1.5 ? vec3(.075, .105, .15) : cu.y < 2.5 ? vec3(.34, .225, .085) : vec3(.24, .075, .05);
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(paint, diffuseColor.rgb * .55, smoothstep(.35, .8, vn(vOP.xy * 70.)) * .8), smoothstep(.02, .25, cu.x));
+      diffuseColor.rgb *= 1. - .45 * cu.x;` : ''}`,
     rough: 'roughnessFactor = mix(.78, .42, smoothstep(.4, .75, fbm(vOP.xy * 4.)));',
-    normal: `{ float g = grain(vOP); vec3 e = vec3(.0015, 0., 0.); normal = normalize(normal + vec3(grain(vOP + e) - g, grain(vOP + e.yxz) - g, 0.) * -.55); }`,
+    normal: `{ float g = grain(vOP); vec3 e = vec3(.0015, 0., 0.); normal = normalize(normal + vec3(grain(vOP + e) - g, grain(vOP + e.yxz) - g, 0.) * -.55);
+      ${carve ? `vec3 e2 = vec3(.0012, 0., 0.); float h0 = cu.x; vec2 P = vec2(${axis === 'y' ? 'vOP.x, vOP.y' : 'vOP.y, vOP.x'}); float hx = cut(P + e2.xy, ${carve[0].toFixed(4)}, ${carve[1].toFixed(4)}).x - h0, hy = cut(P + e2.yx, ${carve[0].toFixed(4)}, ${carve[1].toFixed(4)}).x - h0; normal = normalize(normal + vec3(${axis === 'y' ? 'hx, hy' : 'hy, hx'}, 0.) * 2.6 * step(.6, vON.z) * (1. - smoothstep(.0012, .004, fwidth(vOP.${axis === 'y' ? 'x' : 'y'})))); ` : ''} }`,
   });
 }
 
@@ -147,5 +165,96 @@ export function timber(w, h, d, wear = 0.012, seed = 1) {
   }
   g.computeVertexNormals();
   return g;
+}
+
+/** Whitewash over mud brick. */
+export function limewash() {
+  return patch(std({ color: 0xffffff, roughness: 0.97 }), {
+    key: 'limewash', fragHead: 'float hgt(vec2 p) { return fbm(p * 2.3) * .7 + fbm(p * vec2(11., 9.) + 3.) * .22 + vn(p * 60.) * .02; }',
+    colour: /* glsl */`
+      vec2 p = vWP.xy;
+      float a = fbm(p * 1.1 + 4.), b = fbm(p * 4.3 + 8.);
+      diffuseColor.rgb = mix(vec3(.80, .79, .75), vec3(.90, .885, .85), smoothstep(.25, .7, a));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.66, .54, .41), smoothstep(.70, .77, b + .12 * vn(p * 22.)) * .42);
+      diffuseColor.rgb *= mix(.82, 1., smoothstep(-.5, .4, p.y + .14 * b));`,
+    normal: `{ vec2 p = vWP.xy; float e = .006, h = hgt(p); normal = normalize(normal + vec3(h - hgt(p + vec2(e, 0.)), h - hgt(p + vec2(0., e)), 0.) * 3.2); }`,
+  });
+}
+/** Upright boards, painted long ago. */
+export function boards(tone = [0.115, 0.175, 0.185]) {
+  return patch(std({ color: 0xffffff, roughness: 0.7 }), {
+    key: 'boards', fragHead: 'float gap(float x) { return abs(fract(x / .235) - .5) * 2.; }',
+    colour: /* glsl */`
+      vec2 p = vWP.xy; float id = floor(p.x / .235), g = gap(p.x);
+      float grain = vn(vec2(p.x * 110. + id * 9., p.y * 2.2)) * .6 + fbm(vec2(p.x * 24. + id * 31., p.y * .8)) * .6;
+      float knotty = smoothstep(.055, .0, length((vec2(fract(p.x / .235) - .3 - .4 * h21(vec2(id, 4.)), fract(p.y * .55 + h21(vec2(id, 2.))) - .5)) * vec2(.235, 1.8)));
+      vec3 paint = vec3(${tone.map((v) => v.toFixed(3))}) * (.80 + .36 * h21(vec2(id, 1.))) * (.86 + .26 * grain);
+      float bare = .75 * smoothstep(.76, .90, fbm(vec2(p.x * 13., p.y * 1.7) + id * 7.) + .24 * grain - .1);
+      diffuseColor.rgb = mix(paint, vec3(.19, .155, .12) * (.6 + .7 * grain), clamp(bare + knotty * .5, 0., 1.));
+      diffuseColor.rgb *= 1. - .8 * smoothstep(.955, .985, g);`,
+    normal: `{ float g = gap(vWP.x); normal = normalize(normal + vec3(sign(fract(vWP.x / .235) - .5) * smoothstep(.90, .99, g) * .9, 0., 0.)); }`,
+  });
+}
+/** Tin glaze: white slip, turquoise and cobalt drawn round the belly. */
+export function glaze() {
+  return patch(std({ color: 0xffffff, roughness: 0.16 }), {
+    key: 'glaze', vertHead: 'varying vec3 vOP; varying vec2 vU2;', vert: 'vOP = position; vU2 = uv;', fragHead: 'varying vec3 vOP; varying vec2 vU2;',
+    colour: /* glsl */`
+      float a = atan(vOP.x, vOP.z) / 6.28318, y = vU2.y, n = 9., f = abs(fract(a * n) - .5) * 2.;
+      float wob = (vn(vec2(a * 40., y * 20.)) - .5) * .03;
+      vec3 c = mix(vec3(.86, .85, .79), vec3(.76, .80, .77), fbm(vOP.xy * 20.));
+      float band = smoothstep(.012, .0, abs(y + wob * .4 - .42) - .012) + smoothstep(.012, .0, abs(y + wob * .4 - .16) - .010);
+      float petal = smoothstep(.02, -.02, abs(y + wob - .29) - .095 * (1. - f * f)), core = smoothstep(.02, -.02, abs(y + wob - .29) - .05 * (1. - f * 1.7));
+      c = mix(c, vec3(.05, .34, .38), petal * .9); c = mix(c, vec3(.05, .09, .30), clamp(band + core, 0., 1.));
+      c = mix(c, vec3(.42, .25, .14), smoothstep(.055, .02, y + wob)); // unglazed foot
+      diffuseColor.rgb = c * (.92 + .12 * vn(vOP.xy * 90.));`,
+  });
+}
+export const metal = (color, roughness = 0.35) => patch(std({ color, roughness, metalness: 0.9 }), { key: 'metal', rough: 'roughnessFactor *= .7 + .7 * fbm(vWP.xy * 16.);' });
+export const enamel = () => patch(std({ color: 0x15181a, roughness: 0.32 }), { key: 'metal', rough: 'roughnessFactor *= .7 + .7 * fbm(vWP.xy * 16.);' });
+
+/** A ball wound every which way. */
+export function ballGeometry(rng, r = 0.15, turns = 210) {
+  const pts = [], q = new THREE.Quaternion(), ax = new THREE.Vector3(), v = new THREE.Vector3(), step = 26;
+  const tilt = new THREE.Vector3(rng.next() - 0.5, 1, rng.next() - 0.5).normalize(), geos = [];
+  for (let i = 0; i <= turns * step; i++) {
+    const wrap = Math.floor(i / step / 14), a = (i / step) * 6.283, drift = i / step;
+    if (i % (14 * step) === 0) { tilt.set(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5).normalize(); q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tilt); }
+    const lay = Math.sin(((drift % 14) / 14 - 0.5) * 1.7);
+    v.set(Math.cos(a) * Math.sqrt(1 - lay * lay), Math.sin(a) * Math.sqrt(1 - lay * lay), lay).applyQuaternion(q).multiplyScalar(r * (0.955 + 0.045 * (wrap / (turns / 14))));
+    pts.push(v.clone());
+  }
+  for (let k = 0; k < turns; k += 14) {
+    const part = pts.slice(k * step, (k + 14) * step), g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(part), part.length >> 1, r * 0.036, 4);
+    g.setAttribute('aS', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).map((_, i) => k + 1 + Math.floor(i / 5 / (step >> 1))), 1));
+    geos.push(g);
+  }
+  const core = new THREE.SphereGeometry(r * 0.93, 24, 16); core.setAttribute('aS', new THREE.Float32BufferAttribute(new Float32Array(core.attributes.position.count).fill(2), 1)); geos.push(core);
+  return merge(geos);
+}
+
+/** Leaves on a twig, for the vine overhead and the mulberry on the loom. */
+function leaf(w, l, tint) {
+  const s = new THREE.Shape(); s.moveTo(0, 0); s.bezierCurveTo(w, -l * 0.05, w * 0.95, -l * 0.65, 0, -l); s.bezierCurveTo(-w * 0.95, -l * 0.65, -w, -l * 0.05, 0, 0);
+  const g = new THREE.ShapeGeometry(s, 5), a = g.attributes.position, c = new Float32Array(a.count * 3);
+  for (let i = 0; i < a.count; i++) { const x = a.getX(i), y = a.getY(i); a.setZ(i, Math.abs(x) * 0.35 - y * y * 1.6 / l * 0.4); const k = 0.8 + 0.35 * Math.abs(x) / w; c.set(tint.map((v) => v * k), i * 3); }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.computeVertexNormals();
+  return g;
+}
+const green = (rng) => { const v = 0.75 + 0.5 * rng.next(), y = rng.next(); return [(0.11 + 0.10 * y) * v, (0.20 + 0.08 * y) * v, 0.055 * v]; };
+export function mulberryGeometry(rng) {
+  const geos = [];
+  for (let s = 0; s < 5; s++) {
+    const ang = rng.range(-0.5, 0.5), stem = new THREE.CylinderGeometry(0.0025, 0.004, 0.3, 5).translate(0, -0.15, 0); stem.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(stem.attributes.position.count * 3).map((_, i) => [0.2, 0.14, 0.08][i % 3]), 3));
+    const part = [stem];
+    for (let j = 0; j < 9; j++) part.push(leaf(0.026, 0.07, green(rng)).rotateX(rng.range(-0.7, 0.4)).rotateZ((j % 2 ? 1 : -1) * rng.range(0.5, 1.1)).rotateY(rng.range(-0.6, 0.6)).translate(0, -0.05 - j * 0.028, 0));
+    for (const g of part) geos.push(g.rotateZ(ang * 0.6).translate(ang * 0.03, 0, s * 0.006));
+  }
+  return merge(geos);
+}
+export function vineGeometry(rng, wide = 1, long = 0.4, n = 60) {
+  const geos = [];
+  for (let i = 0; i < n; i++) { const x = rng.next(), k = 1 - x; geos.push(leaf(rng.range(0.035, 0.055), rng.range(0.07, 0.11), green(rng)).rotateX(rng.range(-0.8, 0.3)).rotateZ(rng.range(-0.9, 0.9)).rotateY(rng.range(-0.8, 0.8)).translate(x * wide, -long * k * k * rng.next() ** 0.8, rng.range(-0.08, 0.10))); }
+  return merge(geos);
 }
 export { NOISE };

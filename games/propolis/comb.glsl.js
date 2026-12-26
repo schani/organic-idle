@@ -11,15 +11,15 @@ export const COMB_FS = `
 in vec2 uv;out vec4 o;
 uniform vec2 uRes;uniform vec4 uCam;uniform vec2 uGrid;uniform vec2 uSpan;
 uniform sampler2D uD0,uD1,uD2,uShadow,uNoise;
-uniform vec3 uLight,uFront,uSeasonA,uSeasonB,uSeasonC;uniform float uTime,uLens,uCold;uniform vec2 uSun;
+uniform vec3 uLight,uFront,uSeasonA,uSeasonB,uSeasonC;uniform vec3 uSkyT,uSkyH,uSunC,uBloom;uniform float uTime,uLens,uSnow,uBloomN,uLand;uniform vec2 uSun;
 const float HY=.8660254,D=1.75;
 ivec2 cellOf(vec2 p,out vec2 c){
-  vec2 s=vec2(1.,HY*2.);p.y-=.57735;p.x-=.5;
+  vec2 s=vec2(1.,HY*2.);p.y-=.57735;p.x-=1.;
   vec2 a=round(p/s)*s,b=(round((p-s*.5)/s))*s+s*.5;
   vec2 da=p-a,db=p-b;c=dot(da,da)<dot(db,db)?a:b;
   float r=round(c.y/HY);int ri=int(r);
-  int q=int(round(c.x-.5*float(ri&1)));
-  c+=vec2(.5,.57735);return ivec2(q+1,ri+1);
+  int q=int(round(c.x+.5*float(ri&1)));
+  c+=vec2(1.,.57735);return ivec2(q+1,ri+1);
 }
 vec4 D0(ivec2 c){return texelFetch(uD0,clamp(c,ivec2(0),ivec2(uGrid)-1),0);}
 vec4 D1(ivec2 c){return texelFetch(uD1,clamp(c,ivec2(0),ivec2(uGrid)-1),0);}
@@ -30,15 +30,43 @@ vec3 toLin(vec3 c){return c*c;}
 
 // the garden outside the back pane, far out of focus
 vec3 garden(vec2 p){
-  vec2 g=p/uSpan;
-  vec3 c=mix(uSeasonA,uSeasonB,smoothstep(-.1,1.05,g.y+.12*sin(g.x*5.+1.)));
-  for(int k=0;k<2;k++){
-    float s=k==0?7.5:4.2;vec2 q=p/s+float(k)*vec2(3.7,1.9)+vec2(uTime*.004,0.);vec2 i=floor(q);
-    for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 n=i+vec2(x,y);float h=hash(n+float(k)*9.);vec2 ce=n+.5+.42*(vec2(hash(n+3.),hash(n+7.))-.5);
-      float r=.3+.38*h,d=length(q-ce);float m=smoothstep(r,r-.09,d)*(.7+.4*smoothstep(r*.5,r,d));
-      c=mix(c,mix(uSeasonC,uSeasonA*1.25,hash(n+13.)),m*(k==0?.20:.15)*step(.35,hash(n+21.)));}
+  vec2 g=p/uSpan;float hz=.40+.05*sin(g.x*4.+1.)+.03*sin(g.x*9.4);
+  vec3 sky=mix(uSkyT,uSkyH,smoothstep(-.25,hz,g.y)),c=mix(sky,mix(uSeasonA,uSeasonB,smoothstep(hz,1.15,g.y)),smoothstep(hz-.17,hz+.15,g.y));
+  vec2 sd=(g-uSun)*vec2(uSpan.x/uSpan.y,1.);float sr=length(sd);c+=uSunC*(.55*exp(-sr*sr*9.)+1.6*smoothstep(.115,.085,sr));
+  for(int k=0;k<3;k++){
+    float s=k==0?8.5:k==1?5.2:3.1;vec2 q=p/s+float(k)*vec2(3.7,1.9)+vec2(uTime*(.003+.002*float(k)),uSnow*uTime*-.05*float(k+1));vec2 i=floor(q);
+    for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 n=i+vec2(x,y);float h=hash(n+float(k)*9.);vec2 ce=n+.5+.5*(vec2(hash(n+3.),hash(n+7.))-.5);
+      float r=.20+.26*h,d=length(q-ce);float m=smoothstep(r,r-.10,d)*(.82+.22*smoothstep(r*.4,r,d));
+      float low=smoothstep(hz-.1,hz+.25,g.y);vec3 b=mix(uSkyH*1.15,mix(uBloom,uSeasonC,step(uBloomN,hash(n+13.))),max(low,.25));
+      c=mix(c,mix(b,vec3(1.1,1.12,1.15),uSnow*.8),m*(k==0?.16:k==1?.26:.40)*smoothstep(hz-.12,hz+.30,g.y+.5*uSnow)*step(.46-.24*uSnow,hash(n+21.)));}
   }
-  return c*uLight;
+  // tree heads along the hedge, no more than soft lumps of shade
+  float tr=hz-.17*smoothstep(.40,.66,texture(uNoise,vec2(g.x*.21+.13,.37)).x)-.02;c=mix(c,mix(uSeasonB*.62,uSkyH,.22),smoothstep(tr-.035,tr+.035,g.y)*smoothstep(hz+.16,hz-.02,g.y)*.85);
+  return max(mix(vec3(dot(c,vec3(.3,.6,.1))),c,1.22),0.);
+}
+// the valley below the cliff: ridge behind ridge, each paler, with mist lying between
+vec3 valley(vec2 p){
+  vec2 g=p/uSpan;vec3 c=mix(uSkyT,uSkyH*1.05,smoothstep(-.15,.62,g.y));vec2 sd=(g-uSun)*vec2(uSpan.x/uSpan.y,1.);float sr=dot(sd,sd);c+=uSunC*(.45*exp(-sr*7.)+1.3*smoothstep(.013,.007,sr));
+  float cl=smoothstep(.44,.70,texture(uNoise,g*vec2(.10,.24)+vec2(uTime*.0007,.1)).x);c=mix(c,uSeasonC*1.05,cl*.45*smoothstep(.7,.1,g.y));
+  for(int k=0;k<4;k++){float f=float(k),b=.37+f*.165;float n=texture(uNoise,vec2(g.x*(.095+.03*f)+f*.37+.05,.13+f*.2)).x,e=texture(uNoise,vec2(g.x*(.30+.1*f)+f*.21,.53)).x;
+    float r=b-(k==0?.62:.34)*(1.-sqrt(pow((n-.5)*3.6,2.)+.012))-.10*(e-.5)+.16;float s=.008+.009*f;float m=smoothstep(r-s,r+s,g.y),dn=g.y-r;
+    float lee=smoothstep(.30,.70,texture(uNoise,vec2(g.x*.55+f+g.y*.35,g.y*.45-g.x*.2)).x);vec3 h=mix(mix(uSkyT*.75,uSeasonA*.8,.5),uSeasonB*(.34+.10*f)*vec3(.80,1.05,.85),(f+.2)/3.4);h*=.62+.62*lee;
+    if(k==0)h=mix(h,vec3(1.,.97,.93)*uLight*mix(.45,1.05,lee),smoothstep(.20,.03,dn+.12*(e-.4)));
+    vec3 mist=mix(uSkyH,uSeasonC,.55)*1.05;h=mix(h,mist,(.86-.13*f)*smoothstep(.02,.24,dn)*(.35+1.1*texture(uNoise,vec2(g.x*.12+uTime*.0006*(f+1.),f*.3+g.y*.2)).x));c=mix(c,h,m);}
+  // the face across the gorge, where others hang
+  float w=.205-.26*(g.y-.55)*(g.y-.55)-.10*(texture(uNoise,vec2(.21,g.y*.13)).x-.5)-.02*texture(uNoise,vec2(.7,g.y*.6)).x;float m=smoothstep(w+.008,w-.008,g.x);
+  if(m>0.){vec4 a=texture(uNoise,g*vec2(.62,.17)+.2);vec3 h=mix(vec3(.13,.115,.10),vec3(.56,.47,.35),smoothstep(.36,.62,a.x+.45*(a.y-.5)))*(uFront*.9+uSkyH*.25);
+    for(int k=0;k<4;k++){vec2 q=g-vec2(.055+.062*float(k%2)+.01*float(k),.50+.115*float(k));float r=.030+.008*float((k*7)%3);q.y*=.62;float d=length(q);float in_=smoothstep(r,r-.007,d)*smoothstep(-.004,.003,q.y);h*=1.-.45*smoothstep(r*1.6,r*.6,length(q-vec2(.012,.008)))*step(0.,q.y+.004);h=mix(h,mix(vec3(.10,.050,.020),vec3(.52,.33,.10),smoothstep(r*.55,r,d))*(uFront+.25*uLight),in_);}
+    c=mix(c,mix(h,uSkyH,.16),m);}
+  return c;
+}
+// the overhang the comb hangs from
+float ledge(vec2 p){float x=p.x*.02;return .75+3.4*pow(abs(p.x/uSpan.x-.5)*2.,3.2)+2.2*(texture(uNoise,vec2(x*.8,.31)).x-.42)+.7*(texture(uNoise,vec2(x*3.,.6)).x-.5)-p.y;}
+vec3 rock(vec2 p,float in_){
+  vec4 a=texture(uNoise,p*vec2(.018,.034)),b=texture(uNoise,p*vec2(.06,.14)+.3);float h=a.x*1.5+b.x*.7+.3*b.y;float hx=texture(uNoise,(p+vec2(.22,.0))*vec2(.018,.034)).x*1.5+texture(uNoise,(p+vec2(.22,.0))*vec2(.06,.14)+.3).x*.7,hy=texture(uNoise,(p+vec2(0.,.22))*vec2(.018,.034)).x*1.5+texture(uNoise,(p+vec2(0.,.22))*vec2(.06,.14)+.3).x*.7;
+  vec2 d=vec2(hx,hy)-(h-.3*b.y);float lam=clamp(.62+3.6*dot(d,vec2(.55,.83)),.12,1.6);float crack=smoothstep(.035,.0,abs(a.y-.5))*.5;
+  vec3 c=mix(vec3(.30,.27,.24),vec3(.52,.47,.40),b.x);c=mix(c,vec3(.55,.50,.22),smoothstep(.60,.70,texture(uNoise,p*.045+.7).x)*.55);c=mix(c,vec3(.75,.74,.66),smoothstep(.62,.68,texture(uNoise,p*.075+.2).x)*.5);
+  return c*c*(uFront*1.5*lam+uSkyH*.18)*(1.-crack)*mix(1.,.28,exp(-in_*1.1));
 }
 // what shines through wax of a given thickness and age
 vec3 wax(float t,float old){return exp(-t*(vec3(.17,.74,2.35)+old*vec3(1.1,1.9,2.6)));}
@@ -53,7 +81,7 @@ void main(){
   float beam=.48+.80*exp(-dot(gp,gp)*4.2)+1.1*(dap.x-.5)+.5*(texture(uNoise,p*.021+.4).x-.5);
   vec3 Lb=uLight*max(beam,.22)*mix(vec3(1.05,.86,.66),vec3(1.),clamp(beam,0.,1.));
   vec2 c;ivec2 id=cellOf(p,c);vec4 d0=D0(id);
-  vec3 bg=garden(p+v*9.)*(.07+.17*clamp(beam,0.,1.4));
+  vec3 bg=uLand>.5?valley(p+v*6.)*(.62+.08*clamp(beam,0.,1.4)):garden(p+v*9.)*(.47+.10*clamp(beam,0.,1.4));
   float w0=d0.g;vec2 pp=p;float z0=0.;
   // unfinished walls stand lower: walk the sight line down to them
   if(w0<.985){float z=(1.-w0)*D*.86;vec2 p2=p+v*z;vec2 c2;ivec2 i2=cellOf(p2,c2);vec4 e=D0(i2);if(e.g>.02){pp=p2;z0=(1.-e.g)*D*.86;id=i2;c=c2;d0=e;w0=e.g;}else{id=i2;c=c2;d0=e;w0=0.;pp=p2;}}
@@ -67,7 +95,7 @@ void main(){
     vec2 q0=p-c;float m=0.;vec3 rc=vec3(0);
     for(int k=0;k<6;k++){float an=float(k)*1.0471976;vec2 n=vec2(cos(an),sin(an));vec2 cn;ivec2 in_=cellOf(c+n,cn);float w=D0(in_).g;if(w<.8)continue;
       vec2 t=vec2(-n.y,n.x);float along=clamp(dot(q0,t),-.2887,.2887);float d=length(q0-n*.5-t*along);
-      float rw=(.050+.055*texture(uNoise,p*.11).x)*smoothstep(.8,.97,w);float mm=1.-smoothstep(rw-px*.75,rw+px*.75,d);
+      float rw=max(.001,(.050+.055*texture(uNoise,p*.11).x)*smoothstep(.8,.97,w));float mm=1.-smoothstep(rw-px*.75,rw+px*.75,d);
       if(mm>m){m=mm;vec2 dn=normalize(q0-n*.5-t*along+1e-5);float lam=max(0.,dot(normalize(vec3(dn*pow(d/rw,2.)*1.1,1.)),normalize(vec3(-.55,-.83,.95))));
         rc=wax(.95,D1(in_).a)*Lb*(1.05-.35*d/rw)+uFront*mix(vec3(1.,.84,.55),vec3(.55,.36,.20),D1(in_).a)*(.10+.36*lam);if(w<.985)rc=mix(rc,vec3(1.,.90,.68)*(Lb*.62+uFront*.35),.5*(1.-w));}}
     col=mix(col*(1.-.0*m),rc,m);
@@ -151,7 +179,7 @@ void main(){
     float lay=.8+.35*g2.x;vec3 pc=toLin(mix(d1.rgb,d1.gbr,.10*g2.y));
     pc*=mix(vec3(1.),vec3(.72,.62,.9),step(.62,g2.y)*.35);
     float bump=smoothstep(.75,.1,g.z);float nd=.62+.5*bump+.6*dot(s,lit);
-    col=pc*(front*.72*nd*lay*(1.-.7*sh)+L*.30*(1.-.4*smoothstep(.2,.45,hx(s))));
+    col=pc*(front*1.15*nd*lay*(1.-.6*sh)+L*.50*(1.-.4*smoothstep(.2,.45,hx(s))));
     col*=.55+.45*smoothstep(.0,.10,a-hx(s));
   }
   if(kind==1){ // an egg, stood on the floor of the cell
@@ -161,7 +189,7 @@ void main(){
   }
   if(kind==2){ // larva
     float g=smoothstep(0.,1.,prog);float z=mix(depth-.10,.55,g*g);vec2 s=q+v2*z;
-    float R=mix(.07,.205,g),wd=mix(.032,.175,g);float t=seed*6.283;mat2 M=mat2(cos(t),sin(t),-sin(t),cos(t));vec2 k=M*s;
+    float R=mix(.10,.225,g),wd=mix(.050,.190,g);float t=seed*6.283;mat2 M=mat2(cos(t),sin(t),-sin(t),cos(t));vec2 k=M*s;
     float an2=atan(k.y,k.x);float open=mix(2.2,.52,g);
     float aa=clamp(an2,-3.14159+open*.5,3.14159-open*.5);vec2 cc=vec2(cos(aa),sin(aa))*R;
     float taper=mix(.62,1.,smoothstep(0.,.9,3.14159-open*.5-abs(aa)));
@@ -192,8 +220,8 @@ void main(){
     if(br){
       float hgt=big>.5?1.45:.95;vec2 n=q*2.05*hgt*(.6+.8*smoothstep(.1,.45,hxq))+ng*1.5;float nd=.60+.62*dot(n,lit);
       float pore=smoothstep(.34,.10,fB.z)*.5+.5*smoothstep(.62,.40,fA.x);
-      vec3 cw=mix(vec3(.60,.37,.17),vec3(.34,.19,.085),clamp(old*.9+.35*fA.x-.1,0.,1.));
-      cw*=1.-.30*pore;
+      vec3 cw=mix(vec3(.84,.54,.25),vec3(.55,.31,.13),clamp(old*.9+.35*fA.x-.1,0.,1.));
+      cw*=1.-.24*pore;
       cc2=cw*(front*nd*(1.-.72*sh)*1.02+L*vec3(1.,.62,.28)*(.20+.42*(1.-ed))*(1.-.5*old));
       cc2+=front*.05*pow(max(0.,nd-.5),2.);
     }else{
@@ -225,6 +253,7 @@ void main(){
   if(kind!=0&&d2.b>0.&&d2.b<.4&&kind==3){} 
   o=vec4(col,1.);
   }
+  if(uLand>.5){float in_=ledge(p);float m=smoothstep(-px,px,in_);o.rgb*=mix(1.,.45,smoothstep(-1.6,0.,in_));if(m>0.)o.rgb=mix(o.rgb,rock(p,max(in_,0.))*(1.-.6*texture(uShadow,uv).r),m);}
   // the edge of comb throws a little shade on what is behind
   if(uLens>.01){
     vec2 cl;ivec2 il=cellOf(p,cl);vec2 fr=p-cl;

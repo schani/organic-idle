@@ -1,25 +1,53 @@
 // The motif grammar: a genome is a short list of small integers; every genome paints a symmetric tile.
-export const DYES = [
-  { id: 'ivory', name: 'Ivory', from: 'undyed wool', rgb: [230, 216, 186] },
-  { id: 'madder', name: 'Madder', from: 'madder root', rgb: [156, 46, 34] },
-  { id: 'indigo', name: 'Indigo', from: 'indigo leaf', rgb: [33, 50, 84] },
-  { id: 'weld', name: 'Weld', from: 'weld stalks', rgb: [205, 154, 58] },
-  { id: 'walnut', name: 'Walnut', from: 'walnut husk', rgb: [66, 42, 30] },
-  { id: 'green', name: 'Overdyed green', from: 'indigo over weld', rgb: [84, 101, 62] },
-  { id: 'cochineal', name: 'Cochineal', from: 'cochineal, by caravan', rgb: [126, 26, 54] },
-  { id: 'iron', name: 'Iron black', from: 'rust and oak gall', rgb: [30, 27, 29] },
-];
+/** Eight dyes at each loom. A motif carries slot numbers, so it takes the colours of the place it is woven in. Slots 8 to 15 are what runs together on bound silk. */
+export const DYESETS = {
+  home: [
+    { id: 'ivory', name: 'Ivory', from: 'undyed wool', rgb: [230, 216, 186] },
+    { id: 'madder', name: 'Madder', from: 'madder root', rgb: [156, 46, 34] },
+    { id: 'indigo', name: 'Indigo', from: 'indigo leaf', rgb: [33, 50, 84] },
+    { id: 'weld', name: 'Weld', from: 'weld stalks', rgb: [205, 154, 58] },
+    { id: 'walnut', name: 'Walnut', from: 'walnut husk', rgb: [66, 42, 30] },
+    { id: 'green', name: 'Overdyed green', from: 'indigo over weld', rgb: [84, 101, 62] },
+    { id: 'cochineal', name: 'Cochineal', from: 'cochineal, by caravan', rgb: [126, 26, 54] },
+    { id: 'iron', name: 'Iron black', from: 'rust and oak gall', rgb: [30, 27, 29] },
+  ],
+  ikat: [
+    { id: 'white', name: 'White silk', from: 'silk bound tight against the bath', rgb: [240, 231, 212] },
+    { id: 'crimson', name: 'Crimson', from: 'cochineal', rgb: [184, 28, 48] },
+    { id: 'blue', name: 'Deep blue', from: 'indigo', rgb: [30, 50, 112] },
+    { id: 'yellow', name: 'Larkspur yellow', from: 'wild larkspur', rgb: [236, 184, 48] },
+    { id: 'plum', name: 'Plum', from: 'crimson under blue', rgb: [88, 26, 66] },
+    { id: 'emerald', name: 'Emerald', from: 'yellow under blue', rgb: [28, 112, 88] },
+    { id: 'rose', name: 'Rose', from: 'safflower, by caravan', rgb: [222, 88, 118] },
+    { id: 'ink', name: 'Ink', from: 'pomegranate rind and iron', rgb: [28, 22, 36] },
+    { rgb: [222, 104, 38] }, { rgb: [100, 30, 92] }, { rgb: [62, 122, 72] }, { rgb: [232, 152, 148] }, { rgb: [136, 158, 198] }, { rgb: [242, 214, 140] }, { rgb: [70, 34, 62] }, { rgb: [136, 180, 160] },
+  ],
+  round: [
+    { id: 'fleece', name: 'Fleece white', from: 'the white ewes', rgb: [234, 228, 214] },
+    { id: 'rust', name: 'Rust', from: 'crottle, scraped off rocks', rgb: [172, 74, 44] },
+    { id: 'sea', name: 'Sea blue', from: 'indigo, by boat', rgb: [34, 66, 100] },
+    { id: 'gorse', name: 'Gorse', from: 'gorse flower', rgb: [218, 178, 78] },
+    { id: 'moorit', name: 'Moorit', from: 'the brown ewes', rgb: [92, 58, 42] },
+    { id: 'moss', name: 'Moss', from: 'gorse, then indigo', rgb: [86, 118, 96] },
+    { id: 'heather', name: 'Heather', from: 'heather tips', rgb: [138, 86, 120] },
+    { id: 'black', name: 'Black fleece', from: 'the one black ram', rgb: [42, 42, 50] },
+  ],
+};
+export const DYES = DYESETS.home;
 export const F = 0, O = 1, P = 2, S = 3, A = 4;
 
-const lab = DYES.map(({ rgb }) => {
-  const [r, g, b] = rgb.map((v) => { v /= 255; return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92; });
-  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
-  const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047), y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
-  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
-});
-export const lum = lab.map((c) => c[0] / 100);
-/** 0 = same colour, about 1 = ivory against black. */
-export const CONTRAST = lab.map((a) => lab.map((b) => Math.min(1, Math.hypot(1.35 * (a[0] - b[0]), 0.6 * (a[1] - b[1]), 0.6 * (a[2] - b[2])) / 90)));
+function measure(set) {
+  const lab = set.slice(0, 8).map(({ rgb }) => {
+    const [r, g, b] = rgb.map((v) => { v /= 255; return v > 0.04045 ? ((v + 0.055) / 1.055) ** 2.4 : v / 12.92; });
+    const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+    const x = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047), y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883);
+    return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+  });
+  return { lum: lab.map((c) => c[0] / 100), contrast: lab.map((a) => lab.map((b) => Math.min(1, Math.hypot(1.35 * (a[0] - b[0]), 0.6 * (a[1] - b[1]), 0.6 * (a[2] - b[2])) / 90))) };
+}
+/** contrast: 0 = same colour, about 1 = ivory against black. */
+export const EYE = Object.fromEntries(Object.entries(DYESETS).map(([k, v]) => [k, measure(v)]));
+const { lum, contrast: CONTRAST } = EYE.home;
 
 // name: [lowest, highest]
 const GENES = {
@@ -31,7 +59,7 @@ const GENES = {
 export const GENE_NAMES = Object.keys(GENES);
 const IDX = Object.fromEntries(GENE_NAMES.map((n, i) => [n, i]));
 export const gene = (g, n) => g[IDX[n]];
-const set = (g, n, v) => { g[IDX[n]] = v; };
+export const set = (g, n, v) => { g[IDX[n]] = v; };
 const COLOURS = ['f', 'o', 'p', 's', 'a'];
 export const palette = (g) => COLOURS.map((c) => g[IDX[c]]);
 export const encode = (g) => g.map((v) => v.toString(36)).join('');
@@ -107,7 +135,7 @@ const STENCILS = {
 const ROLE = { '.': -1, F, O, P, S, A };
 
 const wrap = (v, n) => (v >= 0 && v < n ? v : ((v % n) + n) % n);
-function painter(w, h) {
+export function painter(w, h) {
   const px = new Uint8Array(w * h);
   const put = (x, y, r) => { px[wrap(y, h) * w + wrap(x, w)] = r; };
   return { w, h, px, put, get: (x, y) => px[wrap(y, h) * w + wrap(x, w)] };
@@ -379,8 +407,8 @@ export function mend(g, dyes, rng) {
   if (!has(f)) f = rng.pick(dyes);
   if (!has(o) || CONTRAST[f][o] < 0.42) o = best((d) => d !== f, (d) => CONTRAST[f][d] + (lum[d] < 0.3 ? 0.35 : 0)) ?? o;
   if (!has(p) || p === f || p === o || CONTRAST[p][f] < 0.3 || CONTRAST[p][o] < 0.25) p = best((d) => d !== f && d !== o, (d) => Math.min(CONTRAST[d][f], CONTRAST[d][o] * 1.2)) ?? p;
-  if (!has(s) || s === p || s === o || CONTRAST[s][p] < 0.25 || CONTRAST[s][o] < 0.25) s = best((d) => d !== p && d !== o, (d) => Math.min(CONTRAST[d][p], CONTRAST[d][o]) - (d === f ? 0.15 : 0)) ?? s;
-  if (!has(a) || a === s || a === o || CONTRAST[a][s] < 0.3) a = best((d) => d !== s && d !== o, (d) => CONTRAST[d][s] + (lum[d] > 0.6 ? 0.2 : 0)) ?? a;
+  if (!has(s) || s === p || s === o || CONTRAST[s][p] < 0.3 || CONTRAST[s][o] < 0.3) s = best((d) => d !== p && d !== o, (d) => Math.min(CONTRAST[d][p], CONTRAST[d][o]) - (d === f ? 0.15 : 0)) ?? s;
+  if (!has(a) || a === s || a === o || CONTRAST[a][s] < 0.3 || CONTRAST[a][p] < 0.3) a = best((d) => d !== s && d !== o, (d) => Math.min(CONTRAST[d][s], 1.3 * CONTRAST[d][p]) + (lum[d] > 0.6 ? 0.2 : 0)) ?? a;
   [f, o, p, s, a].forEach((d, i) => set(g, COLOURS[i], d));
   return g;
 }
@@ -420,9 +448,9 @@ export function nameOf(g) {
   for (const v of g) n = (n * 31 + v * 17) % 99991;
   return HEAD[(gene(g, 'kind') * 97 + gene(g, 'quarter') * 31 + gene(g, 'centre') * 5) % HEAD.length] + TAIL[n % TAIL.length];
 }
-export function blazon(g) {
+export function blazon(g, world = 'home') {
   const k = gene(g, 'kind'), seen = [0, 0, 0, 0, 0];
-  if (k < 8) return `${KIND_NAMES[k]} on ${DYES[gene(g, 'f')].name.toLowerCase()}`;
+  if (k < 8) return `${KIND_NAMES[k]} on ${DYESETS[world][gene(g, 'f')].name.toLowerCase()}`;
   for (const v of tile(g).px) seen[v]++;
-  return `${KIND_NAMES[k]} in ${DYES[palette(g)[seen.indexOf(Math.max(...seen))]].name.toLowerCase()}`;
+  return `${KIND_NAMES[k]} in ${DYESETS[world][palette(g)[seen.indexOf(Math.max(...seen))]].name.toLowerCase()}`;
 }

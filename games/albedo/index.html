@@ -8,6 +8,7 @@
 <canvas id="world"></canvas>
 <canvas id="over"></canvas>
 <div id="ui">
+  <div id="sky"></div>
   <header>
     <h1>Albedo</h1>
     <p id="when"></p>
@@ -18,11 +19,13 @@
   <div id="notes" aria-live="polite"></div>
   <nav id="tray"></nav>
   <p id="hint"></p>
-  <div id="ribbon" title="the record: north above, south below, now at the right"><canvas></canvas><span></span></div>
+  <div id="ribbon"><canvas></canvas><span></span></div>
   <div id="pace"></div>
 </div>
-<div id="tag" hidden></div>
+<div id="tag" class="card" hidden></div>
+<div id="pod" class="card" hidden></div>
 <div id="herbarium" hidden><div class="shelf"><h2>Herbarium</h2><p class="sub"></p><button class="close">close the cabinet</button><div class="sheets"></div></div><div class="plate" hidden></div></div>
 <div id="away" hidden></div>
+<div id="veil"></div>
 <script type="module" src="main.js"></script>
 </html>

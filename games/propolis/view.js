@@ -1,13 +1,15 @@
 // Draws the hive: comb, bees, meadow slit, wooden frame. Reads the sim, keeps only decorative state of its own.
 import { makeGL } from './gl.js';
 import { COMB_FS, NOISE_FS } from './comb.glsl.js';
+import { HOLLOW_FS } from './hollow.glsl.js';
 import { buildBee, wingTexture, BODY_VS, BODY_FS, HAIR_VS, HAIR_FS, WING_VS, WING_FS } from './bee.js';
 import { POST } from './post.glsl.js';
-import { makeMeadow } from './meadow.js';
+import { makeMeadow, skyOf } from './meadow.js';
 import { FLORA } from './flora.js';
+import { HUB, LIFE } from './hollow.js';
 import * as S from './sim.js';
 
-const { W, R, N, MAXB, PX, PY, SPAN_X, SPAN_Y, DOORC, OPEN, STAGE } = S;
+const { W, R, N, MAXB, PX, PY, SPAN_X, SPAN_Y, STAGE } = S;
 const lerp = (a, b, t) => a + (b - a) * t, clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const mix3 = (a, b, t) => [0, 1, 2].map((k) => lerp(a[k], b[k], t));
 const hash = (n) => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
@@ -23,7 +25,13 @@ const YEARLIGHT = [
   [0.82, [0.78, 0.86, 1.00], [0.74, 0.82, 0.94], [0.84, 0.90, 0.98], [0.60, 0.68, 0.78], [0.90, 0.94, 1.00]],
   [1.00, [0.86, 0.90, 0.98], [0.78, 0.84, 0.92], [0.80, 0.84, 0.88], [0.52, 0.58, 0.58], [0.72, 0.74, 0.64]],
 ];
-export function yearLight(p) {
+// the same for the two far grounds, where the year has a wet and a dry half: [dry, wet]
+const FAR = {
+  cliff: [[[1.10, 1.02, 0.84], [0.92, 0.90, 0.84], [0.72, 0.80, 0.88], [0.44, 0.56, 0.40], [0.98, 0.96, 0.92]], [[0.80, 0.90, 0.94], [0.72, 0.80, 0.84], [0.74, 0.82, 0.84], [0.24, 0.40, 0.34], [0.80, 0.88, 0.88]]],
+  hollow: [[[1.06, 0.98, 0.82], [1.06, 1.00, 0.88], [0.94, 0.88, 0.70], [0.62, 0.56, 0.34], [0.98, 0.80, 0.50]], [[0.98, 0.98, 0.86], [1.00, 1.00, 0.90], [0.86, 0.90, 0.80], [0.44, 0.54, 0.34], [0.98, 0.84, 0.60]]],
+};
+export function yearLight(p, land = 'home') {
+  if (FAR[land]) { const w = land === 'cliff' ? clamp(1.5 * (1 - Math.abs(p - 0.42) / 0.16), 0, 1) : 0.5 + 0.5 * Math.sin(2 * Math.PI * (p - 0.62)); return FAR[land][0].map((a, j) => mix3(a, FAR[land][1][j], w)); }
   let k = 1; while (YEARLIGHT[k][0] < p) k++;
   const a = YEARLIGHT[k - 1], b = YEARLIGHT[k], t = (p - a[0]) / (b[0] - a[0]);
   return [1, 2, 3, 4, 5].map((j) => mix3(a[j], b[j], t));
@@ -34,7 +42,7 @@ export function createView(canvas) {
   if (!G) return null;
   const { gl } = G;
   const prog = {
-    noise: G.program(G.FULL_VS, NOISE_FS), comb: G.program(G.FULL_VS, COMB_FS), body: G.program(BODY_VS, BODY_FS), hair: G.program(HAIR_VS, HAIR_FS), wing: G.program(WING_VS, WING_FS),
+    noise: G.program(G.FULL_VS, NOISE_FS), comb: G.program(G.FULL_VS, COMB_FS), hollow: G.program(G.FULL_VS, HOLLOW_FS), body: G.program(BODY_VS, BODY_FS), hair: G.program(HAIR_VS, HAIR_FS), wing: G.program(WING_VS, WING_FS),
     copy: G.program(G.FULL_VS, POST.copy), down: G.program(G.FULL_VS, POST.down), dof: G.program(G.FULL_VS, POST.dof), final: G.program(G.FULL_VS, POST.final), blur: G.program(G.FULL_VS, POST.blur),
   };
   const noiseT = (() => {
@@ -112,7 +120,30 @@ export function createView(canvas) {
   const toScreen = (x, y) => { const [mx, my] = mid(), s = scale(); return [mx + (x - cam.x) * s, my + (y - cam.y) * s]; };
 
   // ───────── comb cells
+  const upload = () => { gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); [D0, D1, D2].forEach((d, i) => { gl.bindTexture(gl.TEXTURE_2D, cellTex[i].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, R, gl.RGBA, gl.UNSIGNED_BYTE, d); }); };
+  // the log: brood cells by age, pots drawn whole from any cell they cover
+  const RESINCOL = [0.62, 0.16, 0.05];
+  function logToTexture(sim, dt, lens) {
+    const { wax, amt, age, kind, flora, cap, food, cmite, dirty, T: temp, sc } = sim.cells, { OPEN } = sim.geo, k = first ? 1 : 1 - Math.exp(-dt * 2.6);
+    for (let c = 0, o = 0; c < N; c++, o += 4) {
+      const kd = kind[c], h = HUB[c], pot = h >= 0;
+      let code = 0, a = 0, col = null;
+      if (OPEN[c]) {
+        if (kd === S.BROOD) { code = cap[c] ? 2 : 1; a = cap[c] ? age[c] / LIFE : 0.25 + 0.75 * Math.min(1, food[c]); } else if (pot && kd >= S.HONEY && kd <= S.RESIN) { code = kd === S.HONEY ? 3 : kd === S.POLLEN ? 4 : 5; a = amt[c]; const f = FLORA[flora[c]]; col = kd === S.HONEY ? f.col : kd === S.POLLEN ? f.pol : RESINCOL; } else if (pot && wax[c] >= 1) code = 6; else if (dirty[c]) code = 8;
+      }
+      const isNew = shown.kind[c] !== code; if (isNew) { if (code !== 2 || shown.kind[c] !== 1) shown.amt[c] = code === 1 || code > 2 ? 0 : a; if (code === 2) shown.amt[c] = a; shown.kind[c] = code; }
+      shown.amt[c] += (a - shown.amt[c]) * k; shown.cap[c] += ((cap[c] ? 1 : 0) - shown.cap[c]) * k * 0.5; shown.old[c] += ((cmite[c] ? 1 : 0) - shown.old[c]) * k * 0.4;
+      if (col) for (let j = 0; j < 3; j++) shown.rgb[c * 3 + j] += (col[j] - shown.rgb[c * 3 + j]) * (first || isNew ? 1 : k);
+      if (lens) { const l = lens === 'heat' ? (temp[c] - 12) / 26 : lens === 'scent' ? Math.log(1 + sc[c] * 60) / 5 : lens === 'mites' ? (cmite[c] ? 0.95 : kd === S.POLLEN ? 0.34 : 0.05) : lens === 'stores' ? (kd === S.HONEY ? 0.4 + 0.5 * amt[c] : kd === S.POLLEN ? 0.3 : 0.05) : lens === 'resin' ? (kd === S.RESIN ? 0.4 + 0.5 * amt[c] : 0.05) : 0; shown.lens[c] += (l - shown.lens[c]) * k; }
+      D0[o] = code; D0[o + 1] = clamp(shown.amt[c], 0, 1) * 255; D0[o + 2] = (code === 1 ? clamp(shown.amt[c], 0, 1) : shown.cap[c]) * 255; D0[o + 3] = shown.old[c] * 255;
+      for (let j = 0; j < 3; j++) D1[o + j] = shown.rgb[c * 3 + j] * 255; D1[o + 3] = code === 1 ? clamp(food[c], 0, 1) * 255 : 0;
+      D2[o] = clamp(shown.lens[c], 0, 1) * 255; D2[o + 1] = pot ? 128 + (PX[h] - PX[c]) * 80 : 128; D2[o + 2] = pot ? 128 + (PY[h] - PY[c]) * 80 : 128;
+    }
+    upload();
+  }
   function cellsToTexture(sim, dt, lens) {
+    if (sim.land === 'hollow') return logToTexture(sim, dt, lens);
+    const { OPEN } = sim.geo, wt = sim.cells.wt, now = sim.s.t;
     const { wax, amt, age, kind, flora, cap, caste, old, dirty, big, T: temp, cmite, sc } = sim.cells;
     const k = first ? 1 : 1 - Math.exp(-dt * 3.2), kc = first ? 1 : 1 - Math.exp(-dt * 2);
     for (let c = 0, o = 0; c < N; c++, o += 4) {
@@ -141,19 +172,19 @@ export function createView(canvas) {
       shown.cap[c] = code === 3 || code === 5 ? Math.min(1, shown.cap[c] + (first ? 1 : dt * 0.35)) : 0;
       shown.prog[c] = pr;
       if (lens) {
-        const l = lens === 'heat' ? (temp[c] - 2) / 36 : lens === 'scent' ? Math.log(1 + sc[c] * 60) / 5 : lens === 'mites' ? (kd === S.BROOD ? 0.18 + cmite[c] * 0.4 : 0.05) : lens === 'stores' ? (kd === S.HONEY ? 0.5 + amt[c] * 0.4 : kd === S.BROOD ? 0.28 : 0.05) : 0;
-        shown.lens[c] += (l - shown.lens[c]) * kc;
+        const l = lens === 'heat' ? (temp[c] - 2) / 36 : lens === 'scent' ? Math.log(1 + sc[c] * 60) / 5 : lens === 'mites' ? (kd === S.BROOD ? 0.18 + cmite[c] * 0.4 : 0.05) : lens === 'stores' ? (kd === S.HONEY ? 0.5 + amt[c] * 0.4 : kd === S.BROOD ? 0.28 : 0.05) : lens === 'crowd' ? (OPEN[c] ? 0.12 + 0.86 * Math.exp(-Math.max(0, now - wt[c]) / 4) : 0) : 0;
+        shown.lens[c] += (l - shown.lens[c]) * (lens === 'crowd' ? Math.min(1, dt * 12) : kc);
       }
       D0[o] = code; D0[o + 1] = clamp(shown.wax[c], 0, 1) * 255; D0[o + 2] = clamp(shown.amt[c], 0, 1) * 255; D0[o + 3] = pr * 255;
       D1[o] = shown.rgb[c * 3] * 255; D1[o + 1] = shown.rgb[c * 3 + 1] * 255; D1[o + 2] = shown.rgb[c * 3 + 2] * 255; D1[o + 3] = shown.old[c] * 255;
       D2[o] = clamp(shown.lens[c], 0, 1) * 255; D2[o + 1] = dirty[c] ? 255 : 0; D2[o + 2] = caste[c] === 1 || big[c] ? 255 : 0; D2[o + 3] = shown.cap[c] * 255;
     }
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    [D0, D1, D2].forEach((d, i) => { gl.bindTexture(gl.TEXTURE_2D, cellTex[i].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, R, gl.RGBA, gl.UNSIGNED_BYTE, d); });
+    upload();
   }
 
   // ───────── bees
-  const SIZE = [2.3, 2.75, 3.0, 2.25];
+  const SIZES = { home: [2.12, 2.6, 3.0, 2.1], cliff: [2.42, 2.6, 3.0, 2.1], hollow: [1.62, 1.8, 2.5, 1.6] };
+  let SIZE = SIZES.home;
   const turnTo = (a, b, k) => { let d = (b - a) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; return a + d * k; };
   function dancePose(sim, i, now) {
     const p = sim.s.patches[sim.bees.patch[i]]; if (!p) return null;
@@ -164,10 +195,13 @@ export function createView(canvas) {
     const f = (u - run) / ret, th = f * Math.PI, rx = Math.cos(th) * L * 0.5, ry = Math.sin(th) * L * 0.55 * side;
     return [ca * rx - sa * ry, sa * rx + ca * ry, ang + side * (Math.PI / 2 + th - Math.PI / 2 + (f < 0.12 ? (f / 0.12 - 1) * 1.2 : 0)), 0];
   }
+  // up in a tenth of a second, down in half: how far she stands on her head, in 63rds
+  const flipped = (t) => (t < 0 || t > 0.8 ? 0 : Math.round(63 * Math.min(1, t / 0.12) * (1 - Math.max(0, t - 0.22) / 0.58)));
+  const fliers = new Map();
   let count = 0;
   function bees(sim, dt, alpha, now) {
-    const b = sim.bees, s = sim.s, sp = 1 - Math.exp(-dt * 11), sa = 1 - Math.exp(-dt * 9);
-    count = 0;
+    const b = sim.bees, s = sim.s, { DOORC } = sim.geo, wt = sim.land === 'cliff' ? sim.cells.wt : null, log = sim.land === 'hollow', clock = s.t + (alpha - 1) * S.DT, sp = 1 - Math.exp(-dt * 11), sa = 1 - Math.exp(-dt * 9);
+    count = 0; SIZE = SIZES[sim.land];
     const pad = 2, [vx0, vy0] = toWorld(0, 0).map((v) => v - pad), [vx1, vy1] = toWorld(cssW, cssH).map((v) => v + pad);
     const put = (x, y, a, size, gait, stride, type, fan, load, amount, hue, layer, paint, m) => {
       const o = count * 16; if (count >= MAXB + 70 || x < vx0 || x > vx1 || y < vy0 || y > vy1) return;
@@ -180,7 +214,7 @@ export function createView(canvas) {
     for (let i = 0; i < MAXB; i++) {
       const alive = i < s.hi && b.kind[i] !== S.NOBEE;
       if (B.serial[i] !== -1 && (!alive || b.serial[i] !== B.serial[i])) {
-        if (B.vis[i] > 0.5 && !first && ghosts.length < 60 && B.out[i] <= 0) ghosts.push({ x: B.x[i], y: B.y[i], a: B.a[i], v: 0, w: hash(i + now) - 0.5, t: 0, k: B.kind[i], h: B.hue[i] });
+        if (!log && B.vis[i] > 0.5 && !first && ghosts.length < 60 && B.out[i] <= 0) ghosts.push({ x: B.x[i], y: B.y[i], a: B.a[i], v: 0, w: hash(i + now) - 0.5, t: 0, k: B.kind[i], h: B.hue[i] });
         B.serial[i] = -1;
       }
       if (!alive) continue;
@@ -201,6 +235,7 @@ export function createView(canvas) {
       else if (st === S.FAN) fan = 1;
       else if (st === S.FEED || st === S.EAT || st === S.CLEAN || st === S.BUILD || st === S.CAP) { pitch = 0.75; const a0 = B.a[i]; tx = PX[c] - Math.cos(a0) * 0.62; ty = PY[c] - Math.sin(a0) * 0.62; }
       else if (st === S.IDLE || st === S.HEAT || st === S.GUARD) ta = -b.dir[i] * Math.PI / 3 + (hash(sr) - 0.5) * 1.6;
+      else if (st === S.HANG) ta = -Math.PI / 2 + Math.sin(now * 0.7 + PX[c] * 0.5) * 0.14;
       else if (st === S.SHARE || st === S.FIGHT) ta = -b.dir[i] * Math.PI / 3;
       const far = Math.abs(tx - B.x[i]) + Math.abs(ty - B.y[i]) > 9 && st !== S.OUT;
       const ox = B.x[i], oy = B.y[i], q = far || first ? 1 : direct ? Math.min(1, sp * 2.2) : sp;
@@ -214,13 +249,21 @@ export function createView(canvas) {
       B.fan[i] += (fan - B.fan[i]) * sa; B.pitch[i] += (pitch - B.pitch[i]) * sa;
       const carry = b.load[i] > 0.02 && b.lk[i] < FLORA.length && (st === S.POLLENIN) ? Math.min(1, b.load[i] / 0.3) : 0;
       const shiver = st === S.HEAT ? Math.sin(now * 60 + i) * 0.012 : 0;
-      put(B.x[i] + shiver, B.y[i], B.a[i], size * (0.94 + 0.12 * hash(sr * 5)) * (s.t - b.born[i] < 20 && k < 2 ? 0.94 : 1), B.gait[i], B.stride[i], k, B.fan[i] > 0.02 ? B.fan[i] : -B.pitch[i], carry ? FLORA[b.lk[i]].pol : none, carry, b.hue[i] / 255, (hash(sr * 11) * 0.55 + (k === S.QUEEN ? 0.35 : 0)) * 0.9, b.paint[i], b.mite[i] ? 0.5 : 0);
+      put(B.x[i] + shiver, B.y[i], B.a[i], size * (0.94 + 0.12 * hash(sr * 5)) * (s.t - b.born[i] < 20 && k < 2 ? 0.94 : 1), B.gait[i], B.stride[i], k, B.fan[i] > 0.02 ? B.fan[i] : -B.pitch[i], carry ? FLORA[b.lk[i]].pol : none, carry, b.hue[i] / 255, (hash(sr * 11) * 0.55 + (k === S.QUEEN ? 0.35 : 0)) * 0.9, b.paint[i], (wt ? flipped(clock - wt[c]) : 0) + (b.mite[i] && !log ? 0.5 : 0));
     }
     for (let i = ghosts.length - 1; i >= 0; i--) {
       const g = ghosts[i]; g.t += dt; g.v += 26 * dt; g.y += g.v * dt; g.x += g.w * dt * 2; g.a += g.w * 6 * dt;
       if (g.y > SPAN_Y + 4) { ghosts.splice(i, 1); continue; }
       put(g.x, g.y, g.a, SIZE[g.k] ?? 2.3, 0.2, 0.15, g.k, 0, none, 0, g.h / 255, 1.2, 0, 0);
     }
+    // hornets in front of the curtain, beetles on the floor of the log
+    const guests = (s.world === 'cliff' ? s.hornets : log ? s.beetles : null) ?? [];
+    for (const g of guests) {
+      let f = fliers.get(g.id); if (!f) fliers.set(g.id, f = { x: g.x, y: g.y, a: g.a ?? 0, gait: 0 });
+      const ox = f.x, oy = f.y, e = 1 - Math.exp(-dt * 5); f.x += (g.x - f.x) * e; f.y += (g.y - f.y) * e; f.seen = now;
+      if (log) { const d = Math.hypot(f.x - ox, f.y - oy); f.a = g.stuck >= 1 ? f.a : turnTo(f.a, g.a, e); f.gait = (f.gait + d / 0.4) % 1; put(f.x, f.y, f.a, 1.25 + 0.35 * g.stuck, f.gait, g.stuck > 0.6 ? 0 : 0.6, 5, 0, none, g.stuck, 0.5, 0.12, 0, 0); } else { const tx = g.gone ? g.vx : (g.tx ?? g.x) - f.x, ty = g.gone ? g.vy : (g.ty ?? g.y) - f.y; if (Math.hypot(tx, ty) > 0.8) f.a = turnTo(f.a, Math.atan2(ty, tx), e * 0.6); put(f.x + 0.2 * Math.sin(now * 5 + g.id), f.y + 0.16 * Math.sin(now * 6.7 + g.id), f.a, 5.2, 0.3, 0.1, 4, 1, none, 0, 0.6, 3.2, 0, 0); }
+    }
+    for (const [id, f] of fliers) if (f.seen !== now) fliers.delete(id);
   }
 
   function drawBees(uniforms, shadowOnly) {
@@ -237,15 +280,18 @@ export function createView(canvas) {
     cellsToTexture(sim, dt, opts.lens);
     bees(sim, dt, alpha, now);
 
-    const Y = yearLight(p), dull = 1 - 0.34 * s.cloud - 0.16 * Math.min(1, s.rain), low = Math.pow(Math.abs(s.sun * 2 - 1), 3);
+    const landNo = { home: 0, cliff: 1, hollow: 2 }[sim.land], Y = yearLight(p, sim.land), dull = 1 - 0.34 * s.cloud - 0.16 * Math.min(1, s.rain), low = Math.pow(Math.abs(s.sun * 2 - 1), 3);
     const warm = [1 + 0.10 * low, 1 - 0.05 * low, 1 - 0.24 * low];
     light.back = Y[0].map((v, k) => v * dull * warm[k] * 1.05); light.front = Y[1].map((v, k) => v * (0.62 + 0.38 * dull) * [0.74, 0.66, 0.54][k]);
     const sq = (c) => c.map((v) => v * v);
     const w = canvas.width, hh = canvas.height, ppc = scale() * dpr, [mx, my] = mid();
     // the camera looks straight down at the middle of the glass, not of the canvas
     const cx = cam.x + (cssW / 2 - mx) / scale(), cy = cam.y + (cssH / 2 - my) / scale();
+    const sk = skyOf(s, p), snow = meadow.snow(), fl = [0, 0, 0]; let fw = 0;
+    for (const o of s.patches) { const k = o.open * o.size; fw += k; for (let j = 0; j < 3; j++) fl[j] += k * FLORA[o.sp].petal[j]; }
+    const bloom = fl.map((v) => (fw ? v / fw : 0.6)), ground = (c) => sq(mix3(c, [0.88, 0.92, 0.98], snow * 0.8));
     const eye = 1.55 * cssW / scale() * 0.62 + 10;
-    const U = { uRes: [w, hh], uCam: [cx, cy, ppc, eye], uTime: now, uNoise: noiseT, uFront: light.front, uLight: light.back, uPx: 1 / ppc };
+    const U = { uRes: [w, hh], uCam: [cx, cy, ppc, eye], uTime: now, uNoise: noiseT, uFront: light.front, uLight: light.back, uPx: 1 / ppc, uLand: landNo };
 
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
     // shadow
@@ -253,7 +299,7 @@ export function createView(canvas) {
     drawBees({ ...U, uFlat: 1, uGlow: noiseT });
     for (const q of ppc > 60 ? [0.028, 0.055, 0.10] : [0.10]) { G.full(prog.blur, { uT: T.shadow, uD: [ppc * q / w, 0] }, T.shadow2); G.full(prog.blur, { uT: T.shadow2, uD: [0, ppc * q / hh] }, T.shadow); }
     // comb
-    G.full(prog.comb, { ...U, uD0: cellTex[0], uD1: cellTex[1], uD2: cellTex[2], uShadow: T.shadow, uGrid: [W, R], uSpan: [SPAN_X, SPAN_Y], uSun: [0.1 + 0.8 * s.sun, 0.62 - 0.42 * Math.sin(Math.PI * s.sun)], uSeasonA: sq(Y[2]), uSeasonB: sq(Y[3]), uSeasonC: sq(Y[4]), uLens: opts.lensAmount ?? 0 }, T.comb);
+    G.full(landNo === 2 ? prog.hollow : prog.comb, { ...U, uD0: cellTex[0], uD1: cellTex[1], uD2: cellTex[2], uShadow: T.shadow, uGrid: [W, R], uSpan: [SPAN_X, SPAN_Y], uSun: [0.1 + 0.8 * s.sun, 0.62 - 0.42 * Math.sin(Math.PI * s.sun)], uSeasonA: ground(Y[2]), uSeasonB: ground(Y[3]), uSeasonC: ground(Y[4]), uSkyT: sq(sk.top), uSkyH: sq(sk.hzc), uSunC: [1.5 * sk.vis, (1.25 - 0.5 * sk.low) * sk.vis, (0.85 - 0.6 * sk.low) * sk.vis], uBloom: sq(bloom), uBloomN: 0.75 * Math.min(1, fw / 3) * (1 - snow), uSnow: s.air < 1.5 ? Math.min(1, s.rain * 2) : 0, uLens: opts.lensAmount ?? 0 }, T.comb);
     chain(T.comb, ['g2', 'g3', 'g4', 'g5']);
     // bees over it, multisampled
     gl.bindFramebuffer(gl.FRAMEBUFFER, T.ms.fb); gl.viewport(0, 0, w, hh); gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -272,7 +318,7 @@ export function createView(canvas) {
     G.full(prog.dof, { uT: T.scene, uRes: [w, hh], uFocus: focus, uDof: 0.8 + 0.5 * clamp(cam.z - 1, 0, 1.5), uDpr: dpr }, T.dof);
     const slit = meadow.render(sim, Math.max(8, Math.round((frame.slit[2] - frame.slit[0]) * dpr)), Math.max(8, Math.round((frame.slit[3] - frame.slit[1]) * dpr)), { now, dt, light: Y });
     const px = (r) => [r[0] * dpr, r[1] * dpr, r[2] * dpr, r[3] * dpr];
-    G.full(prog.final, { uT: T.scene, uDofT: T.dof, uB2: T.b2, uB3: T.b3, uB4: T.b4, uB5: T.b5, uNoise: noiseT, uSlitT: slit, uRes: [w, hh], uFocus: focus, uDof: 0.8 + 0.5 * clamp(cam.z - 1, 0, 1.5), uDpr: dpr, uTime: now, uFrame: px([frame.l, frame.t, frame.r, frame.b]), uSlit: px(frame.slit), uFront: light.front, uChrome: opts.hidden ? 0 : 1 }, null);
+    G.full(prog.final, { uT: T.scene, uDofT: T.dof, uB2: T.b2, uB3: T.b3, uB4: T.b4, uB5: T.b5, uNoise: noiseT, uSlitT: slit, uRes: [w, hh], uFocus: focus, uDof: 0.8 + 0.5 * clamp(cam.z - 1, 0, 1.5), uDpr: dpr, uTime: now, uFrame: px([frame.l, frame.t, frame.r, frame.b]), uSlit: px(frame.slit), uFront: light.front, uLand: landNo, uChrome: opts.hidden ? 0 : 1 }, null);
     first = false;
     // drop resolution only if the machine cannot keep up
     if (h.stats.fps < 46 && !document.hidden) { if (++slow > 150 && quality > 0.55) { quality *= 0.85; slow = 0; } } else slow = 0;
