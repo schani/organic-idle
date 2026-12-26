@@ -15,7 +15,7 @@ export const meta = {
     carbon: { lo: 0.15, hi: 4, desc: 'carbon in the air, 1 = the first day' },
     bloom: { lo: 0.2, hi: 0.68, desc: 'flower cover on open land' },
     colours: { lo: 1.5, hi: 12, desc: 'flower colours sharing the ground, counted evenly' },
-    herds: { lo: 0.012, hi: 0.11, desc: 'grazers per meadow' },
+    herds: { lo: 0.012, hi: 0.125, desc: 'grazers per meadow' },
     plankton: { lo: 0.018, hi: 0.3, desc: 'plankton in open water' },
     paleness: { lo: 0.09, hi: 0.62, desc: 'mean reflectance of the flowers' },
   },
@@ -30,7 +30,7 @@ export const meta = {
   },
   worlds: {
     everdawn: { title: 'Everdawn', desc: 'The star never moves. Life keeps to a ring between the scorched side and the frozen one.', vitals: { temperature: { lo: -8, hi: 24 }, ice: { lo: 0.3, hi: 0.78 }, carbon: { lo: 0.1, hi: 4 }, bloom: { lo: 0.1, hi: 0.68 }, herds: { lo: 0.008, hi: 0.13 }, paleness: { lo: 0.15, hi: 0.7 } } },
-    driftmead: { title: 'Driftmead', desc: 'All sea. Meadows float on it, drift, meet and tear.', vitals: { temperature: { lo: -2, hi: 30 }, ice: { lo: 0, hi: 0.4 }, carbon: { lo: 0.1, hi: 4 }, bloom: { lo: 0.16, hi: 0.8 }, colours: { lo: 1.2, hi: 12 }, herds: { lo: 0.012, hi: 0.14 } } },
+    driftmead: { title: 'Driftmead', desc: 'All sea. Meadows float on it, drift, meet and tear.', vitals: { temperature: { lo: -2, hi: 30 }, ice: { lo: 0, hi: 0.4 }, carbon: { lo: 0.08, hi: 4 }, bloom: { lo: 0.16, hi: 0.8 }, colours: { lo: 1.2, hi: 12 }, herds: { lo: 0.012, hi: 0.14 } } },
   },
   shocks: {
     impact: 'a rock from the sky: fire, then a dust winter',
@@ -59,8 +59,9 @@ export const UNLOCKS = [
   { id: 'moon', label: 'A moon', cost: 4800 },
   { id: 'ring', label: 'A ring', cost: 5300 },
   { id: 'pod', label: 'A seed pod', cost: 5800 },
+  { id: 'steeple', label: 'Steeple flower', cost: 6300 },
 ];
-const COST = { sow: 6, herd: 25, acorn: 30, wake: 60, whale: 90, comet: 120, moth: 80, tilt: 100, glass: 15 };
+const COST = { sow: 6, herd: 25, acorn: 30, wake: 60, whale: 90, comet: 120, moth: 80, tilt: 100, glass: 15, steeple: 240 };
 
 const F32 = ['T', 'W', 'K', 'ice', 'F', 'B', 'G', 'wood', 'rot', 'cone'];
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
@@ -86,7 +87,7 @@ function fresh(seed, ablate, world, kit = {}) {
   const elev = relief(world, seed);
   const s = {
     seed, ablate, world, t: 0, C: 1, S: 1, tilt: 0.38, lean: 0, noise: 0, haze: 0, litter: 0, sea: 0, broth: 1, pollen: 0, life: 0, uid: 0, pressed: 0, trips: 0,
-    owned: [], use: {}, L: new Array(SLOTS).fill(null), sheets: [], sites: [], whales: [], moths: [], moon: 0,
+    owned: [], use: {}, L: new Array(SLOTS).fill(null), sheets: [], sites: [], whales: [], moths: [], steeples: [], moon: 0,
     phase: [rng.next(), rng.next(), rng.next(), rng.next(), rng.next()], flags: {}, places: [], packet: null, rec: 0, last: {}, budget: {}, stat: {}, founders: [], other: {}, sparks: 0, sparkAt: 0, ...kit,
   };
   // Volcano sites: spread out, about half of them under shallow water.
@@ -580,7 +581,7 @@ function build(s, A, elev) {
     if (!S.fireN) { if (s.fireSum > 70) say('wildfire', s.sparkAt, { cells: Math.round(s.fireSum / 7), place: place(s.sparkAt) }); s.fireSum = 0; }
 
     // --- pollen
-    const income = 1.6 * stat.bloom * Math.sqrt(alive / 12) * (S.bloomN / 900);
+    const income = 1.6 * stat.bloom * Math.sqrt(alive / 12) * (S.bloomN / 900) + steeples();
     s.pollen += income; s.life += income; s.income = income;
     for (const k in s.use) { s.use[k] *= 0.9965; if (s.use[k] < 0.01) delete s.use[k]; }
     if ((t | 0) % REC.every === 0) engrave();
@@ -692,6 +693,11 @@ function build(s, A, elev) {
     moth(c) { if (s.moths.length > 14) return false; for (let k = 0; k < 3; k++) addMoth(c); return true; },
     pod: () => false, // sent by travelling, not by pointing at the ground
     tilt(c, a) { s.lean = clamp(s.lean + clamp(num(a.by, num(a.x, 0.5) * 0.4 - 0.2), -0.2, 0.2), -0.33, 0.33); return true; },
+    steeple(c, a) { // from the packet in hand, or else from what grows there
+      const p = a.genome ?? s.packet ?? s.L[lin[c]] ?? richest();
+      if (!p || !isDry(c) || ice[c] > 0.12 || s.steeples.length >= CROWD || s.steeples.some((g) => dot(pos, g.c, c) > ROOM)) return false;
+      s.steeples.push({ c, l: { ...cleanGenome(p), x: p.x ? 1 : 0 }, born: Math.round(seconds()), size: 0.06, sap: 0.5, ease: 0, tall: 0 }); return true;
+    },
     glass(c) { for (const k of disc(c, 0.09)) { T[k] += 9; ice[k] = Math.max(0, ice[k] - 0.12); W[k] *= 0.8; if (wood[k] > 0.2 && W[k] < 0.3) fire[k] = 7; } return true; },
   };
   // The living lineage a packet belongs to, or a new one from its seed.
@@ -701,6 +707,30 @@ function build(s, A, elev) {
   };
   const richest = () => { let b = null; for (const l of s.L) if (l && (!b || l.n > b.n)) b = l; return b; };
   const cleanGenome = (p) => ({ uid: num(p.uid, -1), a: clamp(num(p.a, 0.4), 0.1, 0.82), w: clamp(num(p.w, 18), 7, 29), d: clamp(num(p.d, 0.5), 0.05, 0.95), hue: wrap1(num(p.hue, 0.1)), f: Array.from({ length: 7 }, (_, i) => clamp(num(p.f?.[i], 0.5), 0, 1)), g: Math.abs(num(p.g, 0) | 0) % GENERA });
+
+  const warmthAt = (c) => { const e = elev[c] + cone[c]; return T[c] - (e > 0.15 && !raft ? 20 * (e - 0.15) : 0); };
+  // A steeple is one flower grown as tall as a hill. The ground never raises one by itself. It wants the weather its kind wants, the more so with age.
+  const CROWD = 12, ROOM = Math.cos(0.42), SORE = raft ? 0.5 : 2; // the sea washes blight off the roots
+  const suits = (l, c) => { const a = noColour ? 0.3 : l.a, x = (warmthAt(c) + KW * (0.25 - a) - l.w) / WID, y = (W[c] - l.d) / 0.45, drunk = sun[c] * (1 - a); return ice[c] > 0.12 || !isDry(c) ? 0 : (bell(x * x + y * y) * drunk * (1 + thirst / 250)) / (drunk + thirst); };
+  const sick = (l, c) => rot[c] > 0 && lin[c] >= 0 && Math.abs(wrap1(l.hue - s.L[lin[c]].hue + 0.5) - 0.5) < 0.1;
+  function steeples() {
+    let rich = 0;
+    for (const g of s.steeples) {
+      if (raft && rng.next() < pace[g.c] && isDry(stream[g.c])) g.c = stream[g.c];
+      const { c, l } = g, age = (seconds() - g.born) / 14400;
+      g.ease = suits(l, c);
+      g.size += 0.002 * g.ease * (1 - g.size);
+      g.sap = Math.min(1, g.sap + 0.0025 * (g.ease - 0.25 - 0.3 * age - G[c] - (sick(l, c) ? SORE : 0) - (fire[c] ? 6 : 0) - (isDry(c) ? 0 : 12)));
+      if (!g.tall && g.size > 0.8) { g.tall = 1; say('steeple', c, { place: place(c), name: latin(l) }); }
+      if (g.sap > 0) rich += g.size * g.ease;
+      else say('toppled', c, { place: place(c), name: latin(l) });
+      if (g.sap <= 0 || rng.next() < 0.12 * g.size) for (const k of g.sap <= 0 ? disc(c, 0.12) : [nb[c * 6 + rng.int(6)]]) if (lin[k] < 0 || B[k] < 0.2) { const i = kindOf(l); if (i >= 0) plant(k, i, 0.3); }
+    }
+    s.steeples = s.steeples.filter((g) => g.sap > 0);
+    s.bees = 0.35 / (1 + rich / 6); // the same bees serve them all
+    return s.bees * rich;
+  }
+  const steepleAt = (c) => s.steeples.find((g) => dot(pos, g.c, c) > Math.cos(0.08));
 
   const sim = {
     world: { ...A, elev, record, lineages: s.L, seaLevel: () => s.sea, dry: isDry, raft: !!raft, locked: !!locked },
@@ -740,7 +770,7 @@ function build(s, A, elev) {
       const a = args && typeof args === 'object' ? args : {};
       if (id === 'gather') { // free: take seed from what grows there, or from a pressed sheet
         if (a.sheet !== undefined) { const h = s.sheets.find((x) => x.no === a.sheet); if (!h) return false; s.packet = { ...h, f: h.f }; return true; }
-        const c = cellAt(a.x, a.y), l = lin[c] >= 0 ? s.L[lin[c]] : null;
+        const c = cellAt(a.x, a.y), l = steepleAt(c)?.l ?? (lin[c] >= 0 ? s.L[lin[c]] : null);
         if (!l) return false;
         s.packet = { uid: l.uid, a: l.a, w: l.w, d: l.d, hue: l.hue, f: l.f, g: l.g, x: l.x }; return true;
       }
@@ -789,10 +819,11 @@ function build(s, A, elev) {
     },
     // What is here, and what is happening to it.
     look(x, y) {
-      const c = cellAt(x, y), e = elev[c] + cone[c], land = e > s.sea, Ts = T[c] - (e > 0.15 && !raft ? 20 * (e - 0.15) : 0), l = lin[c] >= 0 ? s.L[lin[c]] : null;
-      const site = raft ? -1 : s.sites.findIndex((v) => cone[v.c] > 0.05 && dot(pos, v.c, c) > Math.cos(0.09));
+      const c = cellAt(x, y), e = elev[c] + cone[c], land = e > s.sea, Ts = warmthAt(c), l = lin[c] >= 0 ? s.L[lin[c]] : null;
+      const st = steepleAt(c), site = raft ? -1 : s.sites.findIndex((v) => cone[v.c] > 0.05 && dot(pos, v.c, c) > Math.cos(0.09));
       return {
         c, land, raft: raft && land ? cone[c] : 0, sun: Math.max(0, sun[c]) / P.sun, place: place(c), lat: Math.round((lat[c] * 180) / Math.PI), temp: Ts, wet: W[c], soil: F[c], ice: ice[c], cover: B[c], herd: G[c], wood: wood[c], fire: fire[c] > 0, rot: rot[c], cloud: (0.72 * K[c]) / (K[c] + 1),
+        steeple: st && { ...st, name: latin(st.l), leaf: warmthAt(st.c) + KW * (0.25 - st.l.a), sick: sick(st.l, st.c), give: 60 * st.size * st.ease * s.bees },
         volcano: site >= 0 ? { ...s.sites[site], height: cone[s.sites[site].c] } : null,
         lineage: l && { ...l, name: latin(l), leaf: Ts + KW * (0.25 - l.a), drunk: (sun[c] * (1 - l.a)) / (sun[c] * (1 - l.a) + thirst), share: count[lin[c]] / Math.max(1, sum0.land) },
       };
@@ -813,7 +844,7 @@ function build(s, A, elev) {
       return JSON.parse(JSON.stringify({ ...s, sum, sum0, rng: rng.state(), fields }));
     },
   };
-  s.litter ??= 0; if (!s.sky) lookUp();
+  s.litter ??= 0; s.steeples ??= []; if (!s.sky) lookUp();
   insolation();
   Tm = s.stat.temperature ?? 14; green = 17 * Math.log(s.air ?? s.C);
   if (raft) currents();
@@ -829,7 +860,7 @@ export const bots = {
     if (u && u.cost < 500 && rng.next() < 0.9) return false;
     if (rng.next() > 0.035) return false;
     const m = sim.metrics(), ok = list.filter((a) => a.ready && a.id !== 'unlock' && a.cost < (u ? 60 + u.cost * 0.03 : 1000));
-    const want = m.temperature < 10 ? 'wake' : m.temperature > 19 ? 'comet' : m.plankton < 0.045 ? 'whale' : m.colours < 5 ? 'moth' : rng.pick(['sow', 'acorn', 'herd', 'moth', 'whale']);
+    const want = m.temperature < 10 ? 'wake' : m.temperature > 19 ? 'comet' : m.plankton < 0.045 ? 'whale' : m.colours < 5 ? 'moth' : ok.some((a) => a.id === 'steeple') && sim.state.steeples.length < 8 ? 'steeple' : rng.pick(['sow', 'acorn', 'herd', 'moth', 'whale']);
     const a = ok.find((x) => x.id === want) ?? ok[0];
     return a ? sim.act(a.id, { x: rng.next(), y: 0.2 + 0.6 * rng.next() }) : false;
   },

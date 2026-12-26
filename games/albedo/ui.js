@@ -20,8 +20,9 @@ const TOOLS = {
   moth: { say: 'tap a field. They will carry its seed over the sea, and mix it', brush: 0.05 },
   tilt: { say: 'drag the axis. More lean, harder seasons' },
   glass: { say: 'hold sunlight on one place', brush: 0.09, drag: true },
+  steeple: { say: 'tap ground where the seed in your packet does well', brush: 0.05 },
 };
-const NAME = { sow: 'seed', herd: 'flock', acorn: 'acorns', wake: 'volcano', whale: 'whale', comet: 'comet', moth: 'moths', tilt: 'axis', glass: 'glass', moon: 'moon', ring: 'ring', pod: 'seed pod' };
+const NAME = { sow: 'seed', herd: 'flock', acorn: 'acorns', wake: 'volcano', whale: 'whale', comet: 'comet', moth: 'moths', tilt: 'axis', glass: 'glass', moon: 'moon', ring: 'ring', pod: 'seed pod', steeple: 'steeple' };
 const CHARMS = {
   glare: ['ice', 'throws sunlight back', 14], cloud: ['cloud', 'shades the ground', 32], pale: ['pale flowers', 'refuse the sun', 4], haze: ['ash', 'dims the day', 6],
   carbon: ['carbon', 'holds the warmth in', 8], star: ['the star', 'burns brighter', 10], dark: ['dark flowers', 'soak up the sun', 5],
@@ -59,7 +60,7 @@ export function createUI(h, view, canvas) {
         b.onclick = () => (a.unlock ? unlock(a) : choose(tool === a.id ? null : a.id));
         b.onpointerenter = () => a.unlock && whisper(`${a.label}, for ${fmt(a.cost)} pollen`, 2500);
         packets[a.unlock ? 'unlock' : a.id] = { b, c, n };
-        if (!a.unlock) drawPacket(c, a.id, a.id === 'sow' ? p ?? firstKind() : null);
+        if (!a.unlock) drawPacket(c, a.id, a.id === 'sow' || a.id === 'steeple' ? p ?? firstKind() : null);
       }
     }
     for (const a of list) {
@@ -83,7 +84,7 @@ export function createUI(h, view, canvas) {
     const list = h.sim.actions(), a = list.find((x) => x.id === tool);
     if (a && !a.ready) { whisper(`${fmt(a.cost)} pollen needed. It gathers while things bloom`, 2200); return; }
     if (h.act(tool, { x: p.x, y: p.y })) view.touched(tool, p.cell, h.sim.state.packet ?? firstKind());
-    else whisper({ sow: 'nothing roots in water or ice', wake: h.sim.world.raft ? 'no vent here is ready' : 'no mountain here is ready to wake', herd: 'they cannot graze the sea', acorn: 'no tree grows here', moth: 'the sky is full of moths', whale: 'the sea holds enough whales' }[tool] ?? 'not here', 2200);
+    else whisper({ sow: 'nothing roots in water or ice', wake: h.sim.world.raft ? 'no vent here is ready' : 'no mountain here is ready to wake', herd: 'they cannot graze the sea', acorn: 'no tree grows here', moth: 'the sky is full of moths', steeple: h.sim.state.steeples.length >= 12 ? 'the bees can serve no more' : 'a steeple needs dry ground, and room around it', whale: 'the sea holds enough whales' }[tool] ?? 'not here', 2200);
     buildTray();
   }
 
@@ -125,7 +126,7 @@ export function createUI(h, view, canvas) {
     if (!touches.size) view.cam.held = false;
     if (!drag || touches.size) { if (!touches.size) drag = null; return; }
     const now = performance.now(); if (now - drag.t > 80) view.cam.vLon = view.cam.vLat = 0;
-    if (drag.moved < 8 && now - drag.at < 500 && !drag.brush && !drag.tilt && e.type === 'pointerup') { const p = view.pick(e.clientX, e.clientY); if (tool && !TOOLS[tool].drag) use(p, now + 1e4); else p ? inspect(p, e.clientX, e.clientY) : (close(), choose(null)); }
+    if (drag.moved < 8 && now - drag.at < 500 && !drag.brush && !drag.tilt && e.type === 'pointerup') { const p = view.pick(e.clientX, e.clientY), q = view.steepleAt(e.clientX, e.clientY) ?? p; if (tool && !TOOLS[tool].drag) use(p, now + 1e4); else q ? inspect(q, e.clientX, e.clientY) : (close(), choose(null)); }
     if (drag.tilt && e.type === 'pointerup') leanAxis(-drag.by);
     drag = null; lastDab = 0;
   };
@@ -138,13 +139,20 @@ export function createUI(h, view, canvas) {
 
   // --- the tag tied to whatever you touched
   function inspect(p, x, y) {
-    tagAt = { cell: p.cell, x: p.x, y: p.y, next: 0, sx: x, sy: y }; tag.hidden = false; fillTag();
+    tagAt = { cell: p.cell, lift: p.lift, x: p.x, y: p.y, next: 0, sx: x, sy: y }; tag.hidden = false; fillTag();
   }
   const close = () => { tag.hidden = true; tagAt = null; pod.hidden = true; };
   function fillTag() {
     const o = h.sim.look(tagAt.x, tagAt.y), deg = `${Math.abs(o.lat)}° ${o.lat < 0 ? 'S' : 'N'}`, T = Math.round(o.temp);
     let no = '', name = '', by = '', body = '', act = '';
-    if (o.volcano) {
+    if (o.steeple) {
+      const g = o.steeple, hot = g.leaf - g.l.w, st = [], old = h.sim.state.t / 4 - g.born; name = g.name; no = 'steeple'; by = `planted in year ${Math.floor(g.born / YEAR)}`; act = 'take its seed';
+      if (g.sick) st.push('The blight has found it.'); if (o.fire) st.push('It is burning.'); if (o.ice > 0.12) st.push('Ice has closed around its foot.');
+      if (hot > 8) st.push(`Too hot by ${Math.round(hot)}°.`); else if (hot < -8) st.push(`Too cold by ${Math.round(-hot)}°.`);
+      if (o.wet < g.l.d - 0.3) st.push('Thirsty.'); else if (o.wet > g.l.d + 0.4) st.push('Its roots are drowning.'); if (o.herd > 0.12) st.push('The flock gnaws at it.'); if (old > 9000) st.push('It is old, and stands less than it did.');
+      if (g.sap < 0.3) st.push('It will not stand much longer.'); else if (!st.length) st.push(g.size > 0.8 ? 'Bees come to it from far away.' : 'Growing well.');
+      body = `${st.slice(0, 3).join(' ')} It sheds ${g.give < 1 ? 'hardly any' : Math.round(g.give)} pollen${g.give < 1 ? '' : ' a minute'}.`;
+    } else if (o.volcano) {
       name = `Mount ${o.place}`; no = 'mountain'; const v = o.volcano;
       body = v.on ? 'In full voice: ash on the wind, carbon in the air.' : v.p > 1 ? 'Swollen and restless. It will speak soon.' : v.p > 0.35 ? 'Smoking. Something is gathering under it.' : 'Spent. Rain is wearing it down.';
     } else if (!o.land) {
@@ -170,7 +178,7 @@ export function createUI(h, view, canvas) {
   function placeTag() {
     if (!tagAt) return; view.cam.idle = 0;
     const now = performance.now(); if (now > tagAt.next) { fillTag(); tagAt.next = now + 700; }
-    const p = view.project(tagAt.cell); if (!p.front) return close();
+    const p = view.project(tagAt.cell, tagAt.lift); if (!p.front) return close();
     const w = tag.offsetWidth, H = tag.offsetHeight, W = innerWidth, right = p.x < W * 0.55, x = clamp(right ? p.x + 60 : p.x - w - 60, 10, W - w - 10), y = clamp(p.y - H - 22, 12, innerHeight - H - 150);
     tag.style.left = `${x}px`; tag.style.top = `${y}px`;
     octx.strokeStyle = 'rgba(38,50,47,.7)'; octx.lineWidth = 1; octx.beginPath(); octx.moveTo(p.x, p.y); octx.quadraticCurveTo((p.x + x + w / 2) / 2, p.y + 6, clamp(p.x, x + 14, x + w - 14), clamp(p.y, y, y + H + 4)); octx.stroke();
@@ -179,7 +187,7 @@ export function createUI(h, view, canvas) {
 
   // --- moments
   const GIVEN = {
-    herd: 'A woolly herd comes down to graze.', acorn: 'Acorns. Forests hold rain, and burn.', wake: 'You may wake a mountain once it smokes.', whale: 'Whales. Where they feed, the sea is fed.', comet: 'Ice from above, wherever you point.',
+    steeple: 'Steeples. One seed, grown as tall as a hill. Mind the weather it stands in.', herd: 'A woolly herd comes down to graze.', acorn: 'Acorns. Forests hold rain, and burn.', wake: 'You may wake a mountain once it smokes.', whale: 'Whales. Where they feed, the sea is fed.', comet: 'Ice from above, wherever you point.',
     moth: 'Lantern moths. They carry seed across the sea, and cross it.', tilt: 'The axis is yours to lean.', glass: 'A burning glass, to melt or to scorch.', moon: 'A moon. Its tide stirs up the sea below it.', ring: 'A ring. It lays a shadow on the winter side.', pod: 'A seed pod. Two other worlds hang in your sky: tap one.',
   };
   const SAY = {
@@ -187,9 +195,9 @@ export function createUI(h, view, canvas) {
     pumice: (e) => `${e.woken ? 'You stir the vent' : 'The sea boils'} off ${e.place}. New ground floats up.`, gale: (e) => `A gale tears through ${e.place}.`, meet: (e) => `Two rafts meet off ${e.place}. Their flowers mix.`, part: (e) => `A raft tears in two off ${e.place}.`, lean: (e) => `The star leans ${e.side}. Ice lets go there, and grows opposite.`,
     landfall: (e) => `The pod opens over ${e.place}. ${e.kinds.map((k) => `<i>${k}</i>`).join(', ')} take${e.kinds.length > 1 ? '' : 's'} root.`,
     blight: (e) => `Blight in the <i>${e.name}</i> of ${e.place}.`, glacial: () => (h.sim.world.locked ? 'The ice creeps in from the dark.' : 'The ice is coming down from the poles.'), litter: () => 'Dark petals blow over the ice and stain it.', thaw: () => 'The ice lets go.', hothouse: () => 'A greenhouse summer. Pale flowers have the advantage.', landbridge: () => 'The sea has fallen. There is a way across on foot.',
-    seabloom: () => 'The sea is in flower, and clouds follow.', highbloom: () => 'The whole world is in flower.', famine: () => 'A lean year. Little is in flower.', wildfire: (e) => `Wildfire has crossed ${e.place}.`, hybrid: (e) => `The moths have made a cross: <i>${e.name}</i>.`, comet: (e) => `Ice falls on ${e.place}.`, unlock: (e) => GIVEN[e.id],
+    seabloom: () => 'The sea is in flower, and clouds follow.', highbloom: () => 'The whole world is in flower.', famine: () => 'A lean year. Little is in flower.', wildfire: (e) => `Wildfire has crossed ${e.place}.`, steeple: (e) => `The steeple of ${e.place} opens. The bees have seen it.`, toppled: (e) => `The steeple of ${e.place} falls.`, hybrid: (e) => `The moths have made a cross: <i>${e.name}</i>.`, comet: (e) => `Ice falls on ${e.place}.`, unlock: (e) => GIVEN[e.id],
   };
-  const RANK = { unlock: 9, landfall: 9, pumice: 6, lean: 6, meet: 5, part: 5, gale: 4, glacial: 8, litter: 6, thaw: 8, hothouse: 7, landbridge: 7, island: 6, eruption: 5, wildfire: 5, hybrid: 4, seabloom: 4, comet: 3, highbloom: 4, famine: 4, extinct: 2, blight: 2, pressed: 3 };
+  const RANK = { unlock: 9, landfall: 9, pumice: 6, lean: 6, meet: 5, part: 5, gale: 4, glacial: 8, litter: 6, thaw: 8, hothouse: 7, landbridge: 7, island: 6, eruption: 5, wildfire: 5, steeple: 6, toppled: 5, hybrid: 4, seabloom: 4, comet: 3, highbloom: 4, famine: 4, extinct: 2, blight: 2, pressed: 3 };
   let quiet = 0;
   function note(e) {
     const now = performance.now(); if (!SAY[e.type] || (e.type === 'famine' && h.sim.state.t < 3600) || (now < quiet && (RANK[e.type] ?? 0) < 5)) return; quiet = now + 2600;

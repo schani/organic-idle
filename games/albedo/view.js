@@ -5,6 +5,7 @@ import { makeFlora } from './view/flora.js';
 import { makePlanet } from './view/planet.js';
 import { makeClouds } from './view/clouds.js';
 import { makeBeasts } from './view/beasts.js';
+import { makeSteeples } from './view/steeples.js';
 import { makeSky } from './view/sky.js';
 import { makePost } from './view/post.js';
 import { petalColours } from './view/palette.js';
@@ -41,8 +42,8 @@ export function createView(canvas, h) {
   function build(sim) {
     if (world) { for (const s of [world.scene, world.shadowScene]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); world.sky.dispose(); }
     const defines = { WORLD: KIND[sim.state.world] ?? 0 }, scene = new THREE.Scene(), shadowScene = new THREE.Scene(), sky = makeSky(uniforms, defines); scene.add(sky.mesh);
-    const ground = makeGround(sim), ctx = { ground, scene, shadowScene, uniforms, defines, sim: () => h.sim };
-    world = { of: sim.world, scene, shadowScene, sky, ground, planet: makePlanet(ctx), flora: makeFlora(ctx), clouds: makeClouds(ctx), beasts: makeBeasts(ctx), heat: new Float32Array(9), uid: new Int32Array(SLOTS).fill(-1), shown: new Int16Array(N).fill(-2), turf: ground.turf };
+    const ground = makeGround(sim), ctx = { ground, scene, shadowScene, uniforms, defines, sim: () => h.sim }, beasts = makeBeasts(ctx);
+    world = { of: sim.world, scene, shadowScene, sky, ground, planet: makePlanet(ctx), flora: makeFlora(ctx), clouds: makeClouds(ctx), beasts, steeples: makeSteeples(ctx, beasts), heat: new Float32Array(9), uid: new Int32Array(SLOTS).fill(-1), shown: new Int16Array(N).fill(-2), turf: ground.turf };
     sync(10);
     let best = -1;
     for (let i = 0; i < 36; i++) {
@@ -171,6 +172,7 @@ export function createView(canvas, h) {
     const rose = w.ground.updateCones(dt); if (rose.length) { w.planet.refresh(); for (const i of rose) w.flora.lift(w.ground.siteDir[i]); }
     w.clouds.update(dt, uniforms.uNear.value, vents);
     w.beasts.update(dt * (h.speed > 0 ? 1 : 0), time, alpha, w.heat);
+    w.steeples.update(dt * (h.speed > 0 ? 1 : 0), time, !!h.catchup);
     w.flora.update(camera, uniforms.uSun.value, uniforms.uNear.value, cellA.image.data, w.turf, uniforms.uSea.value);
     tmp.copy(uniforms.uSun.value).transformDirection(camera.matrixWorldInverse); w.sky.u.uStar.value.copy(tmp);
     w.sky.u.uAspect.value.copy(post.u.uAspect.value); w.sky.u.uTurn.value = cam.lon; w.sky.u.uPitch.value = cam.lat * (1 - uniforms.uNear.value);
@@ -182,6 +184,16 @@ export function createView(canvas, h) {
   }
 
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  // A steeple's head hides the ground behind it: whoever points at it means the steeple.
+  function steepleAt(px, py) {
+    const eye = camera.position; let best = null, bd = 1;
+    for (const { c, at, r, lift } of world.steeples.heads()) {
+      const d = tmp.copy(at).sub(eye), k = clamp(-eye.dot(d) / d.lengthSq(), 0, 1); if (k < 1 && d.multiplyScalar(k).add(eye).length() < 1) continue;
+      const q = dot2(at.x, at.y, at.z), far = Math.hypot(q.x - px, q.y - py) / ((r * height) / (2 * Math.tan((camera.fov * Math.PI) / 360) * at.distanceTo(eye))); if (far < bd) { bd = far; best = { c, lift }; }
+    }
+    if (!best) return null;
+    const [x, y, z] = [0, 1, 2].map((k) => g.pos[best.c * 3 + k]); return { x: (Math.atan2(x, z) / (2 * Math.PI) + 1) % 1, y: Math.acos(clamp(y, -1, 1)) / Math.PI, cell: best.c, lift: best.lift };
+  }
   function pick(px, py) {
     ndc.set((px / width) * 2 - 1, 1 - (py / height) * 2); ray.setFromCamera(ndc, camera);
     const o = ray.ray.origin, d = ray.ray.direction, r = 1.02, b = o.dot(d), q = b * b - o.lengthSq() + r * r;
@@ -190,7 +202,7 @@ export function createView(canvas, h) {
     return { x: ((Math.atan2(p.x, p.z) / (2 * Math.PI)) % 1 + 1) % 1, y: Math.acos(clamp(p.y, -1, 1)) / Math.PI, cell: world.ground.nearest(p.x, p.y, p.z, 0) };
   }
   function project(c, lift = 1.03) {
-    tmp.set(g.pos[c * 3], g.pos[c * 3 + 1], g.pos[c * 3 + 2]); const front = tmp.dot(uniforms.uEye.value) > 1;
+    tmp.set(g.pos[c * 3], g.pos[c * 3 + 1], g.pos[c * 3 + 2]); const D = uniforms.uEye.value.length(), front = Math.acos(clamp(tmp.dot(uniforms.uEye.value) / D, -1, 1)) < Math.acos(1 / D) + (lift > 1.1 ? Math.acos(1 / lift) : 0);
     tmp.multiplyScalar(lift).project(camera);
     return { x: (tmp.x * 0.5 + 0.5) * width, y: (0.5 - tmp.y * 0.5) * height, front };
   }
@@ -205,7 +217,7 @@ export function createView(canvas, h) {
 
   addEventListener('resize', resize);
   return {
-    frame, pick, project, resize, cam, camera, circle,
+    frame, pick, steepleAt, project, resize, cam, camera, circle,
     axis(by = 0) {
       const q = [1.42, 1.06, -1.06, -1.42].map((y) => dot2(0, y, 0)), x = (q[0].x + q[3].x) / 2, y = (q[0].y + q[3].y) / 2, c = Math.cos(by), s = Math.sin(by);
       return q.map((p) => ({ ...p, x: x + (p.x - x) * c - (p.y - y) * s, y: y + (p.x - x) * s + (p.y - y) * c }));
@@ -213,7 +225,7 @@ export function createView(canvas, h) {
     touched(id, cell, l) {
       const b = world.beasts; if (id === 'comet') return b.fall(cell);
       b.scatterMotes(cell, id, l); if (id === 'herd') b.letDown(cell);
-      const wave = { sow: [[0.5, 0.45, 0.3], 0.19, 1.6], acorn: [[0.25, 0.4, 0.12], 0.18, 1.6], herd: [[0.4, 0.36, 0.2], 0.2, 1.4], whale: [[0.4, 0.6, 0.65], 0.2, 1.8], moth: [[0.7, 0.55, 0.25], 0.16, 1.6] }[id]; if (wave) b.pulse(cell, ...wave);
+      const wave = { sow: [[0.5, 0.45, 0.3], 0.19, 1.6], acorn: [[0.25, 0.4, 0.12], 0.18, 1.6], herd: [[0.4, 0.36, 0.2], 0.2, 1.4], whale: [[0.4, 0.6, 0.65], 0.2, 1.8], moth: [[0.7, 0.55, 0.25], 0.16, 1.6], steeple: [[0.6, 0.5, 0.25], 0.16, 1.8] }[id]; if (wave) b.pulse(cell, ...wave);
     },
     moment(e) {
       const b = world.beasts;

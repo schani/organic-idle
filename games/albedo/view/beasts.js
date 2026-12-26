@@ -244,13 +244,14 @@ export function makeBeasts({ ground, scene, shadowScene, uniforms, defines, sim 
     `precision highp float; in vec2 vQ; in vec4 vC; out vec4 o; void main(){ float d = length(vQ); if (vC.a > 1.5) { float h = vQ.y * .5 + .5; if (abs(vQ.x) > 1.9 * sqrt(h) * (1. - h) * (1. - .3 * h)) discard; o = vec4(mix(vec3(2.1, .95, .16), vC.rgb * 1.7, smoothstep(.1, .7, h + abs(vQ.x) * .5)), 1.); return; } if (d > 1.) discard; o = vec4(vC.rgb * (1.25 - .5 * d) * (1. + vC.a), 1.); }`).renderOrder = 4;
   // What each touch throws into the air. n: how many, wide: how far apart, up: from the ground or falling onto it.
   const SCATTER = {
+    steeple: { n: 70, wide: 0.10, size: 0.011, up: 0.13, life: 1.6 },
     sow: { n: 90, wide: 0.24, size: 0.0105, fall: 0.26, life: 1.5 }, acorn: { n: 60, wide: 0.24, size: 0.010, fall: 0.22, life: 1.3 }, herd: { n: 70, wide: 0.26, size: 0.010, up: 0.09, life: 1.3 }, moth: { n: 60, wide: 0.12, size: 0.009, up: 0.14, life: 2.2 },
     whale: { n: 110, wide: 0.05, size: 0.009, up: 0.24, life: 1.3 }, glass: { n: 6, wide: 0.09, size: 0.007, up: 0.10, life: 0.8 }, wake: { n: 260, wide: 0.04, size: 0.013, up: 0.46, life: 1.9, glow: 1 }, ice: { n: 320, wide: 0.05, size: 0.012, up: 0.42, life: 1.8 }, pod: { n: 140, wide: 0.30, size: 0.012, fall: 0.40, life: 2.4 },
   };
   const DYE = { wake: LAVA, glass: [[1.6, 1.3, 0.6]], acorn: [[0.35, 0.2, 0.08], [0.2, 0.28, 0.08]], ice: [[0.9, 0.96, 1.05], [0.6, 0.8, 0.9], [1.2, 1.25, 1.3]], herd: [[0.86, 0.78, 0.6], [0.6, 0.66, 0.3]], whale: [[0.8, 0.92, 0.95], [1, 1.05, 1.05]], moth: [[1, 0.85, 0.5]], pod: [[1.1, 1.08, 1.0], [0.95, 0.9, 0.75]] };
   function scatterMotes(c, kind, l) {
     const k = SCATTER[kind]; if (!k) return; if (kind === 'whale') newborn = c;
-    const d = at(c), cols = kind === 'sow' && l ? (({ body, tip, heart }) => [body, body, tip, tip, heart])(petalColours(l)) : DYE[kind], r0 = Math.max(ground.heightAt(d.x, d.y, d.z, c), uniforms.uSea.value);
+    const d = at(c), cols = (kind === 'sow' || kind === 'steeple') && l ? (({ body, tip, heart }) => [body, body, tip, tip, heart])(petalColours(l)) : DYE[kind], r0 = Math.max(ground.heightAt(d.x, d.y, d.z, c), uniforms.uSea.value);
     for (let i = 0; i < k.n; i++) {
       const dir = jitter(d.clone(), k.wide), q = Math.random(), late = k.fall ? 0.6 * Math.random() : 0;
       const v = k.fall ? jitter(dir.clone(), 0.5).multiplyScalar(-0.10) : jitter(dir.clone(), 1.0).multiplyScalar(k.up * (0.35 + 0.65 * q));
@@ -288,7 +289,7 @@ export function makeBeasts({ ground, scene, shadowScene, uniforms, defines, sim 
 
   return {
     moonAt: moonU.value,
-    fall(c) { falls.push({ c, t: 0 }); }, scatterMotes, pulse, letDown,
+    fall(c) { falls.push({ c, t: 0 }); }, scatterMotes, pulse, letDown, throwUp,
     update(dt, time, alpha, heat) {
       const s = sim().state; rings(dt || 0.016); herds(dt); if (dt > 0) burn(dt, heat); flyMotes(dt); whales(dt, time); moths(dt, time, alpha);
       moon.visible = s.owned.includes('moon'); const a = s.moon * 2 * Math.PI; moonU.value.set(Math.sin(a) * 1.62, 0.42 * Math.sin(a + 0.7), Math.cos(a) * 1.62, 0.115);

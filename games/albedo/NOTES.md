@@ -11,9 +11,10 @@ A planet whose flowers set its weather. Dark petals soak up the sun and warm the
 - **Plankton and forests** make cloud; cloud shades the sea that fed the plankton. Forests burn when dry.
 - **Ice sheets** lower the sea, open land bridges, and press on volcanoes. Meltwater leaves fresh soil.
 - The star and the axis wander on beats that do not line up.
+- **Steeples** (last unlock, `steeples()`) are what the planet never raises by itself: one seed grown as tall as a hill. Their pollen is the only income that has to be kept up. Weather that turns, blight of their hue, grazers and age bring them down; on Driftmead they sail with their raft. The bees are shared, so each further one adds less.
 
 ## Worlds
-One planet is awake; the others keep as they were left (`state.other`). A pod (last unlock, 300 pollen a flight) carries three kinds of your choice, your packet, herbarium, pollen and tools.
+One planet is awake; the others keep as they were left (`state.other`). A pod (300 pollen a flight) carries three kinds of your choice, your packet, herbarium, pollen and tools.
 - **Everdawn**: the star hangs still and rocks. Light is scarce (`thirst`), so near-black petals win toward the dark and pale ones toward the glare; the ring of life moves with the star.
 - **Driftmead**: all sea. `cone` is the thickness of floating turf: it grows where it is alive, feeds from one shared `broth`, moves with `currents()`, meets and tears. Gales cut it, vents throw up pumice.
 
@@ -27,7 +28,8 @@ Twig, top right: what cools and what warms, sized by watts; point at a charm for
 - Weathering against outgassing sets the mean temperature, the star's amplitudes (`sway`) the swing, `KW` how much a petal's colour matters to it.
 - Without `litter`, or with stronger land-ice albedo, a cold line-up of the star's beats gives a snowball it needs hours to leave. Test with `phase` set so that they meet. The ring's shadow does too, above about .15.
 - Pollen income follows bloom, so prices are in minutes of a flowering world. Repeating a tool raises its price; it relaxes with time.
+- A steeple lives an hour in a chance spot, two to five in a good one, less on a raft, and gives up to 15 pollen a minute. `s.bees` sets how much a tended world outdoes an untended one.
 - New kinds arise faster when few are left (`settle()`); without that their number wanders for hours.
 
 ## View
-`view/ground.js` holds the height field everything stands on. `view/flora.js` draws petals from genes: albedo is lightness; only a sixth of the flowers are drawn from afar, the rest come in on approach. `view/palette.js` keeps hues off leaf green and brown. `view/glsl.js` has one light and one air per world (`WORLD`). A slow machine loses pixels, not frames (`pace()` in `view.js`).
+`view/ground.js` holds the height field everything stands on. `view/flora.js` draws petals from genes: albedo is lightness; only a sixth of the flowers are drawn from afar, the rest come in on approach. `view/steeples.js` draws the tall ones from the same genes. `view/palette.js` keeps hues off leaf green and brown. `view/glsl.js` has one light and one air per world (`WORLD`). A slow machine loses pixels, not frames (`pace()` in `view.js`).
