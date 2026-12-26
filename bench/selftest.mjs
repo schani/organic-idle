@@ -12,17 +12,18 @@ const expect = {
   clamped: ['balance is real'],
   slowing: ['steady cost'],
   ageing: ['no shared drift'],
+  creeping: ['no creep (afk)'],
   hoarding: ['bounded state'],
 };
-const day = ['good', 'ageing']; // a trend takes a day to tell from weather
+const modes = { good: ['quick', 'full', 'soak'], ageing: ['full'], creeping: ['soak'] }; // a trend takes time to tell from weather
 let ok = true;
-for (const [name, mustFail] of Object.entries(expect)) {
+for (const [name, mustFail] of Object.entries(expect)) for (const mode of modes[name] ?? ['quick']) {
   const lines = [];
-  const r = await bench(path.join(dir, `${name}.js`), day.includes(name) ? 'full' : 'quick', { log: (l) => lines.push(l) });
+  const r = await bench(path.join(dir, `${name}.js`), mode, { log: (l) => lines.push(l) });
   const failed = r.checks.filter((c) => !c.pass).map((c) => c.name);
   const pass = mustFail.length ? mustFail.every((f) => failed.includes(f)) : !failed.length;
   ok &&= pass;
-  console.log(`${pass ? 'ok  ' : 'FAIL'} ${name}: failed [${failed.join(', ')}]`);
+  console.log(`${pass ? 'ok  ' : 'FAIL'} ${name} ${mode}: failed [${failed.join(', ')}]`);
   if (!pass || process.argv.includes('-v')) console.log(lines.join('\n'));
 }
 process.exit(ok ? 0 : 1);

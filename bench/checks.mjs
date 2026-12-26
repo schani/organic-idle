@@ -10,6 +10,7 @@ export const LIMITS = {
   soakDrift: 1.25,     // same over two weeks, where wandering averages out
   sharedDrift: 1,      // same, signed and averaged over n runs, times √n: a steady trend moves every run the same way
   policyDrift: 0.75,   // same, for one way of playing
+  creep: 0.05,         // share of its band a vital may climb or sink over two weeks, in every seed alike
   eventTypes: 4,       // distinct event types in the last quarter
   slowdown: 1.6,       // late / early tick cost
   growth: 1.5,         // save size late / early: a world may fill up in its first day
@@ -23,6 +24,13 @@ export const LIMITS = {
 
 export const mean = (a) => a.reduce((s, x) => s + x, 0) / (a.length || 1);
 export const sd = (a, m = mean(a)) => Math.sqrt(mean(a.map((x) => (x - m) ** 2)));
+/** rise of the straight line through a, from end to end */
+export function climb(a) {
+  const n = a.length, m = mean(a);
+  let up = 0, all = 0;
+  for (let i = 0; i < n; i++) { const t = i / (n - 1) - 0.5; up += t * (a[i] - m); all += t * t; }
+  return up / all;
+}
 export const quantile = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * sorted.length)))];
 export function thin(a, n) {
   if (a.length <= n) return a.slice();
@@ -101,10 +109,11 @@ export function analyse({ meta, series, events, every, warm, ticks, shockAt }) {
   const regimes = new Set(key.slice(ns >> 1)).size;
 
   const loops = names.map((v) => loopiness(slow[v]));
-  const drift = {};
+  const drift = {}, creep = {};
   for (const v of names) {
     const a = slow[v], q = ns >> 2;
     drift[v] = (mean(a.slice(3 * q)) - mean(a.slice(2 * q, 3 * q))) / (sd(a) || 1);
+    creep[v] = climb(a.slice(q)) / (meta.vitals[v].hi - meta.vitals[v].lo);
   }
 
   let recovery = null;
@@ -123,5 +132,5 @@ export function analyse({ meta, series, events, every, warm, ticks, shockAt }) {
     }
     return { finite, vitals, out: outAny / n, recovery, felt: hit };
   }
-  return { finite, vitals, out: outAny / n, liveMin, quietest, kinds, lateKinds: [...lateKinds], regimes, loop: Math.min(...loops), loops: Object.fromEntries(names.map((v, i) => [v, loops[i]])), drift };
+  return { finite, vitals, out: outAny / n, liveMin, quietest, kinds, lateKinds: [...lateKinds], regimes, loop: Math.min(...loops), loops: Object.fromEntries(names.map((v, i) => [v, loops[i]])), drift, creep };
 }

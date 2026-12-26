@@ -77,6 +77,12 @@ export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log =
       const rs = settled.filter((r) => r.job.policy === p);
       if (rs.length >= 3) shared(`no shared drift (${p})`, rs, LIMITS.policyDrift);
     }
+    if (modeName === 'soak') for (const p of new Set(home.map((r) => r.job.policy))) {
+      const rs = home.filter((r) => r.job.policy === p); // chance rarely moves every seed the same way
+      const alike = (v) => { const c = rs.map((r) => r.creep[v]); return c.every((x) => x > 0) ? Math.min(...c) : c.every((x) => x < 0) ? Math.max(...c) : 0; };
+      const [v, c] = names.map((v) => [v, alike(v)]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))[0];
+      check(`no creep (${p})`, Math.abs(c) < LIMITS.creep, `${v} ${(100 * c).toFixed(1)}% of its band`);
+    }
     each('steady cost', (r) => r.slowdown < LIMITS.slowdown, (r) => `late/early ${f2(r.slowdown)}`);
     each('bounded state', (r) => r.size[1] / r.size[0] < (modeName === 'soak' ? LIMITS.soakGrowth : LIMITS.growth) || r.size[1] < 20000, (r) => `${r.size[0]} → ${r.size[1]} chars`);
     if (home.length) {

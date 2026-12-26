@@ -35,7 +35,7 @@ export function meadow(flaw = null) {
           s.grass = 40 + 20 * Math.sin(p); s.hares = 20 + 8 * Math.cos(p); s.foxes = 5 + 2 * Math.sin(p + 1); s.rain = 1 + 0.4 * Math.cos(p + 2);
         } else {
           const h = 0.02;
-          s.rain += (1 + (flaw === 'ageing' ? s.t / 240000 : 0) - s.rain) * 0.003 + rng.gauss() * 0.016;
+          s.rain += (1 + (flaw === 'ageing' ? s.t / 240000 : flaw === 'creeping' ? s.t / 6e6 : 0) - s.rain) * 0.003 + rng.gauss() * 0.016;
           s.rain = Math.max(0.05, s.rain);
           const eat = off('grazing') ? 0 : (0.05 * s.grass * s.hares) / (1 + 0.03 * s.grass);
           const kill = off('predation') ? 0 : (0.3 * s.hares ** 2 * s.foxes) / (40 + s.hares ** 2);
@@ -54,9 +54,9 @@ export function meadow(flaw = null) {
       },
       metrics: () => ({ grass: s.grass, hares: s.hares, foxes: s.foxes, rain: s.rain }),
       drainEvents() { const e = events; events = []; return e; },
-      actions: () => [{ id: 'manure', label: 'Spread manure', cost: cost(), ready: s.owned.length < 10 && s.seeds >= cost() }],
+      actions: () => [{ id: 'manure', label: 'Spread manure', cost: cost(), ready: s.owned.length < 14 && s.seeds >= cost() }],
       act(id) {
-        if (id !== 'manure' || s.owned.length >= 10 || s.seeds < cost()) return false;
+        if (id !== 'manure' || s.owned.length >= 14 || s.seeds < cost()) return false;
         s.seeds -= cost(); s.owned.push(`manure${s.owned.length + 1}`); s.life += 40 * 2 ** s.owned.length;
         return true;
       },
