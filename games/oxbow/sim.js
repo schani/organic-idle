@@ -27,7 +27,7 @@ export const meta = {
       vitals: {
         threads: { lo: 3, hi: 14, desc: 'threads running at once' },
         sinuosity: { lo: 1, hi: 8.4, desc: 'length of all threads per length of valley' },
-        wander: { lo: 0.05, hi: 0.26 }, lakes: { lo: 1, hi: 38, desc: 'pools the threads left' }, wood: { lo: 0.12, hi: 0.68 }, silt: { lo: 0.4, hi: 0.86 },
+        wander: { lo: 0.05, hi: 0.26 }, lakes: { lo: 1, hi: 38, desc: 'pools the threads left' }, wood: { lo: 0.12, hi: 0.68 }, silt: { lo: 0.4, hi: 0.92 },
         souls: { lo: 200, hi: 7400 }, ridge: { lo: -0.04, hi: 0.33, desc: 'how far the threads have raised their beds' },
       },
     },
@@ -37,7 +37,7 @@ export const meta = {
         land: { lo: 0.38, hi: 0.74, desc: 'share of the sheet above the tide' },
         sinuosity: { lo: 0.7, hi: 8.2, desc: 'length of all passes per length of sheet' },
         wander: { lo: 0.03, hi: 0.18 }, lakes: { lo: 1, hi: 38, desc: 'bayous the passes left' }, wood: { lo: 0.18, hi: 0.7 }, silt: { lo: 0.38, hi: 0.8 },
-        souls: { lo: 200, hi: 7800 }, ridge: { lo: 0.046, hi: 0.071, desc: 'height of the land above the tide' },
+        souls: { lo: 200, hi: 7800 }, ridge: { lo: 0.046, hi: 0.08, desc: 'height of the land above the tide' },
       },
     },
   },
