@@ -70,7 +70,7 @@ function simulate({ meta: home, createSim, bots = {} }, job) {
       }
       collection.push(sim.progress().collection);
     }
-    if (t === warm) size0 = sim.save().length;
+    if (t === ticks >> 1) size0 = sim.save().length;
     if (t % chunkTicks === 0) { const n = cpu(); chunk.push((n - t0) / chunkTicks); t0 = n; }
   }
   const p = sim.progress();
