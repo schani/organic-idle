@@ -53,7 +53,7 @@ function simulate({ meta: home, createSim, loadSim, bots = {} }, job) {
   const collection = [];
   let size0 = 0, t0 = cpu();
   const snaps = { early: [], late: [] };
-  const snapAt = new Map([[0.3, 'early'], [0.4, 'early'], [0.5, 'early'], [0.8, 'late'], [0.9, 'late'], [1, 'late']].map(([q, k]) => [Math.round(ticks * q), k]));
+  const snapAt = new Map([5, 6, 7, 8, 9, 10, 15, 16, 17, 18, 19, 20].map((q) => [Math.round((ticks * q) / 20), q <= 10 ? 'early' : 'late']));
 
   for (let t = 1; t <= ticks; t++) {
     sim.tick();
