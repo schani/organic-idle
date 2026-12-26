@@ -445,6 +445,7 @@ export function createView(canvas) {
       draw(d.id, p, 0.062 * big, 0.95, 1.6);
       const lit = d.kin ? 1 : 0.55;
       sprite(p, 0.17 * big, [0.15 * lit, 0.13 * lit, 0.11 * lit], 0); sprite(p, 0.03 * big, [0.9 * lit, 0.72 * lit, 0.5 * lit], 0);
+      if (d.kin) sprite(p, 0.011 * big, [1.7, 1.3, 0.85], 0);
       if (d.gas > 30) sprite(p, 0.10 * big, [0.10, 0.22, 0.34], 3, [d.id * 0.37 % 1, 0.3]);
     }
     for (const b of s.globs) {

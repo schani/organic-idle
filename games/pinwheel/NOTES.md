@@ -8,7 +8,7 @@ A disc of 56 rings (about 10,700 cells) turning at constant speed, so inner ring
 - Gas sinking to the core lights the quasar at a threshold drawn afresh each time (`core.need`), and its wind starves it. A core that hoards for long lights as a great quasar, with jets.
 - The thread that brings fresh gas swells and thins over about an hour and a half (`web`). Its slow swing carries the disc between bursts, quiet spells and red ones.
 - Stars leave metals, metals speed cooling; fresh gas thins them. Worlds need quiet, metal-rich places; explosions sterilise them.
-- Dwarfs raise two-armed waves; one straight through the core sends out a ring. The loose outer stars are test particles, so tails are real tides (`bodies.js`).
+- Dwarfs raise two-armed waves; one straight through the core sends out a ring. At home some visitors come to stay (`graze`) or fall straight in (`aim`). A companion sinks faster the deeper it is; circling long inside the disc, its tide would burn the gas away. The loose outer stars are test particles, so tails are real tides (`bodies.js`).
 
 ## Worlds (`worlds.js`), reached by ark, with one thing carried
 - The Ragged One: turns like a plate, so chains grow into rings of fire; weak gravity, so a burst blows its gas out and it waits.

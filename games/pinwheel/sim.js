@@ -30,7 +30,7 @@ const BASE = {
   agb: 1 / 1500, back: 0.5, metal: 1.7, vent: 570, shed: 0, lifeZ: 0.3, settle: 0.045,
   tide: 0.02, crest: 0.6, torque: 0,
   core: [32, 130], off: 5, burn: 1, quasar: 60, // fuel at which the core lights: least, spread
-  dwarfs: 1900, mate: 0, red: 11,     // births a second below which a galaxy counts as dead
+  dwarfs: 1900, graze: 0, aim: 0, mate: 0, red: 11,     // births a second below which a galaxy counts as dead
 };
 export const OLDEN = 110; // seconds for a cluster's blue light to fade
 export const FADE = 14; // seconds a loose ring takes to fade before it is laid afresh
@@ -482,15 +482,17 @@ function wrap(s) {
   function travellers() {
     const t = s.t;
     if (rng.chance(1 / K.dwarfs) && s.dwarfs.length < 2) {
-      const a = rng.next() * 2 * Math.PI, b = rng.range(-0.75, 0.75);
-      launch(98 * Math.cos(a), 98 * Math.sin(a), a + Math.PI + b, 1.5, rng.range(0.4, 1.3));
+      const a = rng.next() * 2 * Math.PI, u = rng.next();
+      if (u < K.graze && !s.dwarfs.length) join(a, rng.range(1.3, 2)); // some swing round the disc and stay a while, some fall straight at the core
+      else if (u > 1 - K.aim) { launch(98 * Math.cos(a), 98 * Math.sin(a), a + Math.PI + rng.range(-0.05, 0.05), 1.5, rng.range(0.9, 1.4)); Object.assign(s.dwarfs.at(-1), { z: 17, vz: 0 }); }
+      else launch(98 * Math.cos(a), 98 * Math.sin(a), a + Math.PI + rng.range(-0.75, 0.75), 1.5, rng.range(0.4, 1.3));
     }
     s.stock.dwarf = Math.min(2, s.stock.dwarf + 1 / 700);
     s.stock.glob = Math.min(2, s.stock.glob + 1 / 900);
     if (W.mates && !s.mateSheet && t >= s.mateAt) arrive();
     for (const d of s.dwarfs) {
       const R = Math.hypot(d.x, d.y, d.z), acc = W.spin[0] ** 2 / (R * R + W.spin[1] ** 2 + 5);
-      const drag = d.mate ? (R < 80 ? 0.0011 : 0.0001) : d.kin ? 0.00025 : R < 75 ? 0.0035 * d.m : 0;
+      const drag = d.mate ? (R < 80 ? 0.0011 : 0.0001) : d.kin ? 0.00025 + 0.004 * Math.max(0, 1 - R / 48) : R < 75 ? 0.0035 * d.m : 0; // deep among the stars a companion soon sinks
       d.vx -= d.x * acc + d.vx * drag; d.vy -= d.y * acc + d.vy * drag; d.vz -= d.z * acc + d.vz * drag;
       const z0 = d.z;
       d.x += d.vx; d.y += d.vy; d.z += d.vz;
@@ -580,16 +582,22 @@ function wrap(s) {
   // Ram pressure against the pull of the old stars (Gunn & Gott 1972): the rim goes first, and the windward side.
   function strip() {
     const f = s.wind.f; if (f < 0.05) return;
+    const wc = Math.cos(s.wind.a), ws = Math.sin(s.wind.a);
     for (let k = s.t & 3; k < NR; k += 4) {
       const hold = 0.10 + 1.5 * Math.exp(-RAD[k] / 15); if (f * 1.3 < hold * 0.5) continue;
-      for (let c = OFF[k], e = c + NCELL[k]; c < e; c++) {
-        const ang = 2 * Math.PI * angleOf(c), face = -Math.cos(ang - s.wind.a), P = f * (0.45 + 0.75 * Math.max(0, face)), x = P / (hold * (0.5 + 0.6 * g[c])) - 1;
+      const o = OFF[k], n = NCELL[k], ph = s.phase[k], ring = 14 * ((k / 14) | 0);
+      const step = (2 * Math.PI) / n, cs = Math.cos(step), sn = Math.sin(step), a0 = 2 * Math.PI * (ph - 0.5 / n);
+      let u = null, held = -1, X = Math.cos(a0), Y = Math.sin(a0); // cells side by side mostly tear into the same clump
+      for (let i = 0; i < n; i++) {
+        const X0 = X; X = X * cs - Y * sn; Y = Y * cs + X0 * sn;
+        const c = o + i, x = (f * (0.45 + 0.75 * Math.max(0, -(X * wc + Y * ws)))) / (hold * (0.5 + 0.6 * g[c])) - 1;
         if (x <= 0) continue;
         const q = Math.min(0.14, 0.022 * x), a = g[c] * q, b = w[c] * q;
         g[c] -= a; w[c] -= b; flow.wind += a + b; flow.torn += a;
-        const key = ((angleOf(c) * 14) | 0) + 14 * ((k / 14) | 0), u = s.torn[key] ??= [0, 0, 0, 0];
-        u[0] += a; u[1] += a * RAD[k] * Math.cos(ang); u[2] += a * RAD[k] * Math.sin(ang); u[3] += a * s.Z[k];
-        if (u[0] > 6 + s.knots.length * 0.06) { tear(u); delete s.torn[key]; }
+        const key = ((fract((i + 0.5) / n + ph) * 14) | 0) + ring; if (key !== held) { held = key; u = s.torn[key] ??= [0, 0, 0, 0]; }
+        const r = a * RAD[k];
+        u[0] += a; u[1] += r * X; u[2] += r * Y; u[3] += a * s.Z[k];
+        if (u[0] > 6 + s.knots.length * 0.06) { tear(u); delete s.torn[key]; held = -1; }
       }
     }
   }
@@ -622,13 +630,15 @@ function wrap(s) {
     const d = { id: s.uid++, x, y: yy, z: rng.range(-28, 28), vx: speed * Math.cos(dir), vy: speed * Math.sin(dir), vz: rng.range(-0.25, 0.25), m: mass, gas: 260 * mass, mine };
     s.dwarfs.push(d); emit('dwarf', { d: d.id, m: mass });
   };
+  // A companion on an orbit of its own, along with the turn of the disc.
+  const join = (a, mass, mine) => { launch(92 * Math.cos(a), 92 * Math.sin(a), a + Math.PI / 2 + 0.1, 1.95, mass, mine); Object.assign(s.dwarfs.at(-1), { kin: true, gas: 0, z: 18, vz: 0 }); };
   // Something heavy drops through the disc: gas is squeezed and what is ripe ignites.
   const strike = (r, a, rad) => { let n = 0; disc(r, a, rad, (c) => { if (g[c] > 0.45 && s.t - born[c] > K.to) { ignite(c, 1.3); n++; } }); return n; };
 
   // A line of life brought from another galaxy sheds the rays better and settles poorer ground.
   function life() {
-    const t = s.t, seedling = s.cargo?.kind === 'life' ? s.cargo.id : 0, open = 1 + 8 / (1 + s.worlds.length / 2.5); // empty ground is settled soonest
-    for (let q = 0; q < 4; q++) {
+    const t = s.t, seedling = s.cargo?.kind === 'life' ? s.cargo.id : 0, n = s.worlds.length, open = Math.max(0, 1 + 8 / (1 + n / 2.5) - n / 200); // empty ground is settled soonest, crowded ground hardly at all
+    for (let q = s.worlds.length < 8 ? 12 : 4; q > 0; q--) {
       const c = (rng.next() * NC) | 0, z = off.metals ? 0 : s.Z[RING[c]];
       if (t - born[c] > 240 && z > K.lifeZ && rng.chance(K.settle * open * Math.min(1.5, z + (seedling ? 0.35 : 0))) && !claimed[c]) settle(c, seedling);
     }
@@ -708,6 +718,7 @@ function wrap(s) {
     else if (D < 75) now = 'bridge';
     else if (s.rings.some((q) => q.r > 16 && q.a > 0.2)) now = 'splash';
     else if (W.wind && s.wind.f > 0.55 && s.knots.length > 12) now = 'jelly';
+    else if (a.m === 2 && a.order > 0.5 && !W.lumpy && !W.mates) now = 'grand';
     else if (s.strain > (W.lumpy ? 0.5 : 0.11) && s.calm < (W.mates ? 420 : 240)) now = 'tails';
     else if (r > 1.45) now = 'burst';
     else if (a.births < K.red && a.slow < K.red * 2.4) now = 'red';
@@ -771,10 +782,7 @@ function wrap(s) {
         launch(px, py, Math.atan2(q.py - py, q.px - px || 1e-9), 1.6, 0.9, true); Object.assign(s.dwarfs.at(-1), { z: 17, vz: 0 }); return true;
       }
       case 'companion': {
-        s.stock.dwarf -= 2;
-        const a = p.a * 2 * Math.PI;
-        launch(92 * Math.cos(a), 92 * Math.sin(a), a + Math.PI / 2 + 0.1, 1.95, 1.9, true);
-        Object.assign(s.dwarfs.at(-1), { kin: true, gas: 0, z: 18, vz: 0 }); return true;
+        s.stock.dwarf -= 2; join(p.a * 2 * Math.PI, 1.9, true); return true;
       }
       case 'feed': s.core.fed = s.t; sink(13, 0.05); return true;
       case 'starve': s.core.stirred = s.t; for (let k = 0; k < 8; k++) for (let c = OFF[k], e = c + NCELL[k]; c < e; c++) { const f = g[c] * 0.6; g[c] -= f; w[c] += f * 0.5; s.halo.m += f * 0.5; } return true;

@@ -437,7 +437,7 @@ export function createUI(view, getHost) {
       if (e.type === 'elder') mark({ c: e.c, title: place(e.id), sub: 'alive for a billion years', text: 'An old living world.' });
       if (e.type === 'silence') mark({ c: e.c, title: `${place(e.id)} is silent`, sub: `lived ${myr(e.lived)}`, text: e.why === 'age' ? 'It simply grew old.' : 'A star died too close.' });
       if (e.type === 'quasar') { mark({ p: [0, 0, 0], r: 26, title: 'The core lights', sub: e.m > 90 ? 'long hoarded: its jets will reach the halo' : 'its wind will clear the inner disc', text: 'The black hole is feeding.' }); }
-      if (e.type === 'dwarf') { const d = s.dwarfs.find((q) => q.id === e.d); if (d && !d.mine) say(`Dwarf ${place(d.id)} is falling in.`, 5); }
+      if (e.type === 'dwarf') { const d = s.dwarfs.find((q) => q.id === e.d); if (d && !d.mine) say(d.kin ? `Dwarf ${place(d.id)} swings round the disc. Its pull draws the arms into two.` : `Dwarf ${place(d.id)} is falling in.`, d.kin ? 7 : 5); }
       if (e.type === 'merger') mark({ p: [0, 0, 0], r: 20, title: `${e.big ? '' : 'Dwarf '}${place(e.d)}`, sub: e.big ? 'and this galaxy are one' : 'swallowed' });
       if (e.type === 'life') mark({ c: e.c, title: `${place(e.id)} is alive`, sub: 'the first living world' });
       if (e.type === 'barends') say('The bar has dissolved.', 4);

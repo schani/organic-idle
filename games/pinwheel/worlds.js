@@ -14,7 +14,8 @@ export const GROUNDS = {
   home: {
     title: 'Pinwheel', desc: 'A spiral in a quiet field. Shear draws every chain of new stars into an arm.',
     spin: [2, 5], profile: (r) => Math.exp(-r / 34) + 0.35 * Math.exp(-(((r - 38) / 14) ** 2)),
-    old: (r) => 1.6 * Math.exp(-r / 13), elder: () => 0, Z: 0.5, fringe: [38, 74], K: {},
+    old: (r) => 1.6 * Math.exp(-r / 13), elder: () => 0, Z: 0.5, fringe: [38, 74],
+    K: { dwarfs: 1500, graze: 0.15, aim: 0.35, tide: 0.024 },
   },
   ragged: {
     title: 'The Ragged One', desc: 'A small galaxy that turns like a plate. No arms: rings of fire cross it, and when it bursts it loses its gas and has to wait for it.',
@@ -23,7 +24,7 @@ export const GROUNDS = {
     K: {
       cool: 0.0042, hot: 0.40, warm: 0.30, sweep: 0.24, heat: 12, stim: 2.6, gStim: 1.0, spont: 0.025, gSpont: 1.2,
       infall: 5.2, press: 3600, wet: 1500, escape: 0.0018, vent: 260, metal: 0.75, clump: 0.012, spread: 0.012, along: 0.5, lifeZ: 0.03, lump: 0.5,
-      core: [16, 22], quasar: 25, web: 3, red: 4,
+      core: [16, 22], quasar: 25, web: 3, red: 4, tide: 0.012,
     },
     vitals: bands({ gas: [0.17, 0.85], births: [0.3, 80], halo: [0.75, 2.8], arms: [0.15, 0.97], core: [3.5, 60], metals: [0.07, 0.45], worlds: [2, 130] }),
   },
