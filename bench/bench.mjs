@@ -78,7 +78,7 @@ export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log =
       if (rs.length >= 3) shared(`no shared drift (${p})`, rs, LIMITS.policyDrift);
     }
     each('steady cost', (r) => r.slowdown < LIMITS.slowdown, (r) => `late/early ${f2(r.slowdown)}`);
-    each('bounded state', (r) => r.size[1] / r.size[0] < LIMITS.growth || r.size[1] < 20000, (r) => `${r.size[0]} → ${r.size[1]} chars`);
+    each('bounded state', (r) => r.size[1] / r.size[0] < (modeName === 'soak' ? LIMITS.soakGrowth : LIMITS.growth) || r.size[1] < 20000, (r) => `${r.size[0]} → ${r.size[1]} chars`);
     if (home.length) {
       const use = names.map((v) => {
         const lo = Math.min(...home.map((r) => r.vitals[v].p1)), hi = Math.max(...home.map((r) => r.vitals[v].p99));

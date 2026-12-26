@@ -12,7 +12,8 @@ export const LIMITS = {
   policyDrift: 0.75,   // same, for one way of playing
   eventTypes: 4,       // distinct event types in the last quarter
   slowdown: 1.6,       // late / early tick cost
-  growth: 1.25,        // save size at the end / at half time: a world may fill up, not keep swelling
+  growth: 1.5,         // save size late / early: a world may fill up in its first day
+  soakGrowth: 1.25,    // but not keep swelling
   recovery: 7200,      // sim seconds to recover from a shock
   shift: 1,            // ablation counts as mattering when a vital moves this many SDs
   breaks: 3,           // forces whose removal must break the system
