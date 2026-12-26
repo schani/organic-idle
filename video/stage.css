@@ -1,0 +1,47 @@
+@font-face { font-family: Schibsted; src: url(../hub/fonts/schibsted-400.woff2); font-weight: 400 }
+@font-face { font-family: Schibsted; src: url(../hub/fonts/schibsted-600.woff2); font-weight: 600 }
+* { box-sizing: border-box; margin: 0 }
+html, body { width: 1280px; height: 720px; overflow: hidden; background: #000 }
+body { font: 400 19px/1.25 Schibsted; color: var(--ink) }
+#games { position: absolute; inset: 0; display: flex; gap: 2px }
+#games iframe { flex: 1; width: 0; height: 720px; border: 0; background: var(--paper) }
+#over, #lines { position: absolute; inset: 0; width: 1280px; height: 720px }
+#over > *, #tugs > *, #pins > *, #found > * { position: absolute; opacity: 0 }
+#lines { opacity: 1 !important }
+#head, #pins > div, #rate { background: color-mix(in srgb, var(--paper) 94%, transparent); border-radius: 4px }
+
+/* Text sits on a haze of the paper's colour, not in boxes. */
+#side { inset: 0 auto 0 0; width: 500px; background: linear-gradient(90deg, color-mix(in srgb, var(--paper) 86%, transparent) 30%, color-mix(in srgb, var(--paper) 62%, transparent) 62%, transparent) }
+#floor { inset: auto 0 0 0; height: 330px; background: linear-gradient(0deg, color-mix(in srgb, var(--paper) 92%, transparent) 25%, color-mix(in srgb, var(--paper) 60%, transparent) 62%, transparent) }
+
+#head { left: 28px; top: 26px; display: flex; align-items: center; gap: 22px; padding: 9px 16px 8px }
+#head b { font-weight: 600; font-size: 22px }
+#head ol { display: flex; gap: 10px; padding: 0; list-style: none; font-size: 15px; white-space: nowrap }
+#head li { width: 104px }
+#head i { display: block; height: 3px; margin-bottom: 4px; border-radius: 2px; background: linear-gradient(var(--accent), var(--accent)) no-repeat 0 / var(--full, 0%) color-mix(in srgb, var(--ink) 20%, transparent) }
+
+#title { left: 56px; bottom: 46px }
+#title h1 { font-size: 124px; line-height: 1; font-weight: 600; letter-spacing: -.035em; margin-left: -6px }
+#title p { margin-top: 8px; font-size: 29px }
+
+#tugs { left: 44px; top: 132px; opacity: 1 !important }
+#tugs > div { width: 330px; height: 62px }
+#tugs span { position: absolute; top: 0; font-weight: 600; font-size: 21px }
+#tugs span:first-child { left: 0 } #tugs span:nth-child(2) { right: 0 }
+#tugs i { position: absolute; left: 0; right: 0; top: 40px; height: 2px; border-radius: 1px; background: color-mix(in srgb, var(--ink) 42%, transparent) }
+#tugs i::before { content: ''; position: absolute; left: var(--at, 50%); top: -7px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: var(--accent) }
+
+#pins, #found, #extra { left: 0; top: 0; opacity: 1 !important }
+#pins > div { padding: 6px 11px 7px; font-weight: 600; font-size: 19px; white-space: nowrap; transform: translate(-50%, -50%) }
+#lines line { stroke: var(--paper); stroke-width: 2.5; stroke-linecap: round }
+#lines circle { fill: var(--accent); stroke: var(--paper); stroke-width: 2.5 }
+
+#found > p { left: 56px; top: 0; width: max-content; max-width: 1000px; font-size: 42px; line-height: 1.14; font-weight: 600; letter-spacing: -.02em }
+#found small { display: block; margin-bottom: 4px; font-size: 24px; font-weight: 400; letter-spacing: 0; color: var(--mark, var(--accent)) }
+
+#chart { right: 32px; bottom: 30px }
+#chart svg { display: block; overflow: visible }
+#chart path { fill: none; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round }
+#chart text { font-size: 18px; font-weight: 600; fill: var(--ink) }
+
+#rate { right: 28px; top: 26px; padding: 8px 13px; font-size: 17px }
