@@ -118,7 +118,7 @@ export const meta = {
   // each is what a year has averaged
   vitals: {
     canopy: { lo: 7, hi: 96, desc: 'trees taller than twelve shaku' },
-    height: { lo: 15, hi: 50, desc: 'mean height of the ten tallest' },
+    height: { lo: 13, hi: 50, desc: 'mean height of the ten tallest' },
     kinds: { lo: 6.5, hi: 48, desc: 'kinds of tree alive' },
     forms: { lo: 1, hi: 9.8, desc: 'different silhouettes among grown trees' },
     nursery: { lo: 5, hi: 66, desc: 'saplings' },
@@ -143,7 +143,7 @@ export const meta = {
   },
   worlds: {
     iso: { title: 'Salt Shore', desc: 'Sea at one end, and wind from it. The front trees keep the salt off the rest.', vitals: { canopy: { lo: 6, hi: 90 }, soil: { lo: 0.15, hi: 1.3 } } },
-    kazan: { title: 'Fire Mountain', desc: 'The ground is remade by lava, patch by patch, and each patch is as old as its last flow.', vitals: { canopy: { lo: 2.5, hi: 85 }, height: { lo: 10, hi: 53 }, kinds: { lo: 3.5, hi: 40 }, forms: { lo: 0.9, hi: 9.8 }, nursery: { lo: 2.5, hi: 56 }, litter: { lo: 0.06, hi: 1.4 }, soil: { lo: 0.24, hi: 2 } } },
+    kazan: { title: 'Fire Mountain', desc: 'The ground is remade by lava, patch by patch, and each patch is as old as its last flow.', vitals: { canopy: { lo: 2.5, hi: 85 }, height: { lo: 10, hi: 53 }, kinds: { lo: 3.5, hi: 40 }, forms: { lo: 0.9, hi: 9.8 }, nursery: { lo: 2.5, hi: 56 }, litter: { lo: 0.06, hi: 1.4 }, soil: { lo: 0.2, hi: 2 } } },
     take: { title: 'Bamboo Valley', desc: 'Bamboo shuts out the light, until a whole grove flowers and dies in one year.', vitals: { canopy: { lo: 3, hi: 90 }, height: { lo: 11, hi: 55 }, kinds: { lo: 4, hi: 40 }, forms: { lo: 0.9, hi: 9.8 }, nursery: { lo: 3, hi: 54 }, soil: { lo: 0.32, hi: 2.2 } } },
   },
 };

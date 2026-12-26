@@ -83,15 +83,21 @@ export function createTrees(brush) {
     // conifers wear a skirt of boughs down the stem, as wide as their own branches reach
     const skirt = (back) => {
       if (!cone || p.dead || p.top < 6 || fall) return;
-      const rich = clamp01(p.all / (p.top * 0.55)), low = 0.34 + 0.3 * (1 - rich), wide = Math.min(half * 0.95, S * p.top * (shape === 'columnar' ? 0.11 : 0.17)) * (0.6 + 0.4 * rich);
+      const tall = y0 - Y[lead], rich = clamp01(p.all / (p.top * 0.55)), low = 0.34 + 0.3 * (1 - rich), wide = Math.min(half * 0.95, tall * (shape === 'columnar' ? 0.11 : 0.17)) * (0.6 + 0.4 * rich);
       const step = 1.75 * (far ? 1.7 : 1), m = Math.max(3, Math.round(p.top * (1 - low) / step));
-      stem.length = 0; for (let j = 0; j >= 0; j = main[j]) stem.push(j);
       for (let k = m; k >= 0; k--) {
-        const u = k / m, y = y0 - S * p.top * (low + (1 - low) * u) , w = wide * (1 - u) ** 0.85 + S * 0.35; let a = stem[0], b = stem[0]; for (const j of stem) { b = j; if (Y[j] <= y) break; a = j; }
+        const u = k / m, y = y0 - tall * (low + (1 - low) * u), w = wide * (1 - u) ** 0.85 + S * 0.35; let a = stem[0], b = stem[0]; for (const j of stem) { b = j; if (Y[j] <= y) break; a = j; }
         const t = a === b ? 0 : clamp01((Y[a] - y) / Math.max(1, Y[a] - Y[b])), x = X[a] + (X[b] - X[a]) * t, h = hash(id * 17 + k);
         for (const d of far ? [0] : [-1, 1]) { const s = Math.max(S * 1.1, w * (0.78 + 0.3 * h)) * (0.9 + 0.2 * hash(id + k * 3 + d)); if (back === (hash(id * 5 + k + d) < 0.5)) tuft(cells[(k * 2 + d + 1 + id) % cells.length], x + d * w * 0.46, y + s * 0.3, d < 0 ? -s : s, s * (form === 'hinoki' ? 1.15 : 0.95), d * 0.12, back); }
       }
     };
+    // the tiers follow the leader as it is drawn, which lags behind the wood while it grows in
+    let lead = 0;
+    if (cone && !p.dead) {
+      for (let i = 1; i < n; i++) if (Y[i] < Y[lead]) lead = i;
+      stem.length = 0; for (let j = lead; j >= 0; j = p.par[j]) stem.unshift(j);
+      if (!far && !fall) { let m = 0; for (const j of stem) if (y0 - Y[j] > (y0 - Y[lead]) * 0.5) { sx[m] = X[j]; sy[m] = Y[j]; sr[m++] = Math.max(0.6 * L.dpr, S * (0.09 + 0.16 * (Y[j] - Y[lead]) / (y0 - Y[lead]))); } if (m > 1) limb(m, 2, bark0, bark1, cap, barkM, S); }
+    }
     skirt(true); crown(true);
     const cut = p.dead ? top * (1 - 0.4 * smooth(20, 100, since) * hash(id * 3)) : 1e9;
     for (let i = 0; i < n; i++) {

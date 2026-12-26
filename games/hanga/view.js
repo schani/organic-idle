@@ -5,7 +5,7 @@ import { STAMPS } from './blocks.js';
 import { skyInks, leafInks, mix, smooth, clamp01 } from './inks.js';
 import { createBrush } from './brush.js';
 import { createTrees, hash } from './trees.js';
-import { createGround, groundY, across, beach } from './ground.js';
+import { createGround, groundY, across, beach, dry, footOf } from './ground.js';
 import { createScenery, viewAt } from './scenery.js';
 
 export { hash };
@@ -19,6 +19,8 @@ const FACING = { home: 120, iso: 18, kazan: 62, take: 118 };
 const MOORED = { home: 126, iso: 40, kazan: 184, take: 116 };
 const near = (n) => { let id = 0; for (let k = 0; k <= n; id++) if (beastRow(id) === 3) k++; return id - 1; };
 const beastRow = (id) => 2 + (hash(id) > 0.5 ? 1 : 0);
+// How much of a beast of the middle bank still shows there: round the bay it crosses the beach.
+const inland = (world, x) => 1 - smooth(0.05, 0.18, beach(world, x, 2));
 const WHITE = [250, 248, 242];
 const PAPER = [0.953, 0.922, 0.856];
 // How dark each bank goes at night, back to front.
@@ -132,17 +134,17 @@ export function createView(canvas) {
   }
 
   function herd(sc, L, r) {
-    const out = [], S = L.U * L.rows[r].s, off = 60 * L.dpr;
+    const out = [], S = L.U * L.rows[r].s, off = 60 * L.dpr, shown = (row, wx) => (row === 3 ? +(r === 3) : r === 2 ? inland(L.world, wx) : r === 3 ? 1 - inland(L.world, wx) : 0);
     for (const d of sc.deer) {
-      if (beastRow(d.id) !== r) continue; const e = d.view, x = across(L, sc.cam, r, e.x); if (x < -off || x > L.W + off) continue;
+      const e = d.view, x = across(L, sc.cam, r, e.x), k = shown(beastRow(d.id), e.x); if (!k || x < -off || x > L.W + off) continue;
       const y = groundY(L, sc.land, r, e.x) + L.H * (0.004 + 0.018 * hash(d.id * 3)); out.push([y, () => {
         const moving = Math.abs(e.v) > 0.12, fawn = d.age < YEAR * 0.6, winter = sc.ph > 0.7 || sc.ph < 0.1, lamp = sc.lampAt(x, y, r) * 0.8;
         const name = moving ? 'deerWalk' : (d.white || (Math.floor(sc.time * 0.23 + hash(d.id) * 9) % 3 === 0 && d.id % 3 === 0 && !fawn && sc.ph > 0.3)) ? 'stag' : Math.floor(sc.time * 0.23 + hash(d.id) * 9) % 3 ? 'deerGraze' : 'deer';
-        if (d.white && sc.inks.night > 0.1) glow(x, y - S * 1.6, S * 6, S * 5, [214, 226, 240], 0.4 * sc.inks.night);
-        beast(name, moving ? Math.floor(e.step * 1.1) : 0, x, y, S * (fawn ? 1.9 : d.white ? 3.4 : 2.9), e.dir < 0, rgba(d.white ? sc.dye([236, 234, 224], r, lamp, 0.85) : sc.dye(winter ? [112, 90, 74] : [162, 96, 54], r, lamp, 0.25)), rgba(sc.dye([246, 236, 214], r, lamp, d.white ? 0.85 : 0.35)), 0, L.rows[r].line);
+        if (d.white && sc.inks.night > 0.1) glow(x, y - S * 1.6, S * 6, S * 5, [214, 226, 240], 0.4 * k * sc.inks.night);
+        beast(name, moving ? Math.floor(e.step * 1.1) : 0, x, y, S * (fawn ? 1.9 : d.white ? 3.4 : 2.9), e.dir < 0, rgba(d.white ? sc.dye([236, 234, 224], r, lamp, 0.85) : sc.dye(winter ? [112, 90, 74] : [162, 96, 54], r, lamp, 0.25), k), rgba(sc.dye([246, 236, 214], r, lamp, d.white ? 0.85 : 0.35)), 0, L.rows[r].line);
       }]);
     }
-    if (r === 2) for (const q of sc.wolves) { const e = q.view, x = across(L, sc.cam, r, e.x); if (x < -off || x > L.W + off) continue; const y = groundY(L, sc.land, r, e.x) + L.H * 0.012; out.push([y, () => beast('wolf', Math.floor(e.step * 0.8), x, y, S * 2.4, e.dir < 0, rgba(sc.dye([92, 92, 98], r, 0, 0.2)), rgba(sc.dye([206, 200, 188], r, 0, 0.4)), 0)]); }
+    for (const q of sc.wolves) { const e = q.view, x = across(L, sc.cam, r, e.x), k = shown(2, e.x); if (!k || x < -off || x > L.W + off) continue; const y = groundY(L, sc.land, r, e.x) + L.H * 0.012; out.push([y, () => beast('wolf', Math.floor(e.step * 0.8), x, y, S * 2.4, e.dir < 0, rgba(sc.dye([92, 92, 98], r, 0, 0.2), k), rgba(sc.dye([206, 200, 188], r, 0, 0.4)), 0)]); }
     return out;
   }
   function nests(sc, L) {
@@ -156,7 +158,7 @@ export function createView(canvas) {
   function lights(sc, L, r) {
     const n = sc.inks.night * (1 - sc.wet), S = L.U * L.rows[r].s; if (n < 0.1) return;
     const flies = smooth(0.27, 0.32, sc.ph) * (1 - smooth(0.44, 0.5, sc.ph)) * n; if (flies > 0.05 && L.world !== 'kazan') for (let i = 0; i < (sc.swarm ?? 34); i++) {
-      const h = hash(i * 17 + r * 400), wx = h * WORLD + 3 * Math.sin(sc.time * 0.11 + i), x = across(L, sc.cam, r, wx); if (x < 0 || x > L.W) continue; const pulse = Math.max(0, Math.sin(sc.time * 1.1 + i * 2.4 + h * 9)) ** 1.6; if (pulse < 0.05) continue;
+      const h = hash(i * 17 + r * 400), wx = h * WORLD + 3 * Math.sin(sc.time * 0.11 + i), x = across(L, sc.cam, r, wx); if (x < 0 || x > L.W || (r < NEAR && beach(L.world, wx, r) > 0.18)) continue; const pulse = Math.max(0, Math.sin(sc.time * 1.1 + i * 2.4 + h * 9)) ** 1.6; if (pulse < 0.05) continue;
       const y = groundY(L, sc.land, r, wx) + L.H * 0.02 - S * (1 + 6 * hash(i * 5 + r)) + S * Math.sin(sc.time * 0.6 + i); glow(x, y, S * 1.5, S * 1.5, [196, 232, 96], 0.8 * pulse * flies); quadXY(x - S * 0.1, y - S * 0.1, x + S * 0.1, y + S * 0.1, 5, rgba([240, 252, 176], pulse * flies), 0, 0, raw(5, 0, 1, 0));
     }
     if (r === NEAR) for (const fx of sc.foxes ?? []) for (let i = 0; i < 5; i++) { const wx = fx + (i - 2) * 3.1 + Math.sin(sc.time * 0.3 + i), x = across(L, sc.cam, r, wx), y = groundY(L, sc.land, r, wx) - S * (0.6 + 0.8 * hash(i)); glow(x, y - S, S * 3, S * 2.6, [120, 190, 255], 0.55); beast('flame', 0, x, y, S * (1.7 + 0.3 * Math.sin(sc.time * 6 + i)), i & 1, rgba([58, 110, 196], 0.9), rgba([140, 196, 236]), rgba([240, 250, 255], 1), 0, 1, 1); }
@@ -191,7 +193,7 @@ export function createView(canvas) {
     for (let i = drift.length - 1; i >= 0; i--) {
       const q = drift[i]; q.a += dt; const S = L.U * L.rows[q.r].s, x = across(L, sc.cam, q.r, q.x);
       if (q.a > q.life || x < -60 || x > L.W + 60) { drift[i] = drift[drift.length - 1]; drift.pop(); continue; }
-      const floor = groundY(L, sc.land, q.r, q.x) + 6 * d;
+      const floor = (q.r < NEAR && beach(L.world, q.x, q.r) > 0.18 ? footOf(L, q.r) : groundY(L, sc.land, q.r, q.x)) + 6 * d;
       if (q.k === 'puff') { q.y += q.vy * d * dt; q.x += (sc.wind * 5 + 0.4) * dt; q.s += dt * S * 0.5; beast('puff', q.life * 10 | 0, x, q.y, q.s, 0, rgba([96, 92, 96], 0.42 * (1 - q.a / q.life)), rgba([150, 146, 146], 0.5), 0, 0); continue; }
       if (q.k === 'ember') { q.y += q.vy * 1.6 * d * dt; q.x += (sc.wind * 6 + Math.sin(q.a * 4 + q.rot)) * dt; beast('ember', 0, x, q.y, S * 0.24, 0, rgba([250, 150, 60], 1 - q.a / q.life), 0, rgba([255, 226, 140], 1), 0, 1, 1); continue; }
       if (q.y < floor) { q.y += (q.vy + 9 * Math.sin(q.a * 2.6 + q.rot)) * d * dt; q.x += (sc.wind * 7 + 1.1 * Math.sin(q.a * 1.9 + q.rot)) * dt; q.rot += dt * (1.4 + sc.wind * 2); }
@@ -308,14 +310,14 @@ export function createView(canvas) {
 
   function worldX(px, row = NEAR) { const x = px * view.dpr - view.pic[0]; return (((view.cam + (x - view.pic[2] * 0.5) / (view.U * ROWS[row].s)) % WORLD) + WORLD) % WORLD; }
   function project(p) { const T = view.scene?.trees.find((q) => q.p === p || q.p.id === p.id); if (!T) return null; const top = T.topY ?? T.y - 40 * view.dpr; return { x: (T.x + view.pic[0]) / view.dpr, y: (T.y + view.pic[1]) / view.dpr, top: (top + view.pic[1]) / view.dpr }; }
-  const rowFor = (type, it) => (type === 'deer' ? beastRow(it.id) : type === 'wolf' ? 2 : NEAR);
+  const rowFor = (type, it) => ((type === 'deer' && beastRow(it.id) === 2) || type === 'wolf' ? (inland(view.L.world, it.view?.x ?? it.x) > 0.5 ? 2 : NEAR) : NEAR);
   function spot({ type, it }) {
     const sc = view.scene, L = view.L, r = rowFor(type, it), x = it.view?.x ?? it.x, px = (across(L, sc.cam, r, x) + view.pic[0]) / view.dpr, y = (groundY(L, sc.land, r, x) + view.pic[1]) / view.dpr;
     return { x: px, y, top: y - 70 };
   }
   function region(cx, cy) {
     const L = view.L, y = cy * view.dpr - view.pic[1];
-    return y < L.hz ? 'sky' : y < groundY(L, view.scene.land, 1, worldX(cx, 1)) && L.D.land < 0.9 ? 'water' : 'ground';
+    return y < L.hz ? 'sky' : L.D.land < 0.9 && !dry(L, view.scene.land, view.cam, cx * view.dpr - view.pic[0], y) ? 'water' : 'ground';
   }
   function pick(cx, cy) {
     const sc = view.scene, L = view.L; if (!sc) return null;
