@@ -28,6 +28,7 @@ export function meadow(flaw = null) {
       tick() {
         s.t++;
         if (flaw === 'frozen') return;
+        if (flaw === 'slowing') for (let i = 3 * s.t; i > 0; i--) s.toil = Math.sqrt(i + (s.toil ?? 0));
         if (flaw === 'clock') {
           const p = s.t / 600;
           s.grass = 40 + 20 * Math.sin(p); s.hares = 20 + 8 * Math.cos(p); s.foxes = 5 + 2 * Math.sin(p + 1); s.rain = 1 + 0.4 * Math.cos(p + 2);

@@ -55,6 +55,8 @@ function simulate({ meta: home, createSim, loadSim, bots = {} }, job) {
   const snaps = { early: [], late: [] };
   const snapAt = new Map([5, 6, 7, 8, 9, 10, 15, 16, 17, 18, 19, 20].map((q) => [Math.round((ticks * q) / 20), q <= 10 ? 'early' : 'late']));
 
+  const marks = new Map([1, 2, 3, 4].map((q) => [Math.round((ticks * q) / 4), 0]));
+
   for (let t = 1; t <= ticks; t++) {
     sim.tick();
     if (t % botEvery === 0) policy(sim, rng, t / tps);
@@ -69,15 +71,17 @@ function simulate({ meta: home, createSim, loadSim, bots = {} }, job) {
       }
       collection.push(sim.progress().collection);
     }
+    if (marks.has(t)) marks.set(t, cpu());
     if (t === ticks >> 1) size0 = sim.save().length;
     if (job.kind === 'run' && snapAt.has(t)) snaps[snapAt.get(t)].push(sim.save());
   }
-  const tickMs = (cpu() - t0) / ticks;
+  const tickMs = (cpu() - t0) / ticks, [q1, q2, q3, q4] = marks.values();
   const p = sim.progress();
   const record = analyse({ meta, series, events, every, warm, ticks, shockAt });
   return {
     job, ...record,
-    tickMs, slowdown: job.kind === 'run' ? slowdown(loadSim, snaps, tickMs) : 1, size: [size0, sim.save().length],
+    // Real growth shows both in the live world and in reloaded ones.
+    tickMs, slowdown: job.kind === 'run' ? Math.min((q4 - q3) / (q2 - q1), slowdown(loadSim, snaps, tickMs)) : 1, size: [size0, sim.save().length],
     progress: { score: p.score, unlocks: unlockAt, collection: thin(collection, 60) },
     charts: Object.fromEntries(vitals.map((v) => [v, thin(series[v], 240)])),
   };

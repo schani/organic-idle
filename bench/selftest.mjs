@@ -10,6 +10,7 @@ const expect = {
   frozen: ['never flat'],
   clock: ['not a loop'],
   clamped: ['balance is real'],
+  slowing: ['steady cost'],
 };
 let ok = true;
 for (const [name, mustFail] of Object.entries(expect)) {
