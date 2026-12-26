@@ -4,7 +4,7 @@ A sand sea on a torus (256², one cell = 8 m), the water under it, and towns bet
 
 ## What pushes against what
 - Wind heaps sand ↔ avalanches, creep and a wandering wind pull it down. Tall crests also lose sand to the air (`lift`, `far` in sand.js); without that one dune eats the rest.
-- Roots pin sand and still the ground beside them ↔ thirst, goats, burial, and flying sand, which cuts down whatever stands alone. Locusts come when there is most to eat.
+- Roots pin sand and still the ground beside them ↔ thirst, goats, burial, and flying sand, which cuts down whatever stands alone. Locusts come when there is most to eat. Herds grow with the leaf and starve without it (`leaf` in worlds.js is the cover they are used to), and old roots sprout when the country is bare, so green has a ceiling and a floor.
 - Towns drink wells down ↔ water seeps back towards rest level `Z`. A falling well kills palms, then trade, then the town.
 - Shovels and tamarisk ↔ a dune at the door. Over `C.bury` the town is lost, floor and all, and its houses reappear in the same places when the dune has passed.
 - People breed and found towns ↔ fever, which travels with the caravans, so it finds the busiest years.
@@ -12,7 +12,7 @@ A sand sea on a torus (256², one cell = 8 m), the water under it, and towns bet
 - Sand covers ruins and keeps them ↔ open air wears them away.
 
 ## Deserts (worlds.js)
-- **Sand Sea** (home): long seasons of one, two or three winds, so waves, ridges and half-made stars. **Black Plain** (`reg`): one wind, thin sand on rock, barchans that walk through towns. **Swords** (`seif`): two winds, blades with lanes between. **Star Basin** (`stars`): three winds; dunes stand, lakes rise and fall by `tide`, drown towns and give them back.
+- **Sand Sea** (home): seasons of one, two or three winds, so waves, ridges and half-made stars. **Black Plain** (`reg`): one wind, thin sand on rock, barchans that walk through towns. **Swords** (`seif`): two winds, blades with lanes between. **Star Basin** (`stars`): three winds; dunes stand, lakes rise and fall by `tide`, drown towns and give them back. Dunes rarely bury a town here, so watered ground salts up (`salt`) and ends towns instead.
 - The last charter opens `act('travel', { world, relic | custom })`, which costs `FARE`. A custom spreads from the new town; a made relic sets its trade; a keepsake brings its people back to a lost town. The desert left behind is parked coarsely and played 1800 ticks forward on return.
 
 ## Hands
@@ -21,10 +21,11 @@ A sand sea on a torus (256², one cell = 8 m), the water under it, and towns bet
 - `Space` `1` `2` `3` pace, `A` annals, `C` cabinet, `R` reckoning, `W` water table, `V` wandering eye, `M` mute, `H` hide.
 
 ## Tuning
+- `standing` is the harmonic mean age of the towns: low when they are lost too fast, high when nothing is ever lost.
 - `P.flux` sets the pace of everything human: towns live 100–400 years. Double it and nobody stays.
 - `lee`/`reach` shape horns; `keen`, `sat` set the smallest dune. `far` spreads what big crests lose: lower it and dunes coarsen for days.
-- Seasons (`era`) are dealt from a shuffled hand. Longer ones make everything drift.
-- Roots only shift the balance; the other six forces break it. Green swings fivefold with the wells.
+- Seasons (`era`) are dealt from a shuffled hand, and every desert begins part-way through it. Longer ones make everything drift.
+- Roots and the wandering wind only shift the balance; the other five forces break it. Green swings fivefold with the wells.
 - Own expeditions pay 25 + 0.6/year lost, at most 225; finds by passers-by 6. That and the asks make the player matter.
 
 ## View

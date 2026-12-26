@@ -23,7 +23,7 @@ export const meta = {
     people: { lo: 700, hi: 6500, desc: 'people living in towns' },
     prices: { lo: 1.5, hi: 3.7, desc: 'what goods cost against their worth, where they are not made' },
     roads: { lo: 5, hi: 60, desc: 'caravans on the road' },
-    fates: { lo: 0.5, hi: 72, desc: 'towns lost, founded or found again in a hundred years' },
+    standing: { lo: 10, hi: 400, desc: 'how many years a town lasts, judged by the ages of those standing, the young counting most' },
   },
   forces: {
     wander: 'the wind changes quarter, so dunes break and re-form instead of lining up',
@@ -38,12 +38,12 @@ export const meta = {
   worlds: Object.fromEntries(['reg', 'seif', 'stars'].map((k) => [k, { title: WORLDS[k].title, desc: WORLDS[k].desc, vitals: BANDS()[k] }])),
 };
 function BANDS() {
-  const all = { people: 'people living in towns', green: 'share of the ground under leaf, percent', relief: 'spread of dune height, metres', bare: 'share of the ground swept to rock', roads: 'caravans on the road', prices: 'what goods cost against their worth, where they are not made', fates: 'towns lost, founded or found again in a hundred years' };
+  const all = { people: 'people living in towns', green: 'share of the ground under leaf, percent', relief: 'spread of dune height, metres', bare: 'share of the ground swept to rock', roads: 'caravans on the road', prices: 'what goods cost against their worth, where they are not made', standing: 'how many years a town has stood, on average, counting no further back than three hundred' };
   const of = (o) => Object.fromEntries(Object.entries(o).map(([k, [lo, hi]]) => [k, { lo, hi, desc: all[k] }]));
   return {
     reg: of({ relief: [6, 9.5], bare: [0.68, 0.88], green: [0.1, 3], people: [500, 4500], roads: [3, 55], prices: [1.3, 3.8] }),
-    seif: of({ relief: [9.5, 14.5], bare: [0.3, 0.66], green: [0.1, 3.5], people: [700, 6500], roads: [5, 70], prices: [1.1, 3.7], fates: [0, 60] }),
-    stars: of({ relief: [18, 25], bare: [0.68, 0.87], green: [0.7, 24], people: [150, 6000], roads: [1.5, 60], prices: [1.3, 3.8], fates: [0, 60] }),
+    seif: of({ relief: [9.5, 14.5], bare: [0.3, 0.66], green: [0.1, 3.5], people: [700, 7500], roads: [5, 70], prices: [1.1, 3.7], standing: [15, 500] }),
+    stars: of({ relief: [18, 25], bare: [0.6, 0.87], green: [0.7, 24], people: [150, 6000], roads: [1.5, 60], prices: [0.9, 3.5], standing: [8, 450] }),
   };
 }
 
@@ -94,7 +94,7 @@ function begin(world, seed, ablate, t = 0) {
     wind: { base: rng.range(0, 6.283), split: 1, want: 1, spell: 0, side: 0, era: 0, turn: 0 }, push: { x: 0, y: 0 }, storm: 0, gale: 2.1, slant: 0, turned: null, rain: 1,
     nextId: 1, towns: [], ruins: [], caravans: [], roads: {}, cairns: [], walls: [], wells: [], inns: [], qanats: [], bands: [], crews: [], swarm: null, ask: null, askNext: 0, log: [],
     silver: 24, score: 0, tolls: 0, found: 0, saved: 0, gain: 0, charters: [], gifts: [], relics: [], parked: {},
-    leaf: 0, tide: 0, moon: rng.next() * 6.28, saidRoad: -9999, saidRain: 0, lastToll: null, fates: 6, turns: 0,
+    leaf: 0, tide: 0, moon: rng.next() * 6.28, saidRoad: -9999, saidRain: 0, lastToll: null,
     leaves: [0, 0], scan: { n: 0, sum: 0, sq: 0, bare: 0 }, vitals: null, fresh: true,
   };
   for (const k in SAVED) s[k] = new SAVED[k][0](SAVED[k][1]);
@@ -166,7 +166,7 @@ function run(s, from) {
     events.push({ type, text, x: x / N, y: y / N, t: s.t, ...more });
     s.log.push({ year: year(), type, text, x: x / N, y: y / N }); if (s.log.length > 160) s.log.splice(0, 40);
   };
-  const sand = makeSand(s, off, W.sand), land = makeLand(s, rng, off, W.lakes), folk = makePeople(s, rng, off, land, say), asks = makeAsks(s, rng, folk, say); folk.asks = asks;
+  const sand = makeSand(s, off, W.sand), land = makeLand(s, rng, off, W.lakes, W.leaf), folk = makePeople(s, rng, off, land, say), asks = makeAsks(s, rng, folk, say); folk.asks = asks;
   masonry(); ways();
   for (let i = 0; i < F * F; i++) land.pinDown(i);
 
@@ -186,9 +186,10 @@ function run(s, from) {
   function blow() { // once per sweep: which way, how hard
     const w = s.wind;
     if (--w.era <= 0) {
-      if (!w.moods?.length) w.moods = W.winds.slice();
+      const first = !w.kind; if (!w.moods?.length) w.moods = W.winds.slice();
+      if (first) for (let k = rng.int(w.moods.length); k > 0; k--) w.moods.splice(rng.int(w.moods.length), 1); // every desert begins at its own point of the round
       const fit = w.moods.filter((k) => k !== w.kind), next = rng.pick(fit.length ? fit : w.moods); w.moods.splice(w.moods.indexOf(next), 1);
-      const fresh = next !== w.kind; w.kind = next; w.era = W.era[0] + rng.int(W.era[1]);
+      const fresh = next !== w.kind; w.kind = next; w.era = Math.ceil((W.era[0] + rng.int(W.era[1])) * (first ? rng.range(0.15, 1) : 1));
       w.want = next === 'steady' ? rng.range(0.35, 0.75) : rng.range(1.7, 2.25); w.turn = rng.gauss() * W.turn; w.side = 0;
       if (fresh && W.winds.length > 1) say('season', SEASON[next](windName(w.base, s.world)), N / 2, N / 2);
     }
@@ -229,7 +230,6 @@ function run(s, from) {
     s.inns = s.inns.filter((i) => { if (i.sand > 1.6) { say('buried', 'A caravanserai goes under the sand.', i.x, i.y); return false; } if (i.age > 80 && i.traffic > 5 && folk.site(i.x, i.y) > 0) { folk.found(i.x, i.y, 50, 'the road'); return false; } return i.age < 400; });
     s.leaf *= 0.97;
     s.gain += (s.score - (s.lastScore ?? s.score) - s.gain) * 0.12; s.lastScore = s.score;
-    s.fates += (s.turns * 100 - s.fates) * 0.027; s.turns = 0;
     if (!s.swarm && rng.chance(Math.min(0.025, 0.02 * Math.pow((s.vitals?.green ?? 0) / 4, 4)))) hatch();
     ways(); asks.yearly();
   }
@@ -291,9 +291,9 @@ function run(s, from) {
     for (const t of s.towns) { const i = folk.square(t.x, t.y); wells += Z[i] - T[i]; for (let g = 0; g < 4; g++) if (g !== t.make) dear += price(t, g) / WORTH[g] / 3; }
     const now = {
       relief: Math.sqrt(Math.max(0, c.sq / c.n - m * m)) * 8, bare: c.bare / c.n, green: (100 * s.leaves[1]) / (F * F),
-      wells: (wells / n) * 8, people: s.towns.reduce((a, t) => a + t.pop, 0), prices: s.towns.length ? dear / n : 1, roads: s.caravans.length, fates: s.fates,
+      wells: (wells / n) * 8, people: s.towns.reduce((a, t) => a + t.pop, 0), prices: s.towns.length ? dear / n : 1, roads: s.caravans.length, standing: s.towns.length ? n / s.towns.reduce((a, t) => a + 1 / ((s.t - t.born) / YEAR + 20), 0) - 20 : 0,
     };
-    if (u) { for (const k of ['relief', 'bare', 'green', 'people', 'fates']) u[k] = now[k]; for (const k of ['prices', 'roads', 'wells']) u[k] += (now[k] - u[k]) * 0.09; }
+    if (u) { for (const k of ['relief', 'bare', 'green', 'people', 'standing']) u[k] = now[k]; for (const k of ['prices', 'roads', 'wells']) u[k] += (now[k] - u[k]) * 0.09; }
     else s.vitals = now;
     s.scan = { n: 0, sum: 0, sq: 0, bare: 0 };
   }
@@ -325,7 +325,7 @@ function run(s, from) {
     s.storm = 0;
     for (let i = 0; i < F * F; i++) s.seen[i] = H[((i / F | 0) * 2) * N + (i % F) * 2];
     for (let r = 0; r < G; r++) land.footing(r);
-    for (let k = 0; k < 7; k++) { const p = folk.seek(rng.next() * N, rng.next() * N, 70); if (p) folk.found(p.x, p.y, 90 + rng.int(160), ''); }
+    for (let k = 0; k < 7; k++) { const p = folk.seek(rng.next() * N, rng.next() * N, 70); if (p) folk.found(p.x, p.y, 90 + rng.int(160), '').born -= Math.round(Math.min(360, -160 * Math.log(1 - rng.next()))) * YEAR; }
     for (let k = 0; k < HISTORY[1]; k++) tick();
     Object.assign(s, keep, { storm: 0, ask: null, askNext: s.t, lastScore: keep.score, gain: from ? keep.gain : 6 }); events = []; asks.yearly();
   }

@@ -18,7 +18,7 @@ const BEAMS = [
   { k: 'wells', a: 'Towns drink', b: 'Water seeps back', now: (v) => `Wells stand ${Math.max(0, v).toFixed(0)} m below their rest` },
   { k: 'people', a: 'Water, dates and shovels', b: 'Sand at the door', now: (v, s) => `${num(v)} people in ${s.towns.length} towns` },
   { k: 'prices', a: 'Want makes things dear', b: 'Caravans make them cheap', now: (v, s) => `Goods from away cost ${v.toFixed(1)} times their worth. ${s.caravans.length} caravans out` },
-  { k: 'fates', a: 'Sand and thirst take towns', b: 'People come back, and build', now: (v) => `${v.toFixed(0)} towns lost, founded or found again in a hundred years` },
+  { k: 'standing', a: 'Water and baskets keep a town', b: 'Sand and thirst take it', now: (v) => `A town here lasts about ${v.toFixed(0)} years` },
 ];
 
 function torn(w, h, seed) { // an uneven paper edge
@@ -127,10 +127,12 @@ export function makeUI(h, view) {
   }
   const memory = []; let mem = -1e9;
 
-  const road = makeRoad(h, () => open(null)), letter = makeLetter(h, view, paper, { arm, armed: () => armed, tell, select: (q) => select(q) }); root.insertBefore(letter.box, sheet);
+  const road = makeRoad(h, leave), letter = makeLetter(h, view, paper, { arm, armed: () => armed, tell, select: (q) => select(q) }); root.insertBefore(letter.box, sheet);
+  const pale = () => { fade.width = 1; fade.style.background = '#d6b286'; fade.style.opacity = 1; };
+  function leave(go) { open(null); fade.style.transition = 'opacity .7s ease-in'; pale(); setTimeout(() => { if (!go()) fade.style.opacity = 0; }, 800); } // the new desert's history is played under the pale
   function arrived() { // another desert
     const s = S(); world = s.world; first = false; select(null); past.clear(); income.length = memory.length = trail.length = 0; mem = -1e9; for (const e of names.values()) e.remove(); names.clear(); while (lines.length) lines.shift().remove();
-    const w = WORLDS[world], e = el('div', { id: 'arrival' }); e.innerHTML = `<div><h1>${w.title}</h1><p>${w.desc}</p></div>`; root.append(e); fade.style.transition = 'none'; fade.style.background = '#d6b286'; fade.style.opacity = 1; requestAnimationFrame(() => requestAnimationFrame(() => { fade.style.transition = 'opacity 3.5s ease-in-out'; fade.style.opacity = 0; e.classList.add('on'); })); setTimeout(() => { e.classList.remove('on'); setTimeout(() => e.remove(), 1600); }, 7000);
+    const w = WORLDS[world], e = el('div', { id: 'arrival' }); e.innerHTML = `<div><h1>${w.title}</h1><p>${w.desc}</p></div>`; root.append(e); fade.style.transition = 'none'; pale(); requestAnimationFrame(() => requestAnimationFrame(() => { fade.style.transition = 'opacity 3.5s ease-in-out'; fade.style.opacity = 0; e.classList.add('on'); })); setTimeout(() => { e.classList.remove('on'); setTimeout(() => e.remove(), 1600); }, 7000);
   }
   let world = null, first = true;
 

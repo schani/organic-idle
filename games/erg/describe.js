@@ -23,13 +23,14 @@ export function describe(sim, sel, past) {
 const SAY = {
   town(t, s, sim) {
     const g = square(t.x, t.y), deep = t.floor - s.T[g], drawn = s.Z[g] - s.T[g], grow = 0.11 * (t.ease - 0.55) - Math.max(0, t.load - 0.3) * 0.35;
-    const short = t.sat.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0])[0], why = t.ill > 0 ? 'fever' : t.load > 0.45 ? 'the sand is at the doors' : t.water < 0.75 ? 'the well is failing' : short[0] < 0.6 ? `there is little ${GOODS[short[1]]}` : 'hard years';
+    const short = t.sat.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0])[0], why = t.ill > 0 ? 'fever' : t.load > 0.45 ? 'the sand is at the doors' : t.water < 0.75 ? 'the well is failing' : t.salt > 0.7 ? 'the gardens are white with salt' : short[0] < 0.6 ? `there is little ${GOODS[short[1]]}` : 'hard years';
     return {
       title: t.name, sub: `${cap(CRAFT[t.make])}, since ${yr(t.born)}${t.ill > 0 ? '. Fever is in the town' : ''}`,
       lines: [
         ['People', `${num(t.pop)}, ${grow > 0.003 ? 'and growing' : grow < -0.003 ? `fewer each year: ${why}` : 'holding'}`],
         ['Water', `${m(Math.max(0, deep))} down in a well of ${m(t.well)}. ${drawn > 0.5 ? `They have drunk it ${m(drawn)} lower` : 'It fills as fast as they drink'}`],
         ['Sand', t.load > 0.06 ? `${m(t.load)} against the walls. ${t.load > 1.2 ? 'The baskets are losing' : 'Baskets carry it off'}` : 'Swept clean, for now'],
+        ...(t.salt > 0.35 ? [['Salt', `${t.salt > 0.7 ? 'White on the gardens. Little will grow' : 'Rising in the watered ground'}. Rain would wash it out`]] : []),
         ...(t.kin ? [['Kin', `Came by the Long Road from ${from(s, t.kin.from)}${t.kin.what ? `, with a ${t.kin.what}` : ''}${t.vow ? '. They always come back' : t.art ? '. Nobody makes it better' : ''}`]] : []),
         ...(t.customs.length ? [['Ways', t.customs.map((k) => CUSTOMS[k].note).join(' ')]] : []),
         ...(t.graves > 20 ? [['Dead', `${num(t.graves)} by fever, on the slope outside`]] : []),
@@ -48,7 +49,7 @@ const SAY = {
   },
   ruin(r, s, sim) {
     const years = ago(s, r.lost), camp = r.kind === 'camp', gone = Math.round((r.whole * 260) / (r.relics.length ? 1 : 2.5));
-    return { title: camp ? cap(r.name) : r.name, sub: camp ? `Lost in a storm, ${years} years ago` : `${{ thirst: 'Its wells failed', water: 'The lake took it', moved: 'Its people moved house' }[r.why] ?? 'Lost to the sand'} ${years} years ago`, lines: [[r.wade > 0.1 ? 'Water' : 'Sand', r.hidden ? `${m(Math.max(0, r.wade > 0.35 ? r.wade : r.load))} deep. It keeps what it covers` : 'None. The open air is wearing it away'], ['Holds', r.relics.length ? `${many(r.relics.length, 'thing')} nobody came back for` : 'nothing more'], ...(r.hidden ? [] : [['Left', `perhaps ${gone} years, unless sand covers it again`]])], r: camp ? 1.2 : 3.2, dig: r.relics.length > 0 };
+    return { title: camp ? cap(r.name) : r.name, sub: camp ? `Lost in a storm, ${years} years ago` : `${{ thirst: 'Its wells failed', water: 'The lake took it', salt: 'Its gardens turned to salt', moved: 'Its people moved house' }[r.why] ?? 'Lost to the sand'} ${years} years ago`, lines: [[r.wade > 0.1 ? 'Water' : 'Sand', r.hidden ? `${m(Math.max(0, r.wade > 0.35 ? r.wade : r.load))} deep. It keeps what it covers` : 'None. The open air is wearing it away'], ['Holds', r.relics.length ? `${many(r.relics.length, 'thing')} nobody came back for` : 'nothing more'], ...(r.hidden ? [] : [['Left', `perhaps ${gone} years, unless sand covers it again`]])], r: camp ? 1.2 : 3.2, dig: r.relics.length > 0 };
   },
   band: (b) => ({ title: 'Herders', sub: `${num(b.herd)} goats, in the ${b.moving ? 'saddle' : 'camp'}`, lines: [['Now', b.moving ? 'following the green' : 'the goats are eating what holds the sand'], ['Herd', b.herd > 60 ? 'fat; it may split' : b.herd < 20 ? 'thin. They may leave' : 'steady']], r: 4, follow: true }),
   cairn: (c, s) => ({ title: 'Cairn', sub: `Raised ${ago(s, s.t - c.age * YEAR)} years ago`, lines: [['Now', c.up ? 'It stands clear. Caravans bend towards it' : 'Under the sand. Nobody sees it']], r: 0.8 }),

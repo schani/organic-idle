@@ -59,22 +59,22 @@ export function makeView(canvas, h) {
     // the sun lingers near the horizon and never climbs overhead
     const e = Math.sin(a) > 0 ? Math.asin(Math.sin(a) * 0.57) : Math.asin(Math.sin(a) * 0.86) * 0.8, az = 0.5 + (d - 0.25) * 2 * Math.PI * 0.86, s = V(Math.cos(e) * Math.cos(az), Math.sin(e), Math.cos(e) * Math.sin(az));
     light.hour = d; light.elev = e; U.uSun.value.copy(s);
-    const dust = look.dust + 2.2 * storm, noon = smooth(0.2, 0.55, e), sc = sunColour(Math.max(e, -0.03), dust), white = (sc[0] + sc[1] + sc[2]) / 3; sc.forEach((v, i) => { sc[i] = mix(v, white, 0.5 * noon); }); const dim = smooth(-0.04, 0.03, e) * (1 - 0.93 * storm);
+    const dust = look.dust + 2.2 * storm, noon = smooth(0.2, 0.55, e), sc = sunColour(Math.max(e, -0.03), dust), white = (sc[0] + sc[1] + sc[2]) / 3; sc.forEach((v, i) => { sc[i] = mix(v, white, 0.5 * noon); }); const dim = smooth(-0.04, 0.03, e) * (1 - 0.72 * storm);
     U.uSunCol.value.set(sc[0], sc[1], sc[2]).multiplyScalar(20 * dim);
     const me = 0.62 + 0.25 * Math.sin(a * 0.5), ma = az + Math.PI * 0.8; U.uMoonDir.value.set(Math.cos(me) * Math.cos(ma), Math.sin(me) * smooth(0.12, -0.2, e) - 0.3 * smooth(-0.1, 0.2, e), Math.cos(me) * Math.sin(ma)).normalize();
-    const night = light.night = smooth(-0.06, -0.26, e), moon = night * (1 - storm) * 0.62;
+    const night = light.night = smooth(-0.06, -0.26, e), moon = night * (1 - 0.6 * storm) * 0.62;
     const byMoon = moon * 0.95 > (U.uSunCol.value.x + U.uSunCol.value.y) * 0.5;
     if (byMoon) { U.uKey.value.set(0.24, 0.36, 0.60).multiplyScalar(moon * 0.95); U.uKeyDir.value.copy(U.uMoonDir.value); } else { U.uKey.value.copy(U.uSunCol.value); U.uKeyDir.value.copy(s); if (s.y < 0.004) U.uKeyDir.value.y = 0.004; }
-    U.uSoft.value = 0.02 + 0.03 * storm; U.uHaze.value = mix(0.0032 - 0.0013 * smooth(0.3, 0.8, e), 0.017, storm);
+    U.uSoft.value = 0.02 + 0.03 * storm; U.uHaze.value = mix(0.0032 - 0.0013 * smooth(0.3, 0.8, e), 0.0095, storm);
     const m = sky.mat.uniforms, ns = [0.0026, 0.0046, 0.0100].map((q, i) => (q * (0.35 + night) * 2.2 + [0.011, 0.012, 0.022][i] * (1 - night)) * smooth(0.05, -0.09, e));
-    m.uDir.value.copy(s); m.uDust.value = dust; m.uNight.value.set(...ns); m.uVeil.value = storm * 0.9;
+    m.uDir.value.copy(s); m.uDust.value = dust; m.uNight.value.set(...ns); m.uVeil.value = storm * 0.75;
     const sun = [s.x, s.y, s.z]; let up = [0, 0, 0], ring = [0, 0, 0];
     const dirs = [[0, 1, 0], [0.7, 0.71, 0], [-0.7, 0.71, 0], [0, 0.71, 0.7], [0, 0.71, -0.7]];
     for (const q of dirs) { const c = skyColour(q, sun, dust); for (let i = 0; i < 3; i++) up[i] += (c[i] * 52) / dirs.length + ns[i] / dirs.length; }
     for (let i = 0; i < 3; i++) ring[i] = up[i];
     U.uSkyUp.value.set(...up).multiplyScalar(1.9 - 0.75 * smooth(0.25, 0.8, e));
     const day = Math.max(0, Math.sin(Math.max(e, 0))); m.uVeilCol.value.set(0.9, 0.5, 0.22).multiplyScalar(0.05 + 2.2 * day);
-    const u = sky.dome.uniforms; u.uDisc.value.set(sc[0], sc[1], sc[2]).multiplyScalar(900 * (1 - storm)); u.uStars.value = 2.4 * smooth(-0.05, -0.2, e) * (1 - storm); u.uTurn.value = d * 6.283; u.uMoonLit.value = smooth(-0.02, -0.15, e) * (1 - storm) * 1.5;
+    const u = sky.dome.uniforms; u.uDisc.value.set(sc[0], sc[1], sc[2]).multiplyScalar(900 * (1 - 0.985 * storm)); u.uStars.value = 2.4 * smooth(-0.05, -0.2, e) * (1 - storm); u.uTurn.value = d * 6.283; u.uMoonLit.value = smooth(-0.02, -0.15, e) * (1 - storm) * 1.5;
     // exposure follows the light, as an eye would, but not all the way
     const lum = 0.3 * U.uKey.value.x * Math.max(0.15, U.uKeyDir.value.y) + 0.55 * U.uKey.value.y * Math.max(0.15, U.uKeyDir.value.y) + U.uSkyUp.value.y * 0.9;
     light.exposure = mix(light.exposure, clamp(0.60 / Math.pow(lum + 0.004, 0.74), 0.08, 4) * (1 - 0.42 * night) * (1 + 0.14 * noon), dt > 0 && !light.jump ? 1 - Math.exp(-dt * 1.5) : 1); light.jump = false;

@@ -30,7 +30,7 @@ export function makeLetter(h, view, paper, { arm, armed, tell, select }) {
   };
 }
 
-export function makeRoad(h, done) { // the sheet on which the long caravan is ordered
+export function makeRoad(h, leave) { // the sheet on which the long caravan is ordered
   let to = null, what = null;
   const body = el('div', { className: 'body road' });
   function draw() {
@@ -43,7 +43,7 @@ export function makeRoad(h, done) { // the sheet on which the long caravan is or
       el('div', { className: 'shelf' }, ...things.map((r) => { const b = el('button', { className: pick('relic', r.n) ? 'on' : '', title: `${r.what}, from ${r.at}`, innerHTML: mark(RELIC[r.what], 1.25) }); b.onclick = () => { what = { kind: 'relic', id: r.n }; draw(); }; return b; })),
       el('p', { className: 'lead', textContent: what?.kind === 'relic' ? (() => { const r = s.relics.find((q) => q.n === what.id); return `${r.what[0].toUpperCase() + r.what.slice(1)}, lost at ${r.at} for ${r.years} years. ${r.good >= 0 ? `Its keepers will make ${['salt', 'dates', 'cloth', 'copper'][r.good]} better than anyone.` : 'Its keepers will not give up their town for good.'}`; })() : what ? '' : 'Nothing chosen yet.' }));
     const poor = s.silver < FARE, send = el('button', { className: 'send', disabled: poor || !what, innerHTML: `<b>${poor ? `${num(FARE)} silver to send it` : 'Seal the orders'}</b><span>${poor ? `You have ${num(Math.floor(s.silver))}.` : `${num(FARE)} silver. This desert goes on without you, and you can come back.`}</span>` });
-    send.onclick = () => { if (h.act('travel', { world: to, [what.kind]: what.id })) { what = null; done(); } }; body.append(send);
+    send.onclick = () => { const a = { world: to, [what.kind]: what.id }; what = null; leave(() => h.act('travel', a)); }; body.append(send);
   }
   return { body, draw };
 }

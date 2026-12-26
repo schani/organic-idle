@@ -26,7 +26,7 @@ uniform float uHaze; uniform vec3 uHazeCol; uniform vec3 uCam; uniform vec4 uGal
 vec3 through(vec3 col, vec3 pos) {
   vec3 v = pos - uCam; float l = length(v); vec3 d = v / l;
   float low = exp(-max(0., min(pos.y, uCam.y)) * .035), t = 1. - exp(-pow(l * uHaze, 1.25) * mix(.55, 1., low));
-  if (uGale.w > .01) { vec2 q = mix(uCam.xz, pos.xz, .55), w = uGale.xy; q = vec2(dot(q, w) * .045 - uGale.z * .5, dot(q, vec2(-w.y, w.x)) * .13 + pos.y * .12); t = 1. - pow(1. - t, 1. + uGale.w * 2.2 * (vnoise(q) * .65 + vnoise(q * 2.7 + 5.) * .35 - .42)); }
+  if (uGale.w > .01) { vec2 q = mix(uCam.xz, pos.xz, .55), w = uGale.xy; q = vec2(dot(q, w) * .045 - uGale.z * .5, dot(q, vec2(-w.y, w.x)) * .13 + pos.y * .12); t = 1. - pow(1. - t, max(.25, 1. + uGale.w * 3.4 * (vnoise(q) * .65 + vnoise(q * 2.7 + 5.) * .35 - .40))); }
   vec3 e = vec3(d.x, max(.012, abs(d.y) * .35), d.z); vec3 a = skyAt(normalize(e));
   float s = max(0., dot(d, uSun)); a += uSunCol * (.05 * pow(s, 6.) + .10 * pow(s, 60.)) * uHazeCol;
   a = mix(a, vec3(1., .60, .30) * dot(a, vec3(.3, .5, .2)), uGale.w * .8);

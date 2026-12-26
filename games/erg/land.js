@@ -13,7 +13,7 @@ export const L = {
   climb: 2.4, lee: 0.32, scour: 4, // a thicket stills the sand beside it; a lone seedling is dug out
 };
 
-export function makeLand(s, rng, off, lakes) {
+export function makeLand(s, rng, off, lakes, leaf) {
   const { H, B, T, Z, tam, palm, seen, pin, hold, wear, cost } = s;
 
   function water(r) { // one row a tick: a pass takes about a year
@@ -27,7 +27,8 @@ export function makeLand(s, rng, off, lakes) {
   }
 
   function plants(r) { // one row a tick: a pass takes about two years
-    const o = r * F, y = r * 2; let sum = 0;
+    const o = r * F, y = r * 2, cover = (100 * s.leaves[1]) / (F * F), sow = off.roots ? 1 : 1 + 8 * Math.max(0, 1 - cover); let sum = 0; // old roots wait in the sand: the barer the country, the more of them sprout
+    const graze = Math.min(1.6, Math.max(off.roots ? 1 : 0.5, Math.pow(cover / leaf, 0.3))); // herds grow with the leaf and starve without it; a browsed bush comes again from the root
     for (let x = 0; x < F; x++) {
       const i = o + x, X = x * 2, a = y * N + X, b = a + 1, c = a + N, d = c + 1;
       const h = (H[a] + H[b] + H[c] + H[d]) * 0.25, g = (r >> 1) * G + (x >> 1), deep = h - T[g];
@@ -40,19 +41,19 @@ export function makeLand(s, rng, off, lakes) {
         if (deep < reach) {
           const near = tam[l] + tam[e] + tam[u] + tam[w], fit = Math.min(1, (reach - deep) / 2);
           if (q === 0 && near > 0.6 && rng.next() < 0.035 * near * wet * fit) q = 0.05;
-          q += q * (0.78 * wet * fit * (1 - q - p * 0.6) - 0.05 - 0.32 * open);
+          q += q * (0.78 * wet * fit * (1 - q - p * 0.6) - (0.05 + 0.38 * open) * graze);
         } else q *= 0.8;
         if (deep < L.palmReach) {
           const near = palm[l] + palm[e] + palm[u] + palm[w];
           if (p === 0 && near > 0.6 && rng.next() < 0.015 * near) p = 0.05;
-          p += p * (0.32 * (1 - p) - 0.03 - 0.16 * open);
+          p += p * (0.32 * (1 - p) - (0.03 + 0.19 * open) * graze);
         } else p *= off.burial ? 1 : 0.72;
         if (!off.burial) {
           if (rise > 0.2 + 1.8 * old) q *= 0.55; else if (rise < -0.03) q *= Math.max(0.3, 1 + L.scour * rise);
           if (rise > 0.16) p *= 0.5;
         }
-        if (deep < 3 && q === 0 && rng.next() < (deep < 1.6 ? 0.007 : 0.0012) * wet) q = 0.06; // seed on the wind
-        if (deep < 1.6 && p === 0 && rng.next() < 0.00005 * wet) p = 0.06;
+        if (deep < 3 && q === 0 && rng.next() < (deep < 1.6 ? 0.007 : 0.0012) * wet * sow) q = 0.06; // seed on the wind
+        if (deep < 1.6 && p === 0 && rng.next() < 0.00005 * wet * sow) p = 0.06;
         if (deep < -0.1) { q *= 0.5; p *= 0.5; } // under water
         if (q < 0.02) q = 0;
         if (p < 0.02) p = 0;
