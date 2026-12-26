@@ -30,7 +30,7 @@ export function createView(canvas, h) {
   Object.assign(dice, { format: THREE.RedFormat, type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, wrapR: THREE.RepeatWrapping, needsUpdate: true });
   const uniforms = {
     uNoise: { value: dice },
-    uSun: { value: new THREE.Vector3(0, 0, 1) }, uEye: { value: new THREE.Vector3() }, uTime: { value: 0 }, uNear: { value: 0 }, uFar: { value: 1 }, uHaze: { value: 0 },
+    uSun: { value: new THREE.Vector3(0, 0, 1) }, uEye: { value: new THREE.Vector3() }, uTime: { value: 0 }, uNear: { value: 0 }, uFar: { value: 1 }, uHaze: { value: 0 }, uLitter: { value: new THREE.Vector4() },
     uCellA: { value: cellA }, uCellB: { value: cellB }, uCellC: { value: cellC }, uLin: { value: linT }, uSea: { value: 1 }, uBack: { value: null }, uPixel: { value: new THREE.Vector2(1, 1) },
     uPulse: { value: Array.from({ length: PULSES }, () => new THREE.Vector4()) }, uPulseTint: { value: Array.from({ length: PULSES }, () => new THREE.Vector4()) },
     uShadow: { value: shadow.depthTexture }, uShadowM: { value: new THREE.Matrix4() }, uTexel: { value: 1 / SH },
@@ -67,7 +67,8 @@ export function createView(canvas, h) {
     for (let c = 0, o = 0; c < N; c++, o += 4) {
       const dry = W.dry(c), L = dry ? W.lin[c] : -1;
       if (shown[c] === -2) { shown[c] = L; a[o] = W.B[c]; a[o + 1] = Math.max(0, L); a[o + 2] = W.ice[c]; b[o] = W.T[c]; b[o + 1] = W.W[c]; m[o] = W.cone[c]; }
-      if (dry && L !== shown[c] && L >= 0) { a[o] -= dt * 1.4; if (a[o] <= 0.02) { a[o] = 0; shown[c] = L; a[o + 1] = L; } }
+      if (h.catchup && L >= 0) { shown[c] = L; a[o + 1] = L; a[o] += (W.B[c] - a[o]) * 0.6; }
+      else if (dry && L !== shown[c] && L >= 0) { a[o] -= dt * 1.4; if (a[o] <= 0.02) { a[o] = 0; shown[c] = L; a[o + 1] = L; } }
       else a[o] += (W.B[c] - a[o]) * k;
       if (W.raft) { m[o] += (W.cone[c] - m[o]) * slow; w.turf[o] = m[o]; }
       a[o + 2] += (W.ice[c] - a[o + 2]) * slow; a[o + 3] += (W.wood[c] - a[o + 3]) * slow;
@@ -75,6 +76,11 @@ export function createView(canvas, h) {
       b[o + 2] += ((W.fire[c] ? 1 : 0) - b[o + 2]) * k; b[o + 3] += (Math.max(0, W.rot[c]) - b[o + 3]) * k;
     }
     cellA.needsUpdate = cellB.needsUpdate = cellC.needsUpdate = true;
+  }
+  function stain(s, v, k) { // the colour of the commonest dark flower, on the ice
+    v.w += (s.litter - v.w) * k; if (s.litter < 0.01) return;
+    let d = null; for (const l of s.L) if (l && l.n * (0.55 - l.a) > (d ? d.n * (0.55 - d.a) : 0)) d = l;
+    if (d) { const [x, y, z] = petalColours(d).body, q = v.x + v.y + v.z ? k * 0.3 : 1; v.set(v.x + (x - v.x) * q, v.y + (y - v.y) * q, v.z + (z - v.z) * q, v.w); }
   }
   function paint(d, i, l) {
     const c = petalColours(l), f = l.f, put = (row, v) => d.set(v, (row * SLOTS + i) * 4);
@@ -153,6 +159,7 @@ export function createView(canvas, h) {
     uniforms.uTime.value = time; post.u.uTime.value = time;
     uniforms.uSea.value += (w.ground.seaRadius() - uniforms.uSea.value) * Math.min(1, dt * 2);
     uniforms.uHaze.value += (s.haze * 2 - uniforms.uHaze.value) * Math.min(1, dt);
+    stain(s, uniforms.uLitter.value, Math.min(1, dt));
     sync(dt);
     moveCamera(dt);
     w.ground.seaR.value = uniforms.uSea.value;

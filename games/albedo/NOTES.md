@@ -3,10 +3,10 @@
 A planet whose flowers set its weather. Dark petals soak up the sun and warm the ground, pale ones cool it; each only thrives where its own colour keeps it comfortable.
 
 ## What pushes against what
-- **Ice** reflects, so cold makes ice makes cold. Bare blue ice in the dry belts is darker, which stops the runaway short of a snowball.
+- **Ice** reflects, so cold makes ice makes cold. What stops it is petals: a long cold selects dark kinds, and past a third of the globe their `litter` stains the ice.
 - **Carbon** warms. Warm rain on bare rock removes it, volcanoes return it, so cold worlds slowly thaw and hot ones cool.
 - **Petal colour** spreads where it suits: a warm age selects pale flowers, which end it. A cold one selects dark. Without it the star's swings freeze and scorch the globe.
-- **Blight** knows a hue, not a kind: the more of the ground is one colour, the likelier and wider the outbreak. Survivors are immune for a while.
+- **Blight** knows a hue, not a kind: the more of the ground is one colour, the likelier and wider the outbreak. Survivors are immune for a while. Bees pass over the common hue too (`RARE`), so an odd one spreads.
 - **Grazers and krill** boom after their food and starve after it.
 - **Plankton and forests** make cloud; cloud shades the sea that fed the plankton. Forests burn when dry.
 - **Ice sheets** lower the sea, open land bridges, and press on volcanoes. Meltwater leaves fresh soil.
@@ -23,9 +23,9 @@ Drag to turn, wheel or pinch to zoom, double-click to approach. Tap anything for
 Twig, top right: what cools and what warms, sized by watts; point at a charm for its number. Ribbon, below: north to south against time, four hours wide.
 
 ## Tuning
-- `sim.js` updates a quarter of the 2562 cells a tick and does global things once a second (`second()`). A year is 180 s. `WORLDS` holds what differs between worlds.
+- `sweep()` in `sim.js` updates a quarter of the 2562 cells a tick and does global things once a second (`second()`). A year is 180 s. `WORLDS` holds what differs between worlds.
 - Weathering against outgassing sets the mean temperature, the star's amplitudes (`sway`) the swing, `KW` how much a petal's colour matters to it.
-- Stronger land-ice albedo or narrower heat transport gives a snowball it needs hours to leave. The ring's shadow does too, above about .15.
+- Without `litter`, or with stronger land-ice albedo, a cold line-up of the star's beats gives a snowball it needs hours to leave. Test with `phase` set so that they meet. The ring's shadow does too, above about .15.
 - Pollen income follows bloom, so prices are in minutes of a flowering world. Repeating a tool raises its price; it relaxes with time.
 - New kinds arise faster when few are left (`settle()`); without that their number wanders for hours.
 

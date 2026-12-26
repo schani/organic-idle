@@ -144,7 +144,7 @@ void main(){ vec4 A = mixA(); vB = mixB(); vec3 up = normalize(position); float 
 #endif
 }`;
 const ICE_FS = /* glsl */ ` precision highp float; precision highp int;
-in vec3 vPos, vN; in float vI, vH, vLand; in vec4 vB; out vec4 o;
+in vec3 vPos, vN; in float vI, vH, vLand; in vec4 vB; out vec4 o; uniform vec4 uLitter;
 ${COMMON}${NOISE}${LIGHT}
 vec2 crack(vec3 x){ vec3 p = floor(x - .5), f = x - p; float a = 9., b = 9.;
   for (int k = 0; k < 2; k++) for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) { vec3 g = vec3(i, j, k); vec3 r = g + h33(p + g) - f; float d = dot(r, r); if (d < a) { b = a; a = d; } else if (d < b) b = d; }
@@ -159,6 +159,7 @@ void main(){
   vec2 c = crack(up * mix(24., 15., vLand) + g1 * 1.2); float seam = smoothstep(.10, .02, c.y - c.x);
   vec3 col = mix(snow, blue, wall * .85); col = mix(col, blue * .8, seam * mix(.75, .28, vLand) * (1. - wall));
   col = mix(col, vec3(.70, .86, .92), smoothstep(.34, .16, vI) * .5);
+  if (uLitter.a > .02) col = mix(col, uLitter.rgb * 1.1, min(1., uLitter.a * 1.8) * (.14 + .60 * smoothstep(.40, .66, fbm3(up * vec3(5., 19., 5.) + g1 * 1.5))) * (1. - wall)); // petals blown onto it in lanes
   vec3 L = lit(col, n, up, vPos, 1., .7);
   L += blue * wall * .22 * dayAt(up);
 #if WORLD == 1

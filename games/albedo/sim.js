@@ -11,9 +11,9 @@ export const meta = {
   ticksPerSecond: TPS, warmup: 1800, botEvery: 5, offlineCap: 8 * 3600, cycle: YEAR,
   vitals: {
     temperature: { lo: -5, hi: 28.5, desc: 'mean warmth of the air, °C' },
-    ice: { lo: 0.025, hi: 0.56, desc: 'share of the globe under ice' },
+    ice: { lo: 0.018, hi: 0.56, desc: 'share of the globe under ice' },
     carbon: { lo: 0.15, hi: 4, desc: 'carbon in the air, 1 = the first day' },
-    bloom: { lo: 0.2, hi: 0.65, desc: 'flower cover on open land' },
+    bloom: { lo: 0.2, hi: 0.68, desc: 'flower cover on open land' },
     colours: { lo: 1.5, hi: 12, desc: 'flower colours sharing the ground, counted evenly' },
     herds: { lo: 0.012, hi: 0.11, desc: 'grazers per meadow' },
     plankton: { lo: 0.018, hi: 0.3, desc: 'plankton in open water' },
@@ -29,8 +29,8 @@ export const meta = {
     volcanism: 'the deep breathes carbon out',
   },
   worlds: {
-    everdawn: { title: 'Everdawn', desc: 'The star never moves. Life keeps to a ring between the scorched side and the frozen one.', vitals: { temperature: { lo: -8, hi: 24 }, ice: { lo: 0.3, hi: 0.78 }, carbon: { lo: 0.1, hi: 4 }, bloom: { lo: 0.1, hi: 0.65 }, herds: { lo: 0.008, hi: 0.13 }, paleness: { lo: 0.15, hi: 0.7 } } },
-    driftmead: { title: 'Driftmead', desc: 'All sea. Meadows float on it, drift, meet and tear.', vitals: { temperature: { lo: -2, hi: 30 }, ice: { lo: 0, hi: 0.4 }, carbon: { lo: 0.1, hi: 4 }, bloom: { lo: 0.16, hi: 0.75 }, colours: { lo: 1.2, hi: 12 }, herds: { lo: 0.012, hi: 0.14 } } },
+    everdawn: { title: 'Everdawn', desc: 'The star never moves. Life keeps to a ring between the scorched side and the frozen one.', vitals: { temperature: { lo: -8, hi: 24 }, ice: { lo: 0.3, hi: 0.78 }, carbon: { lo: 0.1, hi: 4 }, bloom: { lo: 0.1, hi: 0.68 }, herds: { lo: 0.008, hi: 0.13 }, paleness: { lo: 0.15, hi: 0.7 } } },
+    driftmead: { title: 'Driftmead', desc: 'All sea. Meadows float on it, drift, meet and tear.', vitals: { temperature: { lo: -2, hi: 30 }, ice: { lo: 0, hi: 0.4 }, carbon: { lo: 0.1, hi: 4 }, bloom: { lo: 0.16, hi: 0.8 }, colours: { lo: 1.2, hi: 12 }, herds: { lo: 0.012, hi: 0.14 } } },
   },
   shocks: {
     impact: 'a rock from the sky: fire, then a dust winter',
@@ -85,9 +85,9 @@ function fresh(seed, ablate, world, kit = {}) {
   A.lin = new Int16Array(N).fill(-1); A.fire = new Uint8Array(N); A.raft = new Int16Array(raft ? N : 0);
   const elev = relief(world, seed);
   const s = {
-    seed, ablate, world, t: 0, C: 1, S: 1, tilt: 0.38, lean: 0, noise: 0, haze: 0, sea: 0, broth: 1, pollen: 0, life: 0, uid: 0, pressed: 0, trips: 0,
+    seed, ablate, world, t: 0, C: 1, S: 1, tilt: 0.38, lean: 0, noise: 0, haze: 0, litter: 0, sea: 0, broth: 1, pollen: 0, life: 0, uid: 0, pressed: 0, trips: 0,
     owned: [], use: {}, L: new Array(SLOTS).fill(null), sheets: [], sites: [], whales: [], moths: [], moon: 0,
-    phase: [rng.next(), rng.next(), rng.next(), rng.next(), rng.next()], flags: {}, places: [], packet: null, rec: 0, last: {}, budget: {}, stat: {}, founders: [], other: {}, ...kit,
+    phase: [rng.next(), rng.next(), rng.next(), rng.next(), rng.next()], flags: {}, places: [], packet: null, rec: 0, last: {}, budget: {}, stat: {}, founders: [], other: {}, sparks: 0, sparkAt: 0, ...kit,
   };
   // Volcano sites: spread out, about half of them under shallow water.
   for (let tries = 0; s.sites.length < 9 && tries < 4000; tries++) {
@@ -159,7 +159,7 @@ function build(s, A, elev) {
       upwell[c] = 0.25 + 0.8 * Math.exp(-(((z - 0.25) / 0.3) ** 2)) + (coast ? 0.45 : 0);
     }
   }
-  const fam = new Float32Array(SLOTS), la = new Float32Array(SLOTS), ld = new Float32Array(SLOTS), lw = new Float32Array(SLOTS), leff = new Float32Array(SLOTS), count = new Int32Array(SLOTS);
+  const fam = new Float32Array(SLOTS), rare = new Float32Array(SLOTS).fill(1), la = new Float32Array(SLOTS), ld = new Float32Array(SLOTS), lw = new Float32Array(SLOTS), leff = new Float32Array(SLOTS), count = new Int32Array(SLOTS);
   const cache = (i) => { const l = s.L[i]; if (l) { la[i] = l.a; lw[i] = l.w; ld[i] = l.d; leff[i] = Math.max(0.05, 1 - 1.1 * ((l.w - 16) / 11) ** 2); } };
   for (let i = 0; i < SLOTS; i++) { cache(i); count[i] = s.L[i]?.n ?? 0; }
   let events = [];
@@ -197,16 +197,17 @@ function build(s, A, elev) {
       l.g = rng.chance(0.14) ? rng.int(GENERA) : p.g;
     }
     l.a = +l.a.toFixed(4); l.w = +l.w.toFixed(3); l.d = +l.d.toFixed(3); l.hue = +l.hue.toFixed(4);
-    s.L[i] = l; count[i] = 0; fam[i] = 0; cache(i);
+    s.L[i] = l; count[i] = 0; fam[i] = 0; rare[i] = 1; cache(i);
     return i;
   }
   const mirror = (x, a, b) => { if (x < a) x = 2 * a - x; if (x > b) x = 2 * b - x; return clamp(x, a, b); };
   const wild = () => ({ a: rng.range(0.15, 0.75), w: rng.range(9, 27), d: rng.range(0.15, 0.85), hue: rng.next(), f: Array.from({ length: 7 }, () => +rng.next().toFixed(3)), g: rng.int(GENERA) });
 
+  // What the sky was at the last full second, so that a loaded world sees the same sun.
+  const lookUp = () => { s.sky = { at: seconds(), S: s.S, haze: s.haze, tilt: s.tilt, lean: s.lean, ring: s.owned.includes('ring') }; };
   function insolation() {
-    const d = Math.asin(Math.sin(s.tilt + s.lean) * Math.sin((2 * Math.PI * seconds()) / YEAR)), ring = s.owned.includes('ring');
+    const { at, S, haze, tilt, lean, ring } = s.sky, d = Math.asin(Math.sin(tilt + lean) * Math.sin((2 * Math.PI * at) / YEAR)), dim = S * (1 - haze);
     s.decl = d;
-    const dim = s.S * (1 - s.haze);
     for (let b = 0; b < BINS; b++) {
       const sp = ((b + 0.5) / BINS) * 2 - 1, cp = Math.sqrt(1 - sp * sp), x = -(sp / cp) * Math.tan(d);
       const H = x >= 1 ? 0 : x <= -1 ? Math.PI : Math.acos(x);
@@ -215,20 +216,25 @@ function build(s, A, elev) {
       q[b] = P.sun * dim * v;
     }
     if (locked) { // the star hangs in one place, and rocks
-      const t = seconds(), w = (T, k) => Math.sin(2 * Math.PI * (t / T + s.phase[k]));
-      const lon = 0.40 * w(2190, 0) + 0.15 * w(787, 1), la = 0.24 * w(3110, 2) + s.lean, x = Math.sin(lon) * Math.cos(la), y = Math.sin(la), z = Math.cos(lon) * Math.cos(la);
+      const w = (T, k) => Math.sin(2 * Math.PI * (at / T + s.phase[k]));
+      const lon = 0.40 * w(2190, 0) + 0.15 * w(787, 1), la = 0.24 * w(3110, 2) + lean, x = Math.sin(lon) * Math.cos(la), y = Math.sin(la), z = Math.cos(lon) * Math.cos(la);
       s.star = [x, y, z];
       for (let c = 0; c < N; c++) { const d = clamp((pos[c * 3] * x + pos[c * 3 + 1] * y + pos[c * 3 + 2] * z + 0.3) / 1.15, 0, 1); sun[c] = P.sun * dim * d * d * (3 - 2 * d) * (ring ? 0.96 : 1); }
     } else for (let c = 0; c < N; c++) sun[c] = q[sinBin[c]];
   }
 
   // Suitability of ground c for lineage i; own colour warms or cools the leaf, and decides how much light it drinks.
+  const WARM = new Float64Array(1401), ROCK = new Float64Array(1401), BELL = new Float64Array(1025); // what warmth does to water and to rock, by tenths of a degree from -70; a bell, by its square
+  for (let i = 0; i < 1025; i++) BELL[i] = i < 1024 ? Math.exp(-i / 128) : 0;
+  const bell = (u) => { if (u >= 8) return 0; const a = u * 128, i = a | 0; return BELL[i] + (BELL[i + 1] - BELL[i]) * (a - i); };
+  for (let i = 0; i < 1401; i++) { WARM[i] = Math.exp(0.062 * (i / 10 - 85)); ROCK[i] = Math.exp((i / 10 - 84) / 11); }
+  const RARE = 0.6;
   const KW = 38, WID = 11, thirst = P.thirst;
   let green = 0, Tm = 14;
-  const fit = (i, c, Ts, alb, light) => {
-    const y = (W[c] - ld[i]) / 0.45, a = noColour ? 0.3 : la[i], drunk = light * (1 - a);
+  const fit = (i, damp, Ts, alb, light) => {
+    const y = (damp - ld[i]) / 0.45, a = noColour ? 0.3 : la[i], drunk = light * (1 - a);
     const Tf = Ts + KW * (alb - a), x = (Tf - lw[i]) / WID;
-    return x > 2 || x < -2 ? 0 : Math.exp(-x * x - y * y) * leff[i] * (drunk * (1 + thirst / 250)) / (drunk + thirst);
+    return x > 2 || x < -2 ? 0 : bell(x * x + y * y) * leff[i] * (drunk * (1 + thirst / 250)) / (drunk + thirst);
   };
 
   // Tallies gathered while sweeping, published once a second.
@@ -236,141 +242,147 @@ function build(s, A, elev) {
   const fresh = () => ({ T: 0, ice: 0, bloomN: 0, bloom: 0, land: 0, herd: 0, seaN: 0, plank: 0, pale: 0, paleN: 0, weather: 0, landIce: 0, bury: 0, wGlare: 0, wPale: 0, wDark: 0, wCloud: 0, cloud: 0, rotN: 0, fireN: 0, wood: 0, rain: 0, turf: 0 });
   sum = s.sum ?? fresh();
 
-  function cell(c) {
-    const e = elev[c] + cone[c], land = e > s.sea, i6 = c * 6, Q = sun[c];
-    const L = lin[c], b = B[c], icy = ice[c] > 0 ? Math.min(1, ice[c] * 5) : 0;
-    let as, bare;
-    if (land) {
-      bare = 0.2 + 0.16 * (1 - W[c]);
-      as = L >= 0 ? bare + ((noColour ? bare : la[L]) - bare) * Math.min(1, 1.5 * b) : bare; // petals spread wider than they root
-      if (!noColour) as += (0.12 - as) * wood[c] * 0.45;
-    } else as = bare = 0.075 + 0.04 * b;
-    const as0 = as;
-    if (icy && !noGlare) as += ((land ? 0.69 : 0.56) - snowy[c] - as) * icy;
-    const cc = (0.72 * K[c]) / (K[c] + 1), al = as + (0.55 - as) * cc, open = 1 - cc;
-    sum.wCloud -= Q * (al - as); sum.wGlare -= Q * (as - as0) * open;
-    if (land && L >= 0) { const w = Q * (bare - as0) * open * (1 - icy); if (w > 0) sum.wDark += w; else sum.wPale += w; }
+  // One slice of the globe. Its dice are thrown from a local seed: this loop is where the time goes.
+  function sweep(off) {
+    const sea = s.sea, runoff = s.runoff, warmth = green + P.air + 3.8 * Tm - 188, grime = 0.32 * s.litter;
+    let dice = (rng.next() * 4294967296) | 0;
+    const roll = () => { dice = (dice + 0x6d2b79f5) | 0; let z = Math.imul(dice ^ (dice >>> 15), 1 | dice); z = (z + Math.imul(z ^ (z >>> 7), 61 | z)) ^ z; return ((z ^ (z >>> 14)) >>> 0) / 4294967296; };
+    let sT = 0, sIce = 0, sBloomN = 0, sBloom = 0, sLand = 0, sHerd = 0, sSeaN = 0, sPlank = 0, sPale = 0, sPaleN = 0, sWeather = 0, sLandIce = 0, sBury = 0, sGlare = 0, sPaleW = 0, sDark = 0, sCloudW = 0, sCloud = 0, sRot = 0, sFire = 0, sWood = 0, sRain = 0, sTurf = 0;
+    for (let c = off; c < N; c += SLICES) {
+      const e = elev[c] + cone[c], land = e > sea, i6 = c * 6, Q = sun[c], L = lin[c], b = B[c], icy = ice[c] > 0 ? Math.min(1, ice[c] * 5) : 0;
+      let as, bare;
+      if (land) {
+        bare = 0.2 + 0.16 * (1 - W[c]);
+        as = L >= 0 ? bare + ((noColour ? bare : la[L]) - bare) * Math.min(1, 1.5 * b) : bare; // petals spread wider than they root
+        if (!noColour) as += (0.12 - as) * wood[c] * 0.45;
+      } else as = bare = 0.075 + 0.04 * b;
+      const as0 = as;
+      if (icy && !noGlare) as += ((land ? 0.69 : 0.56) - snowy[c] - grime - as) * icy;
+      const cc = (0.72 * K[c]) / (K[c] + 1), al = as + (0.55 - as) * cc, open = 1 - cc;
+      sCloudW -= Q * (al - as); sGlare -= Q * (as - as0) * open;
+      if (land && L >= 0) { const w = Q * (bare - as0) * open * (1 - icy); if (w > 0) sDark += w; else sPaleW += w; }
 
-    const j = nb[i6 + ((rng.next() * 6) | 0)], j2 = nb[i6 + ((rng.next() * 6) | 0)];
-    let t = T[c];
-    t += (Q * (1 - al) - (188 + 2.15 * t) + green + P.air + 3.8 * (Tm - t)) / (land ? 130 : 420) + 0.22 * ((T[j] + T[j2]) * 0.5 - t);
-    if (t !== t) t = 0;
-    const Ts = t - (e > 0.15 && !raft ? 20 * (e - 0.15) : 0), light = Q * open * (1 - icy);
+      const two = roll() * 36, j = nb[i6 + ((two / 6) | 0)], j2 = nb[i6 + ((two | 0) % 6)];
+      let t = T[c];
+      t += (Q * (1 - al) + warmth - 5.95 * t) / (land ? 130 : 420) + 0.22 * ((T[j] + T[j2]) * 0.5 - t);
+      const Ts = t - (e > 0.15 && !raft ? 20 * (e - 0.15) : 0), light = Q * open * (1 - icy);
+      const at = Math.min(1398, Math.max(0, (t + 70) * 10)), ai = at | 0, warm = WARM[ai] + (WARM[ai + 1] - WARM[ai]) * (at - ai);
 
-    // Water: drink from upwind, rain it out, more over high ground.
-    let k = K[c];
-    k += 0.42 * (0.6 * K[up[c]] + 0.4 * K[up2[c]] - k);
-    const warm = Math.exp(0.062 * (t - 15));
-    if (land) k += 0.05 * W[c] * warm * (0.25 + 0.4 * b + (noSeed ? 0 : 2.4 * wood[c]));
-    else k += 0.055 * warm * (1 - icy) * (0.15 + (noSeed ? 0 : 6 * b));
-    const rain = k * clamp(belt[c] + (raft ? 0 : 0.25 * (e - Math.max(0, elev[up[c]]))) + (t < 0 ? 0.03 : 0), 0.012, 0.3);
-    k -= rain; K[c] = k; sum.rain += rain;
+      // Water: drink from upwind, rain it out, more over high ground.
+      let k = K[c];
+      k += 0.42 * (0.6 * K[up[c]] + 0.4 * K[up2[c]] - k);
+      if (land) k += 0.05 * W[c] * warm * (0.25 + 0.4 * b + (noSeed ? 0 : 2.4 * wood[c]));
+      else k += 0.055 * warm * (1 - icy) * (0.15 + (noSeed ? 0 : 6 * b));
+      const rain = k * Math.min(0.3, Math.max(0.012, belt[c] + (raft ? 0 : 0.25 * (e - Math.max(0, elev[up[c]]))) + (t < 0 ? 0.03 : 0)));
+      k -= rain; K[c] = k; sRain += rain;
 
-    // Ice: snow where it is cold, creep downhill to neighbours, melt where it is warm.
-    let I = ice[c];
-    if (land && !raft) {
-      if (Ts < 0) I += Math.min(0.006, 0.0006 * -Ts) * Math.min(1.5, 0.25 + rain * 14) / (1 + I * I * 0.35); // a thick sheet starves itself of snow
-      else if (I > 0) { const m = Math.min(I, 0.0021 * Ts); I -= m; W[c] = Math.min(1, W[c] + m * 2); t -= m * 60; }
-      const dI = I - ice[j];
-      if (dI > 0.25 && elev[j] > s.sea) { const fl = 0.05 * (dI - 0.25); I -= fl; ice[j] += fl; }
-    } else {
-      if (t < -1.8) I += 0.0016 * (-1.8 - t) * (0.55 - Math.min(0.55, I));
-      else I = Math.max(0, I - 0.004 * (t + 1.8));
-    }
-    ice[c] = I; T[c] = t;
-    sum.T += t; sum.ice += icy; sum.cloud += cc;
-
-    if (raft && cone[c] > 0.01) drift(c, land, I);
-    if (!land) { // ---- sea: plankton B, krill G, nutrient F
-      if (L >= 0) { setLin(c, -1); B[c] = 0.05; G[c] = 0.02; wood[c] = 0; rot[c] = 0; fire[c] = 0; }
-      const x = (t - 17) / 15, gr = 0.7 * b * (1 - b) * (F[c] / (F[c] + 1)) * Math.exp(-x * x) * Math.min(1, Q / 240) * open * (1 - icy);
-      // Krill ignore thin water and breed slowly, so a quickened sea can outrun them: that is a bloom.
-      const g = G[c], e2 = noGraze ? 0 : (0.35 * g * b * b) / (b * b + 0.0036);
-      B[c] = clamp(b + gr - 0.006 * b - e2 + 0.0003, 0, 1);
-      G[c] = g + 0.08 * e2 - 0.0085 * g - 0.01 * g * g + 0.00002;
-      F[c] += 0.0045 * upwell[c] * (1.15 - 0.02 * clamp(t, 0, 40)) + s.runoff * upwell[c] - gr * 0.55 - 0.004 * F[c];
-      if (F[c] < 0) F[c] = 0;
-      if (elev[j] + cone[j] <= s.sea) { // drift
-        const db = 0.17 * (B[j] - B[c]), dg = 0.05 * (G[j] - G[c]), df = 0.08 * (F[j] - F[c]);
-        B[c] += db; B[j] -= db; G[c] += dg; G[j] -= dg; F[c] += df; F[j] -= df;
+      // Ice: snow where it is cold, creep downhill to neighbours, melt where it is warm.
+      let I = ice[c];
+      if (land && !raft) {
+        if (Ts < 0) I += Math.min(0.006, 0.0006 * -Ts) * Math.min(1.5, 0.25 + rain * 14) / (1 + I * I * 0.35); // a thick sheet starves itself of snow
+        else if (I > 0) { const m = Math.min(I, 0.0021 * Ts); I -= m; W[c] = Math.min(1, W[c] + m * 2); t -= m * 60; }
+        const dI = I - ice[j];
+        if (dI > 0.25 && elev[j] > sea) { const fl = 0.05 * (dI - 0.25); I -= fl; ice[j] += fl; }
+      } else {
+        if (t < -1.8) I += 0.0016 * (-1.8 - t) * (0.55 - Math.min(0.55, I));
+        else I = Math.max(0, I - 0.004 * (t + 1.8));
       }
-      sum.seaN += 1 - icy; sum.plank += b * (1 - icy); sum.bury += gr;
-      return;
-    }
+      ice[c] = I; T[c] = t;
+      sT += t; sIce += icy; sCloud += cc;
 
-    // ---- land
-    W[c] = clamp(W[c] + rain * 0.42 - 0.03 * warm * W[c] * (0.8 + 0.5 * b + 1.1 * wood[c]), raft ? 0.38 : 0, 1);
-    const wet = W[c] / (W[c] + 0.12);
-    sum.land++; sum.landIce += I; sum.wood += wood[c];
-    if (!noWeather) sum.weather += (1 - icy) * Math.exp((t - 14) / 11) * (0.15 + W[c]) * (0.45 + 0.55 * b + 0.5 * wood[c] + 4 * Math.max(0, F[c] - 0.62));
-    else sum.weather += 0.55;
-    if (I > 0.12) F[c] = Math.min(1.2, F[c] + 0.0009); // ground rock under a glacier
-    else if (!raft) F[c] += 0.0014 * (0.6 - F[c]);
-
-    let bb = b, li = L;
-    if (li >= 0) {
-      const fx = fit(li, c, Ts, as, light), nut = F[c] / (F[c] + 0.15);
-      const gr = 0.4 * fx * wet * nut * (1 - 0.45 * wood[c]) * bb * (1 - bb);
-      const die = (0.006 + (icy > 0.6 ? 0.03 : 0) + (wet < 0.4 ? 0.01 : 0)) * bb;
-      bb += gr - die;
-      F[c] += (die * 0.9 - gr) * 0.12;
-      // Blight: common kinds catch it, neighbours of the same kind pass it on, survivors stay immune a while.
-      let r = rot[c];
-      if (r > 0) {
-        bb -= 0.09 * r * bb; r = bb > 0.12 ? Math.min(1, r + 0.12) : -1;
-      } else if (r < 0) r = Math.min(0, r + 0.006);
-      else if (!noBlight && bb > 0.3) {
-        if (rot[j] > 0.3 && lin[j] >= 0) { if (rng.next() < (lin[j] === li ? 0.55 : 0.035 + 0.4 * kin(li, lin[j]))) r = 0.05; }
-        else if (rng.next() < 0.0009 * bb * fam[li] * (0.3 + 3.4 * fam[li])) { r = 0.05; if (count[li] > 60 && rng.chance(0.4)) say('blight', c, { uid: s.L[li].uid, name: latin(s.L[li]), place: place(c) }); }
+      if (raft && cone[c] > 0.01) sTurf += drift(c, land, I);
+      if (!land) { // ---- sea: plankton B, krill G, nutrient F
+        if (L >= 0) { setLin(c, -1); B[c] = 0.05; G[c] = 0.02; wood[c] = 0; rot[c] = 0; fire[c] = 0; }
+        const x = (t - 17) / 15, f = F[c], gr = icy >= 1 ? 0 : 0.7 * b * (1 - b) * (f / (f + 1)) * bell(x * x) * Math.min(1, Q / 240) * open * (1 - icy);
+        // Krill ignore thin water and breed slowly, so a quickened sea can outrun them: that is a bloom.
+        const g = G[c], e2 = noGraze ? 0 : (0.35 * g * b * b) / (b * b + 0.0036);
+        let b1 = Math.min(1, Math.max(0, b + gr - 0.006 * b - e2 + 0.0003)), g1 = g + 0.08 * e2 - 0.0085 * g - 0.01 * g * g + 0.00002;
+        let f1 = Math.max(0, f + 0.0045 * upwell[c] * (1.15 - 0.02 * Math.min(40, Math.max(0, t))) + runoff * upwell[c] - gr * 0.55 - 0.004 * f);
+        if (elev[j] + cone[j] <= sea) { // drift
+          const db = 0.17 * (B[j] - b1), dg = 0.05 * (G[j] - g1), df = 0.08 * (F[j] - f1);
+          b1 += db; B[j] -= db; g1 += dg; G[j] -= dg; f1 += df; F[j] -= df;
+        }
+        B[c] = b1; G[c] = g1; F[c] = f1;
+        sSeaN += 1 - icy; sPlank += b * (1 - icy); sBury += gr;
+        continue;
       }
-      rot[c] = r;
-      if (r > 0) sum.rotN++;
-    } else if (rot[c] < 0) rot[c] = Math.min(0, rot[c] + 0.006);
 
-    // Grazers: eat, breed, starve, and drift toward the better meadow.
-    let g = G[c];
-    if (g > 0 && !noGraze) {
-      const eat = (0.5 * g * Math.max(0, bb - 0.12)) / (bb + 0.35);
-      bb -= eat * 0.55; wood[c] -= wood[c] < 0.3 ? 0.02 * g * wood[c] : 0;
-      g += 0.2 * eat - (0.039 + (icy > 0.5 ? 0.02 : 0)) * g - 0.06 * g * g;
-      F[c] += eat * 0.08;
-    }
-    if (elev[j] + cone[j] > s.sea) {
-      const here = 0.05 + Math.max(0, bb - 0.12), there = 0.05 + Math.max(0, B[j] - 0.12) * (ice[j] > 0.15 ? 0.1 : 1);
-      const fl = 0.22 * (g * there - G[j] * here) / (here + there);
-      g -= fl; G[j] += fl;
-    }
-    G[c] = g > 0 ? g : 0;
+      // ---- land
+      const damp = W[c] = Math.min(1, Math.max(raft ? 0.38 : 0, W[c] + rain * 0.42 - 0.03 * warm * W[c] * (0.8 + 0.5 * b + 1.1 * wood[c])));
+      const wet = damp / (damp + 0.12);
+      sLand++; sLandIce += I; sWood += wood[c];
+      if (!noWeather) sWeather += (1 - icy) * (ROCK[ai] + (ROCK[ai + 1] - ROCK[ai]) * (at - ai)) * (0.15 + damp) * (0.45 + 0.55 * b + 0.5 * wood[c] + 4 * Math.max(0, F[c] - 0.62));
+      else sWeather += 0.55;
+      if (I > 0.12) F[c] = Math.min(1.2, F[c] + 0.0009); // ground rock under a glacier
+      else if (!raft) F[c] += 0.0014 * (0.6 - F[c]);
 
-    // Seeds from a neighbour: settle bare ground, or push out a weaker holder.
-    const lj = lin[j];
-    if (lj >= 0 && B[j] > 0.15 && icy < 0.4 && rot[j] <= 0) {
-      if (li < 0 || bb < 0.06) {
-        const fj = fit(lj, c, Ts, as, light) * wet;
-        if (rng.next() < 1.2 * fj * B[j]) { li = settle(c, lj); bb = Math.max(bb, 0.1); }
-      } else if (lj !== li && rng.next() < 0.16) {
-        const fj = fit(lj, c, Ts, as, light), fi = fit(li, c, Ts, as, light) * (0.55 + 0.45 * bb);
-        if (fj > fi * (1.02 + 0.25 * rng.next())) { li = settle(c, lj); bb = Math.max(0.12, bb * 0.5); }
+      let bb = b, li = L, fx = 0;
+      if (li >= 0) {
+        fx = fit(li, damp, Ts, as, light); const nut = F[c] / (F[c] + 0.15);
+        const gr = 0.4 * fx * wet * nut * (1 - 0.45 * wood[c]) * bb * (1 - bb);
+        const die = (0.006 + (icy > 0.6 ? 0.03 : 0) + (wet < 0.4 ? 0.01 : 0)) * bb;
+        bb += gr - die;
+        F[c] += (die * 0.9 - gr) * 0.12;
+        // Blight: common kinds catch it, neighbours of the same kind pass it on, survivors stay immune a while.
+        let r = rot[c];
+        if (r > 0) {
+          bb -= 0.09 * r * bb; r = bb > 0.12 ? Math.min(1, r + 0.12) : -1;
+        } else if (r < 0) r = Math.min(0, r + 0.006);
+        else if (!noBlight && bb > 0.3) {
+          if (rot[j] > 0.3 && lin[j] >= 0) { if (roll() < (lin[j] === li ? 0.55 : 0.035 + 0.4 * kin(li, lin[j]))) r = 0.05; }
+          else if (roll() < 0.0009 * bb * fam[li] * (0.3 + 3.4 * fam[li])) { r = 0.05; if (count[li] > 60 && roll() < 0.4) say('blight', c, { uid: s.L[li].uid, name: latin(s.L[li]), place: place(c) }); }
+        }
+        rot[c] = r;
+        if (r > 0) sRot++;
+      } else if (rot[c] < 0) rot[c] = Math.min(0, rot[c] + 0.006);
+
+      // Grazers: eat, breed, starve, and drift toward the better meadow.
+      let g = G[c];
+      if (g > 0 && !noGraze) {
+        const eat = (0.5 * g * Math.max(0, bb - 0.12)) / (bb + 0.35);
+        bb -= eat * 0.55; wood[c] -= wood[c] < 0.3 ? 0.02 * g * wood[c] : 0;
+        g += 0.2 * eat - (0.039 + (icy > 0.5 ? 0.02 : 0)) * g - 0.06 * g * g;
+        F[c] += eat * 0.08;
       }
-    }
-    if (li >= 0 && bb < 0.012) { setLin(c, -1); li = -1; bb = 0; }
-    B[c] = bb < 0 ? 0 : bb;
+      if (elev[j] + cone[j] > sea) {
+        const here = 0.05 + Math.max(0, bb - 0.12), there = 0.05 + Math.max(0, B[j] - 0.12) * (ice[j] > 0.15 ? 0.1 : 1);
+        const fl = 0.22 * (g * there - G[j] * here) / (here + there);
+        g -= fl; G[j] += fl;
+      }
+      G[c] = g > 0 ? g : 0;
 
-    // Forest: slow, thirsty, rainmaking, and it burns.
-    let w = wood[c];
-    const fT = Math.max(0, 1 - ((Ts - 17) / 15) ** 2);
-    if (w > 0) w += 0.0035 * w * (1 - w) * fT * (wet - 0.35) * 1.8 - (0.0004 + (icy > 0.5 ? 0.006 : 0) + (W[c] < 0.1 ? 0.004 : 0)) * w;
-    if (w < 0.03 && fT > 0.2 && W[c] > 0.3 && wood[j] > 0.35 && rng.next() < 0.03) w = 0.05;
-    if (fire[c]) {
-      fire[c]--; w *= 0.72; B[c] *= 0.75; F[c] = Math.min(1.2, F[c] + 0.03); s.C += 0.00004; sum.fireN++;
-    } else if (w > 0.25 && W[c] < 0.34) {
-      const dry = (0.34 - W[c]) * 3;
-      if (fire[j] ? rng.next() < 0.6 * dry : rng.next() < 0.00006 * dry * w) { fire[c] = 7; if (!fire[j]) s.sparks = (s.sparks ?? 0) + 1, s.sparkAt = c; }
-    }
-    wood[c] = w > 0.004 ? w : 0;
+      // Seeds from a neighbour: settle bare ground, or push out a weaker holder.
+      const lj = lin[j];
+      if (lj >= 0 && B[j] > 0.15 && icy < 0.4 && rot[j] <= 0) {
+        if (li < 0 || bb < 0.06) {
+          const fj = fit(lj, damp, Ts, as, light) * wet;
+          if (roll() < 1.2 * fj * B[j]) { li = settle(c, lj); bb = Math.max(bb, 0.1); }
+        } else if (lj !== li && roll() < 0.16) {
+          const fj = fit(lj, damp, Ts, as, light) * rare[lj], fi = fx * rare[li] * (0.55 + 0.45 * bb);
+          if (fj > fi * (1.02 + 0.25 * roll())) { li = settle(c, lj); bb = Math.max(0.12, bb * 0.5); }
+        }
+      }
+      if (li >= 0 && bb < 0.012) { setLin(c, -1); li = -1; bb = 0; }
+      B[c] = bb < 0 ? 0 : bb;
 
-    if (li >= 0) { sum.pale += la[li] * bb; sum.paleN += bb; }
-    if (icy < 0.5) { sum.bloomN++; sum.bloom += bb; sum.herd += g; }
+      // Forest: slow, thirsty, rainmaking, and it burns.
+      let w = wood[c];
+      const fT = Math.max(0, 1 - ((Ts - 17) / 15) ** 2);
+      if (w > 0) w += 0.0035 * w * (1 - w) * fT * (wet - 0.35) * 1.8 - (0.0004 + (icy > 0.5 ? 0.006 : 0) + (damp < 0.1 ? 0.004 : 0)) * w;
+      if (w < 0.03 && fT > 0.2 && damp > 0.3 && wood[j] > 0.35 && roll() < 0.03) w = 0.05;
+      if (fire[c]) {
+        fire[c]--; w *= 0.72; B[c] *= 0.75; F[c] = Math.min(1.2, F[c] + 0.03); s.C += 0.00004; sFire++;
+      } else if (w > 0.25 && damp < 0.34) {
+        const dry = (0.34 - damp) * 3;
+        if (fire[j] ? roll() < 0.6 * dry : roll() < 0.00006 * dry * w) { fire[c] = 7; if (!fire[j]) s.sparks = (s.sparks ?? 0) + 1, s.sparkAt = c; }
+      }
+      wood[c] = w > 0.004 ? w : 0;
+
+      if (li >= 0) { sPale += la[li] * bb; sPaleN += bb; }
+      if (icy < 0.5) { sBloomN++; sBloom += bb; sHerd += g; }
+    }
+    sum.T += sT; sum.ice += sIce; sum.bloomN += sBloomN; sum.bloom += sBloom; sum.land += sLand; sum.herd += sHerd; sum.seaN += sSeaN; sum.plank += sPlank; sum.pale += sPale; sum.paleN += sPaleN; sum.weather += sWeather; sum.landIce += sLandIce;
+    sum.bury += sBury; sum.wGlare += sGlare; sum.wPale += sPaleW; sum.wDark += sDark; sum.wCloud += sCloudW; sum.cloud += sCloud; sum.rotN += sRot; sum.fireN += sFire; sum.wood += sWood; sum.rain += sRain; sum.turf += sTurf;
   }
 
   function settle(c, from) {
@@ -411,9 +423,10 @@ function build(s, A, elev) {
     const alive = land && lin[c] >= 0 ? B[c] : 0;
     // All turf feeds from one sea: the more of it there is, the thinner the broth, and rims stop advancing.
     const grow = 0.08 * M * (M - 0.3) * (1.08 - M) * Math.min(1, 0.3 + 1.6 * alive) * s.broth * (0.7 + 0.5 * upwell[c]);
-    M += grow - M * (0.0042 + 0.003 * wood[c] + 0.006 * Math.max(0, I - 0.3)); sum.turf += Math.max(0, grow); // what does not grow waterlogs and sinks
+    M += grow - M * (0.0042 + 0.003 * wood[c] + 0.006 * Math.max(0, I - 0.3)); // what does not grow waterlogs and sinks
     if (land) F[c] += 0.003 * ((0.2 + 0.55 * s.broth) * (0.6 + 0.6 * upwell[c]) - F[c]);
     cone[c] = M > 0 ? M : 0;
+    return Math.max(0, grow);
   }
 
   const plant = (c, i, b) => { if (elev[c] + cone[c] <= s.sea || ice[c] > 0.15) return false; setLin(c, i); B[c] = Math.max(B[c], b); return true; };
@@ -487,12 +500,15 @@ function build(s, A, elev) {
     s.tilt = 0.38 + 0.1 * w(3391, 2) + 0.05 * w(1213, 3);
     s.lean *= 0.9985; s.haze *= 0.985;
     Tm = S.T / N;
+    // In a long cold the dark kinds win, and their petals blow over the ice and stain it: this is what stops a frost short of the equator.
+    const petals = noColour || locked || !S.paleN ? 0 : clamp((0.46 - S.pale / S.paleN) / 0.2, 0, 1);
+    s.litter += (petals * clamp((S.ice / N - 0.33) / 0.2, 0, 1) - s.litter) / 60;
     // --- carbon
     const bare = S.weather / Math.max(1, S.land), take = noWeather ? 0 : P.weather * bare * s.C ** 0.85, bury = 0.0042 * (S.bury / N);
     s.runoff = noWeather ? 0.0012 : 0.0022 * Math.min(3, bare);
     const give = noVolcano ? 0 : P.vent;
     s.C = Math.max(0.02, s.C + give - take - bury * s.C);
-    green = 17 * Math.log(s.C);
+    s.air = s.C; green = 17 * Math.log(s.air);
     // --- volcanoes: pressure builds, faster when ice has just lifted off
     const lift = Math.max(0, (s.last.landIce ?? S.landIce) - S.landIce); s.last.landIce = S.landIce;
     if (!noVolcano) for (const v of s.sites) {
@@ -506,7 +522,7 @@ function build(s, A, elev) {
     else for (let k = 0; k < 12; k++) { const c = (e * 12 + k) % N; if (cone[c] > 0) cone[c] *= 0.985; }
     if (!raft) s.sea += (-0.2 * (S.landIce / (S.landIce + 0.7 * S.land)) - s.sea) * 0.01;
 
-    insolation();
+    lookUp(); insolation();
 
     // --- lineages
     let alive = 0;
@@ -552,6 +568,7 @@ function build(s, A, elev) {
     flag('glacial', 0.27, 0.17, stat.ice, -1);
     if (s.flags.glacial) s.last.ice = 1;
     if (s.last.ice && stat.ice < 0.12) { s.last.ice = 0; say('thaw', -1); }
+    flag('litter', 0.2, 0.05, s.litter, -1);
     flag('hothouse', 20.5, 18, Tm, -1);
     flag('landbridge', 0.055, 0.03, -s.sea, -1);
     if (locked) { const x = s.star[0], side = s.flags.side ?? 0, to = x > 0.24 ? 1 : x < -0.24 ? -1 : side; if (to !== side) { s.flags.side = to; say('lean', -1, { side: to > 0 ? 'east' : 'west' }); } }
@@ -572,8 +589,10 @@ function build(s, A, elev) {
 
   // Share of the flowers that are some shade of the same hue, for each lineage; and how many hues there are, counted evenly.
   function kinship() {
-    let all = 1e-6; for (let i = 0; i < SLOTS; i++) all += count[i];
-    for (let i = 0; i < SLOTS; i++) { fam[i] = 0; if (count[i]) for (let j = 0; j < SLOTS; j++) if (count[j]) fam[i] += (i === j ? 1 : kin(i, j)) * count[j] / all; }
+    const live = []; let all = 1e-6;
+    for (let i = 0; i < SLOTS; i++) { fam[i] = count[i]; if (count[i]) { live.push(i); all += count[i]; } }
+    for (let a = 0; a < live.length; a++) for (let b = 0; b < a; b++) { const i = live[a], j = live[b], k = kin(i, j); if (k) { fam[i] += k * count[j]; fam[j] += k * count[i]; } }
+    for (const i of live) { fam[i] /= all; rare[i] = 1 - RARE * fam[i]; } // bees pass over what they see everywhere, so an odd colour sets more seed
   }
   function variety() {
     const bin = new Float64Array(12); let all = 0, h = 0;
@@ -706,7 +725,7 @@ function build(s, A, elev) {
     tick() {
       const off0 = s.t % SLICES;
       s.t++;
-      for (let c = off0; c < N; c += SLICES) cell(c);
+      sweep(off0);
       if (off0 === SLICES - 1) second();
     },
     metrics() { const m = s.stat, o = {}; for (const v in meta.vitals) o[v] = m[v] ?? 0; return o; },
@@ -794,10 +813,12 @@ function build(s, A, elev) {
       return JSON.parse(JSON.stringify({ ...s, sum, sum0, rng: rng.state(), fields }));
     },
   };
+  s.litter ??= 0; if (!s.sky) lookUp();
   insolation();
-  Tm = s.stat.temperature ?? 14; green = 17 * Math.log(s.C);
+  Tm = s.stat.temperature ?? 14; green = 17 * Math.log(s.air ?? s.C);
   if (raft) currents();
-  kinship();
+  kinship(); // by the last full second's count; then count anew
+  count.fill(0); for (let c = 0; c < N; c++) if (lin[c] >= 0) count[lin[c]]++;
   return sim;
 }
 

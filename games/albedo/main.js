@@ -3,10 +3,11 @@ import * as sim from './sim.js';
 import { createView } from './view.js';
 import { createUI } from './ui.js';
 
-let view, ui;
+let view, ui, n = 0;
 startHost({
   module: sim,
   frame(h, { dt, alpha }) {
+    if (ui && h.catchup && n++ % 4) return; // years go by faster when few of them are drawn
     const canvas = document.getElementById('world');
     view ??= createView(canvas, h);
     view.frame(dt, alpha);
