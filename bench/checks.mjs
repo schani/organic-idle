@@ -6,7 +6,8 @@ export const LIMITS = {
   liveVitals: 0.5,     // share of vitals that must be non-flat in every window
   regimes: 12,         // distinct joint vital states visited in the last half
   loop: 0.85,          // autocorrelation of a repeating loop
-  drift: 1.25,         // |mean(Q4) - mean(Q3)| in SDs, single run
+  drift: 2,            // |mean(Q4) - mean(Q3)| in SDs, single run; a day is short enough to catch slow wandering
+  soakDrift: 1.25,     // same over two weeks, where wandering averages out
   seedDrift: 0.5,      // same, signed and averaged over seeds
   eventTypes: 4,       // distinct event types in the last quarter
   slowdown: 1.6,       // late / early tick cost

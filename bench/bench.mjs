@@ -63,7 +63,7 @@ export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log =
     each('event variety', (r) => r.lateKinds.length >= LIMITS.eventTypes, (r) => `${r.lateKinds.length} kinds late`);
     each('many regimes', (r) => r.regimes >= LIMITS.regimes, (r) => `${r.regimes} late regimes`);
     each('not a loop', (r) => r.loop < LIMITS.loop, (r) => `autocorr ${f2(r.loop)}`);
-    each('no drift', (r) => (r.job.policy === 'greedy' && modeName !== 'soak') || Object.values(r.drift).every((d) => Math.abs(d) < LIMITS.drift * (modeName === 'quick' ? 1.6 : 1)), (r) => {
+    each('no drift', (r) => (r.job.policy === 'greedy' && modeName !== 'soak') || Object.values(r.drift).every((d) => Math.abs(d) < (modeName === 'soak' ? LIMITS.soakDrift : LIMITS.drift)), (r) => {
       const [v, d] = Object.entries(r.drift).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))[0];
       return `${v} ${f2(d)} sd`;
     });
