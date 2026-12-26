@@ -356,6 +356,63 @@ layout(location=0) in vec2 q; layout(location=1) in vec4 i0; layout(location=2) 
 void main() { v = q; vI = i1; vS = i0.w; vP = i0.xyz + uRight * q.x * i0.w + uUp * q.y * i0.w; gl_Position = uVP * vec4(vP, 1.0); }`, COMMON + OBJ + `
 in vec2 v; flat in vec4 vI; in vec3 vP; flat in float vS; out vec4 o; uniform sampler2D uNoise; uniform float uCut;
 float seg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)); }
+// ---- dripstone: plates of flowstone with fringes hanging over the plate below, and the stalactites that feed them
+float h1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+vec3 wetStone(vec3 n, vec3 alb, float ao, float th, float h, float seed) {
+  float film = texture(uNoise, vec2(th * 0.55 + seed, h * 0.16 + uTime * 0.010)).g, run = texture(uNoise, vec2(th * 1.9 + seed, h * 0.05 + uTime * 0.017)).r;
+  vec3 amb = mix(uAmb, vec3(dot(uAmb, vec3(0.3, 0.5, 0.2))), 0.40) * 1.15, c = alb * amb * ao * (0.20 + 0.62 * clamp(0.5 + 0.5 * n.y, 0.0, 1.0) + 0.34 * clamp(-n.x, 0.0, 1.0)) + alb * lamps(vP, n, 0.4) * 2.4 * ao;
+  float shine = pow(max(0.0, dot(n, normalize(vec3(-0.42, 0.62, -0.66)))), 26.0), rim = pow(1.0 - abs(n.z), 3.0) * clamp(-n.x, 0.0, 1.0);
+  return c + (uAmb * 1.5 + uFogCol * 0.5) * ao * (shine * (0.35 + 1.5 * smoothstep(0.42, 0.66, film)) + 0.45 * rim + 0.30 * smoothstep(0.60, 0.72, run) * max(0.0, -n.z));
+}
+float fringe(float th, float i, float seed) { float k = 5.0 + 3.0 * h1(i + seed), w = 0.5 + 0.5 * cos(th * k + 6.28 * h1(i * 1.7 + seed)); return 0.06 + 0.24 * w * w * (0.45 + 0.55 * h1(floor(th * k / 6.2832 + h1(i * 1.7 + seed) + 0.5) + i * 3.1)); }
+float girth(float y, float R, float H, float neck, float seed) { return R * (neck + 0.74 * exp(-y * 1.25) + 0.26 * exp(-pow((y - H * 0.60) / (H * 0.20), 2.0)) + 0.10 * sin(y * 2.9 + seed)); }
+float plate(float i, float seed) { return i * 0.42 + 0.26 * (h1(i * 2.3 + seed) - 0.5); }
+float lean(float i, float seed) { return 0.09 * sin(i * 1.3 + seed) + 0.05 * (h1(i * 4.1 + seed) - 0.5); }
+vec4 stalactite(vec2 p, float cx, float tip, float w, float seed, float e) {      // colour, cover
+  float y = p.y - tip; if (y < 0.0) return vec4(0.0);
+  float r = w * (0.10 + 0.52 * pow(y, 0.62) + 0.16 * smoothstep(1.2, 5.0, y) * y) * smoothstep(0.0, 0.05, y) * (1.0 + 0.05 * sin(y * 7.0 + seed)); float q = (p.x - cx - 0.05 * sin(y * 1.3 + seed)) / r;
+  float a = smoothstep(1.0, 1.0 - 1.5 * e / r, abs(q)); if (a <= 0.0) return vec4(0.0);
+  float th = asin(clamp(q, -1.0, 1.0)), k = 4.0 + 3.0 * smoothstep(0.1, 0.5, r), f = 0.42 * sin(th * k + seed + 0.5 * sin(y * 1.1 + seed)) * smoothstep(0.05, 0.25, r); vec3 n = normalize(vec3(sin(th + f), -0.18, -cos(th + f)));
+  float grow = texture(uNoise, vec2(y * 0.33, seed * 0.13)).r; vec3 alb = mix(vec3(0.80, 0.70, 0.54), vec3(0.62, 0.40, 0.22), smoothstep(0.45, 0.70, grow) * 0.55 + 0.25 * smoothstep(0.2, -0.4, f)); alb = mix(alb, vec3(0.86, 0.84, 0.76), smoothstep(0.7, 0.0, y) * 0.7);
+  return vec4(wetStone(n, alb, 0.62 + 0.38 * smoothstep(-0.42, 0.2, f), th, p.y, seed) * a, a);
+}
+vec3 dripstone(float x, float h, int kind, float R, float seed, float e, out float al) {
+  vec4 o = vec4(0.0); vec2 p = vec2(x, h);
+  float H = kind == 0 ? 4.15 : kind == 1 ? 2.75 : 1.15, tip = kind == 0 ? 3.75 : kind == 1 ? 4.05 : 4.35, neck = kind == 0 ? 0.40 : kind == 1 ? 0.46 : 0.62;
+  // a curtain between the hanging ones, striped along its hem
+  float hem = 6.0 + 0.55 * sin(x * 2.3 + seed) + 0.30 * sin(x * 5.1 + seed * 2.0) + 0.55 * abs(x) * 0.5, up = h - hem, fold = sin(x * 9.0 + 1.6 * sin(up * 1.7 + seed));
+  float ca = smoothstep(0.0, e * 1.5, up) * smoothstep(1.9, 1.7, abs(x + 0.2)); vec3 band = mix(vec3(0.74, 0.60, 0.42), vec3(0.50, 0.24, 0.12), smoothstep(0.2, 0.7, sin(up * 13.0 + 1.5 * sin(x * 3.0))) * 0.7);
+  o = mix(o, vec4(wetStone(normalize(vec3(fold * 0.7, -0.2, -0.8)), band, 0.62 + 0.30 * fold, x, h, seed), 1.0), ca);
+  for (int i = 0; i < 5; i++) { float f = float(i), g = h1(f * 3.7 + seed); vec4 c = stalactite(p, (f - 2.0) * 0.72 + 0.5 * (g - 0.5), tip + 1.0 + 1.9 * h1(f * 5.3 + seed), 0.20 + 0.26 * g, f * 2.1 + seed, e); o = o * (1.0 - c.a) + c; }
+  // what grows from the floor
+  float low = h - 0.02; if (low < H + 0.35) {
+    float i0 = floor(low / 0.42); vec4 m = vec4(0.0);
+    for (int d = 1; d >= -1; d--) {
+      float i = i0 + float(d), y0 = plate(i, seed), y1 = plate(i + 1.0, seed); if (y0 > H - 0.10 || i < 0.0) continue; if (i < 0.5) y0 = 0.0; if (y1 > H - 0.10) y1 = H;
+      float r = girth(max(0.0, y0 + 0.2), R, H, neck, seed) * (0.90 + 0.24 * h1(i + seed * 1.3)), t = (low - y0) / (y1 - y0); r *= 1.0 + 0.15 * exp(-pow((t - 0.10) / 0.42, 2.0)) - 0.12 * smoothstep(0.45, 1.15, t); r *= i < 0.5 ? 1.10 : 1.0;
+      float q = (x - lean(i, seed)) / r; if (abs(q) >= 1.0) continue; float th = asin(q), f = fringe(th, i, seed); if (low < y0 - f && i > 0.5) continue;
+      if (low < -0.24 * r * cos(th) || low > y1 + 0.16 * cos(th)) continue;
+      float crown = low - (H - 0.02 + (kind == 2 ? 0.16 * texture(uNoise, vec2(th * 0.21 + seed, 0.4)).r + 0.10 * sin(th * 3.0 + 1.0) : 0.0)); if (crown > 0.0) continue;
+      float k = 5.0 + 3.0 * h1(i + seed), bend = 0.40 * sin(th * k + 6.28 * h1(i * 1.7 + seed)) * smoothstep(1.0, 0.1, t); vec3 n = normalize(vec3(sin(th - bend), mix(0.0, 0.95, smoothstep(0.25, 1.0, t)), -cos(th - bend)));
+      float above = y1 - fringe(th, i + 1.0, seed) - low, ao = 1.0 - 0.72 * exp(-(above > 0.0 ? above / 0.07 : -above / 0.03)) * step(y1, H - 0.001);
+      float grain = texture(uNoise, vec2(th * 0.30 + i * 0.37, low * 0.4 + seed)).g; vec3 alb = mix(vec3(0.84, 0.76, 0.61), vec3(0.62, 0.38, 0.19), clamp(smoothstep(0.42, 0.70, grain) * 0.7 + 0.45 * smoothstep(0.12, -0.45, t), 0.0, 0.85)); alb = mix(alb, vec3(0.30, 0.34, 0.31), 0.6 * smoothstep(0.35, 0.0, low));
+      vec3 c = wetStone(n, alb, ao * (0.70 + 0.30 * smoothstep(-0.4, 0.3, cos(th * k))), th, h, seed); float bead = smoothstep(0.035, 0.0, abs(low - (y0 - f + 0.025))) * smoothstep(0.17, 0.24, f); c += (uAmb * 1.6 + uFogCol) * bead * 0.6;
+      m = vec4(c, 1.0) * smoothstep(1.0, 1.0 - 1.5 * e / r, abs(q)); break;
+    }
+    if (kind != 0) {                      // seen a little from above: a cup of water, or a broken face with its rings
+      float i = floor(H / 0.42) + 1.0; for (int j = 0; j < 3; j++) if (plate(i, seed) > H - 0.10) i -= 1.0;
+      float r = girth(max(0.0, plate(i, seed) + 0.2), R, H, neck, seed) * (0.90 + 0.24 * h1(i + seed * 1.3)) * (kind == 1 ? 0.88 : 0.93); vec2 d = vec2(x - lean(i, seed), (low - H) / 0.27) / r; float l = length(d) + (kind == 2 ? 0.10 * (texture(uNoise, vec2(atan(d.y, d.x) * 0.3, seed)).r - 0.5) : 0.0), a = smoothstep(1.0, 1.0 - 2.5 * e / r, l);
+      vec3 c = kind == 1 ? mix(vec3(0.80, 0.72, 0.58) * uAmb * 1.1, uAmb * vec3(0.55, 1.0, 0.95) * (0.35 + 1.3 * smoothstep(0.50, 0.75, texture(uNoise, d * 0.35 + uTime * 0.02).g)), smoothstep(0.86, 0.74, l)) : mix(vec3(0.92, 0.88, 0.78), vec3(0.60, 0.42, 0.26), smoothstep(0.35, 0.65, 0.5 + 0.5 * sin(l * 34.0 + 3.0 * texture(uNoise, d * 0.2).r)) * 0.7) * uAmb * (0.95 + 0.35 * d.x) + lamps(vP, vec3(0.0, 1.0, 0.0), 0.4) * 1.2;
+      m = m * (1.0 - a) + vec4(c, 1.0) * a;
+    }
+    o = o * (1.0 - m.a) + m;
+  }
+  vec4 c = stalactite(p, 0.0, tip, kind == 0 ? R * 1.05 : R * 0.80, seed, e); if (kind == 0) c *= smoothstep(tip + 0.10, tip + 0.45 + 0.12 * sin(x * 21.0), h); o = o * (1.0 - c.a) + c;
+  if (kind == 1) {                        // the drop that builds it
+    float u = fract(uTime / 5.3), fall = max(0.0, u - 0.80) * 5.3, y = tip - 0.03 - 4.9 * fall * fall, a = smoothstep(0.034, 0.012, length(vec2(x, (h - y) / (1.0 + 5.0 * fall)))) * step(H, y) * smoothstep(0.1, 0.7, u); o = mix(o, vec4(uAmb * 5.0, 1.0), a);
+  }
+  al = o.a; return o.a > 0.0 ? o.rgb / o.a : vec3(0.0);
+}
 void main() {
   if (vP.y < uCut) discard;
   float px = fwidth(v.y) * 0.9; vec3 col = vec3(0.0); float al = 0.0;
@@ -399,14 +456,8 @@ void main() {
     vec2 p = v; float bow = 0.30 * vI.y * smoothstep(0.1, 1.0, p.y) * smoothstep(0.1, 1.0, p.y);
     float d = abs(p.x - bow) - mix(0.017, 0.007, smoothstep(-1.0, 1.0, p.y)) * vI.z; al = smoothstep(px * 1.2, -px * 0.3, d) * step(p.y, 0.985) * smoothstep(-1.0, -0.94, p.y);
     col = vec3(0.10, 0.095, 0.05) * (uAmb * 0.9 + lamps(vP, vec3(0.0, 0.0, -1.0), 0.8) * 2.0) + uMoonCol * uFog.y * 0.03;
-  } else if (vI.x > 5.5) {               // a column of flowstone from floor to roof
-    float y = v.y * 0.5 + 0.5, h = y * 13.0; vec4 n = texture(uNoise, vec2(v.x * 0.35 + vI.y, v.y * 0.75)), e = texture(uNoise, vec2(vI.y * 3.0, h * 0.045 + step(0.0, v.x) * 0.3));
-    float tier = h * (2.3 + vI.y) + 0.6 * sin(v.x * 40.0), lump = pow(abs(cos(tier)), 0.6);
-    float w = vI.z * (0.50 + 1.15 * exp(-h * 0.85) + 1.5 * smoothstep(3.2, 9.5, h) + 0.09 * lump + 0.5 * (e.r - 0.5));
-    vec4 m = texture(uNoise, vec2(v.x * 0.42 / w + vI.y, v.y * 0.16)); float q = v.x / w + (n.r - 0.5) * 0.12; al = smoothstep(1.0, 1.0 - px * 2.5, abs(q));
-    float nz = sqrt(max(0.0, 1.0 - q * q)), rib = (0.62 + 0.6 * smoothstep(0.30, 0.70, m.g)) * (0.55 + 0.60 * lump); vec3 nn = normalize(vec3(q, 0.1, -nz)), stone = mix(vec3(0.34, 0.285, 0.225), vec3(0.72, 0.66, 0.55), n.b) * rib;
-    col = stone * (uAmb * (0.10 + 0.32 * nz + 0.75 * smoothstep(-0.2, -1.0, q)) * (0.55 + 0.45 * smoothstep(0.0, 5.0, h)) + lamps(vP, nn, 0.4) * 2.4);
-    col += uAmb * 0.16 * pow(max(0.0, m.g), 6.0) * nz * step(0.5, n.g + 0.1);
+  } else if (vI.x > 5.5) {               // dripstone: vI.y says which, vI.z how thick
+    col = dripstone(v.x * vS, vP.y, int(vI.y), vI.z * vS, fract(vI.y) * 40.0, px * vS, al);
   } else if (vI.x > 4.5) {               // a heron on the wing: vI.y beats, vI.w is where it heads
     vec2 p = v * vec2(sign(vI.w), 1.0); float f = vI.y; p.y += 0.05 * f;
     vec3 slate = vec3(0.34, 0.40, 0.47), pale = vec3(0.74, 0.74, 0.71), ink = vec3(0.07, 0.085, 0.11); vec3 lit = uAmb * 1.05 + uMoonCol * uFog.y * 0.10;
@@ -688,7 +739,7 @@ void main() {
     if (s.bamboo) { const b = s.bamboo, a = t - 0.25 + 0.0 - b.knock, fill = clamp(1 - (b.next - simT) / 14); const tip = a < 1.6 ? Math.sin(clamp(a / 0.35) * 1.57) * (a < 0.7 ? 1 : 1 - smooth(0.7, 1.25, a)) : 0; pl.push([b.y, [b.x, 0.62, b.y, 0.72, 2, 0.32 - 0.12 * fill - 0.75 * tip, 0, 1]]); }
     if (s.crickets) pl.push([s.crickets.y + 0.01, [s.crickets.x - 0.01, 0.37, s.crickets.y, 0.34, 3, 0.1, 1.5, 1]]);
     if (s.crickets) pl.push([s.crickets.y, [s.crickets.x, 0.72, s.crickets.y, 0.13, 4, clamp(1 - (t - s.crickets.last) * 2), 0, 1]]);
-    if (s.world === 'cave') PILLARS.forEach(([x, z, r], i) => pl.push([z - r - 0.4, [x, 6.3, z, 6.5, 6, 0.31 * i + 0.1, r / 6.5, 1]]));
+    if (s.world === 'cave') PILLARS.forEach(([x, z, r], i) => pl.push([z - r - 0.4, [x, 6.1, z, 6.5, 6, i + 0.31 * i + 0.1, r / 6.5, 1]]));
     pl.sort((a, b) => b[0] - a[0]);
     propSlices = Array.from({ length: SLICES }, () => [0, 0]);
     pl.forEach(([z, d], i) => { props.data.set(d, i * 8); const q = propSlices[slice(z)]; if (!q[1]) q[0] = i; q[1]++; });

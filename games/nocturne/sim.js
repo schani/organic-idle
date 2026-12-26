@@ -39,15 +39,15 @@ export const meta = {
     kinds: { lo: 1.6, hi: 13.8, desc: 'effective number of kinds living here' },
     rests: { lo: 0.025, hi: 0.95, desc: 'share of the dark with five voices or fewer, over the last nights' },
     insects: { lo: 0.1, hi: 1.7, desc: 'food in the air' },
-    bats: { lo: 0.25, hi: 9, desc: 'hunters' },
+    bats: { lo: 0.17, hi: 9, desc: 'hunters' },
     accord: { lo: 0.12, hi: 0.8, desc: 'how far the leading choir is from chance: in step, in turns or in waves' },
     clarity: { lo: 0.36, hi: 0.975, desc: 'how much of a call is not masked' },
     tadpoles: { lo: 35, hi: 480, desc: 'tadpoles in the water, over the last night' },
   },
   worlds: {
     tarn: {
-      title: 'The tarn', desc: 'A lake under a glacier. Ice comes and goes with the seasons, floes carry the singers about, the northern lights silence everyone.',
-      vitals: { frogs: { lo: 12, hi: 125 }, kinds: { lo: 1.4, hi: 13.5 }, rests: { lo: 0.1, hi: 0.96 }, bats: { lo: 0.2, hi: 5.5, desc: 'hunters: one white owl' }, accord: { lo: 0.1, hi: 0.92 }, clarity: { lo: 0.26, hi: 0.96 }, tadpoles: { lo: 20, hi: 400 } },
+      title: 'The tarn', desc: 'A lake under a glacier. Ice comes and goes with the seasons, floes carry the singers about, few sing at once, the northern lights silence them all.',
+      vitals: { frogs: { lo: 10, hi: 90 }, kinds: { lo: 1.4, hi: 8 }, rests: { lo: 0.08, hi: 0.94, desc: 'share of the dark with two voices or fewer, over the last nights' }, bats: { lo: 0.2, hi: 5.5, desc: 'hunters: one white owl' }, accord: { lo: 0.18, hi: 0.93 }, clarity: { lo: 0.26, hi: 0.985 }, tadpoles: { lo: 15, hi: 330 } },
     },
     cave: {
       title: 'The cave', desc: 'No moon and no weather. The far wall repeats everything after two seconds, bats feed the pool once a day, blind hunters listen.',
@@ -109,7 +109,7 @@ const LANDS = {
     pitch: [0.15, 2.85], troop: [11, 6], come: 0.05, sick: 34, seed: [[36, 0.55], [30, 1.45], [24, 2.35]], root: 3.3, pads: 26, heron: 1, prey: 0.0041,
   },
   tarn: {
-    shore: tarnShore, temp: 5, warm: 1.8, year: 2.2, swing: 6.5, like: [-1, 10], bug: [-6, 14], carry: 1.9, life: 1.9, algae: 0.8,
+    shore: tarnShore, temp: 5, warm: 1.8, year: 2.2, swing: 6.5, like: [-1, 10], bug: [-6, 14], carry: 1.9, life: 1.9, algae: 0.72, few: 1,
     pitch: [0.02, 1.35], troop: [8, 4], come: 0.036, sick: 38, seed: [[16, 0.2], [13, 0.7], [11, 1.2]], root: 9, pads: 13, floes: 1, ice: 3.0, prey: 0.0036,
   },
   cave: {
@@ -285,7 +285,7 @@ function build(s, f, rng) {
     env.tempo = Math.exp(0.045 * (env.temp - 17));
     env.wind = noWeather ? 0.35 : smooth(-0.3, 1.6, s.wind) * (LAND.echo ? 0.15 : 1);
     // Wind and rain drown the beat, and a chorus long in step grows deaf to itself.
-    env.hear = (1.35 - 1.35 * env.wind - (s.raining && !LAND.echo ? 0.35 : 0)) * (1.65 - 1.6 * s.acc);
+    env.hear = (1.35 - 1.1 * env.wind - (s.raining && !LAND.echo ? 0.35 : 0)) * (1.65 - 1.6 * s.acc);
     env.humid = noWeather ? 0 : Math.min(1.3, 0.5 * Math.exp(0.55 * s.wet));
   }
 
@@ -416,7 +416,7 @@ function build(s, f, rng) {
     last[i] = tc;
     if (LAND.echo) { const slot = s.tick % 16, e = s.echo; e.push(slot, sp[i], li, Math.round((tc - Math.floor(tc)) * 1000) / 1000, pi); }
     if (!noHunger) fat[i] -= 0.0026 * (0.3 + 2.4 * push * push * push) * (0.7 + 0.12 * notes[i]);
-    tire[i] += 0.024 * (0.5 + push) * (0.75 + 0.08 * notes[i]);
+    tire[i] += 0.024 * (0.5 + push) * (0.75 + 0.08 * notes[i]) * (1 + 10 * Math.max(0, 0.16 - s.rest));      // after loud nights they are hoarse
     if (nc < 9 || uid[i] % (nc < 20 ? 2 : 4) === 0) {            // the scribe follows a few voices, not all
       s.notes.push(fr(tc), pi, fr(xi / W), sp[i]);
       if (s.notes.length > 224) s.notes.splice(0, 72);
@@ -439,8 +439,8 @@ function build(s, f, rng) {
     hab[i] *= 0.9965;
     if (!sex[i]) tire[i] *= 0.97;
     const c = cellOf(x[i], y[i]);
-    if (!noHunger) {
-      const eat = 0.0042 * (on[i] ? 0.25 : dark > 0.3 ? 1 : 0.45) * (1 - fat[i]) * food[c] / (food[c] + 0.45) * 1.6;
+    if (!noHunger) {                                              // the strong hold the good spots
+      const eat = 0.0042 * (on[i] ? 0.25 : dark > 0.3 ? 1 : 0.45) * (1 - fat[i]) * (0.5 + fat[i]) * food[c] / (food[c] + 0.45) * 1.6;
       fat[i] += eat - 0.00115 * size * env.tempo;
       food[c] -= eat * 0.65 * size;
     } else fat[i] += 0.0042 * (1 - fat[i]) * food[c];
@@ -451,13 +451,13 @@ function build(s, f, rng) {
     if (!sex[i]) {
       if (on[i]) {
         const lost = usual[i] > 0.8 && near[i] < 0.35 * usual[i];
-        const drown = over[i] > 1.5 * near[i] + 2 ? 0.06 : 0;       // outnumbered in his own register, he gives way
+        const drown = over[i] > 1.5 * near[i] + 2 ? 0.06 : LAND.few ? 0.06 * near[i] / (near[i] + 3) : 0;       // outnumbered in his own register, he gives way
         const stop = (dark < 0.35 ? 0.3 : 0) + (tire[i] > 0.6 ? (tire[i] - 0.6) * 0.9 : 0) + (fat[i] < 0.26 ? 0.4 : 0) + (lost ? 0.22 : 0) + drown + 0.3 * smooth(0.45, 0.9, s.glow);
         if (quiet || rng.next() < stop) on[i] = 0;
       } else if (!quiet && dark > 0.4 && age[i] > 0.25 && fat[i] > 0.42 && tire[i] < 0.4) {
-        const n2 = near[i] * near[i];
+        const n2 = near[i] * near[i] * (LAND.few ? 0.05 : 1);
         const go = (0.013 + 0.25 * n2 / (4 + n2)) * (1.2 - tire[i] * 2.5) * (0.7 + 0.5 * env.humid) * (0.10 + 1.22 * Math.exp(-(((env.temp - LAND.like[0] - LAND.like[1] * warm[i]) / 2.7) ** 2)))      // each kind has its weather
-          / (1 + (over[i] / 4) ** 2) * (1 - 0.97 * smooth(0.25, 0.7, s.glow));                                                  // and waits for a gap in his register
+          / (1 + ((over[i] + (LAND.few ? 2.4 * near[i] : 0)) / 4) ** 2) * (1 - 0.97 * smooth(0.25, 0.7, s.glow));                                                  // and waits for a gap in his register
         if (rng.next() < go) { on[i] = 1; phase[i] = rng.next(); }
       }
       const roam = on[i] ? 0.0015 : dark > 0.3 ? 0.012 : 0.02;
@@ -494,7 +494,7 @@ function build(s, f, rng) {
       if (dp * dp < 2.5) suitors++;
       if (v > best) { best = v; pick = j; }
     }
-    if (rng.next() * (suitors + 1.5) > suitors) { pick = -1; busy[i] = now() + 70; }      // with few to compare she waits
+    if (rng.next() * (suitors + (LAND.few ? 0.3 : 1.5)) > suitors) { pick = -1; busy[i] = now() + 70; }      // with few to compare she waits
     goal[i] = pick;
   }
 
@@ -724,6 +724,8 @@ function build(s, f, rng) {
     return true;
   }
 
+  // A narrow register has room for few kinds.
+  const full = () => LAND.few && s.kinds.filter(Boolean).length > 4 && count.reduce((a, b) => a + b, 0) > 18;
   // Strangers, splits and extinctions.
   function census() {
     count.fill(0);
@@ -737,7 +739,7 @@ function build(s, f, rng) {
         s.kinds[k] = null;
         continue;
       }
-      if (count[k] < 16) continue;
+      if (count[k] < 16 || full()) continue;
       const v = [];
       for (let i = 0; i < MAX; i++) if (uid[i] && sp[i] === k) v.push([(pitch[i] + pref[i]) / 2, i]);
       v.sort((a, b) => a[0] - b[0]);
@@ -754,7 +756,8 @@ function build(s, f, rng) {
         emit('split', { kind: s.kinds[n].name, from: q.name });
       }
     }
-    if (env.dark > 0.5 && rng.chance(LAND.come * (0.6 + (55 / (10 + count.reduce((a, b) => a + b, 0))) ** 1.5))) stranger();      // room draws them
+    const all = count.reduce((a, b) => a + b, 0);
+    if (env.dark > 0.5 && rng.chance(LAND.come * (0.6 + (55 / (10 + all)) ** 1.5) * (1 + 4 * (Math.max(...count) / (all + 1)) ** 4)) && !full()) stranger();      // room draws them, and sameness
   }
   function stranger() {
     const k = troop(LAND.troop[0] + rng.int(LAND.troop[1]), mix(LAND.pitch[0], LAND.pitch[1], unlike((q) => (q.pitch - LAND.pitch[0]) / (LAND.pitch[1] - LAND.pitch[0]))), true);
@@ -794,9 +797,10 @@ function build(s, f, rng) {
     }
     if (cn > 3) s.uni += (co / cn - s.uni) * 0.04;
     if (nc >= 4) s.clr += (clr / nc - s.clr) * 0.03;
-    if (env.dark > 0.8) s.rest += ((nc <= 5 ? 1 : 0) - s.rest) * 0.0014;
+    if (env.dark > 0.8) s.rest += ((nc <= (LAND.few ? 2 : 5) ? 1 : 0) - s.rest) * 0.0014;
     s.rnow = wsum ? rsum / wsum : 0;
-    if (loudest >= 5) {
+    const least = LAND.few ? 3 : 5;
+    if (loudest >= least) {
       let a = 0, b = 0;
       r1 = R[top];
       const wa = new Float32Array(16), wb = new Float32Array(16);
@@ -811,7 +815,7 @@ function build(s, f, rng) {
       for (let m = 0; m < 16; m++) wave = Math.max(wave, Math.hypot(wa[m], wb[m]) / loudest);
     }
     const lone = 0.5 + 0.55 / Math.sqrt(loudest || 1);      // chance alignment shrinks with numbers
-    if (loudest >= 5) s.acc += (clamp((Math.max(r1, r2, wave) - lone + 0.06) / (1.06 - lone), 0, 1) - s.acc) * 0.003;
+    if (loudest >= least) s.acc += (clamp((Math.max(r1, r2, wave) - lone + 0.06) / (1.06 - lone), 0, 1) - s.acc) * 0.003;
     const form = nc >= 2 && nc <= 4 ? 'duet' : nc < 6 ? '' : r1 > 0.72 ? (locked && loose ? 'chimera' : 'unison') : r2 > lone && r1 < 0.45 ? 'antiphon' : wave > lone && r1 < 0.62 ? 'wave' : 'thicket';
     if (form === s.form) s.formT++; else { s.formT = Math.max(0, s.formT - 3); if (!s.formT) { s.form = form; s.formDone = 0; } }
 

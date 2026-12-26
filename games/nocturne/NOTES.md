@@ -7,17 +7,17 @@ Frogs are heritable pulse-coupled oscillators. `sim.js` is the water, `view.js` 
 - Listening pulls near neighbours into step, far ones into waves or gaps. Wind and rain drown the beat; a chorus long in step grows deaf to itself.
 - Exact unison fuses, near misses mask, so a common pitch pays for being common.
 - Calling together hides a frog; calling alone draws the hunter. Each strike sends a fright outward at 7 m/s: that is the hush.
-- Calling and eggs burn fat; only insects restore it, and hungry frogs fall silent.
+- Calling and eggs burn fat; only insects restore it, and hungry frogs fall silent. The fat hold the best spots, so in a famine a few still breed. After loud nights all tire sooner.
 - Females take the loud, clear, unusual voice near their own pitch, mostly on humid nights.
 - Tadpoles share one algae bed, which pads shade. Koi eat them in open water, then leave hungry.
-- Mould follows the square of a kind's numbers. Strangers come most nights, more to an empty water.
+- Mould follows the square of a kind's numbers. Strangers come most nights, more to an empty water or one ruled by a single kind.
 - Warmth sets the tempo and which kinds sing tonight. A year is 12 nights, a moon 29.
 - Dew above what the leaves hold is halved each morning, so a night away does not buy everything. Late uses: a new water (4000), singing a leaf back (900).
 
 ## Worlds
 
 One water is awake; the others wait as they were left. The paper boat (last unlock) founds a new one from a songbook leaf: its voices, pitch, rhythm and listening, sing there first. Tools, dew, book and score travel. Same law, other `LANDS` numbers.
-- Tarn: ice grows and breaks into drifting floes; aurora silences the chorus and lights it for the owl; low pitches, long reach, few callers.
+- Tarn: ice grows and breaks into drifting floes; aurora silences the chorus and lights it for the owl; low pitches, long reach. A crowded register silences itself (`few`): two or three voices at once, five kinds at most in a full water.
 - Cave: no moon, almost no weather. Calls return after 1.9 s and pull on the beat; bats feed the pool at dawn; olms hunt under water, stones are safe.
 
 ## Reading it
