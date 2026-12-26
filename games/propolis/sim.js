@@ -80,7 +80,7 @@ export const meta = {
     hollow: {
       title: 'Hollow gum', desc: 'Stingless bees in a log. Brood is walled up over its food, beside cells just closed, so the comb turns as a spiral. Resin keeps the beetles out.',
       vitals: {
-        bees: { lo: 120, hi: 900 }, brood: { lo: 15, hi: 620, desc: 'cells of brood' }, honey: { lo: 15, hi: 560 }, pollen: { lo: 25, hi: 420, desc: 'pollen in the pots, mean of the last year' }, warmth: { lo: 18, hi: 39 }, mites: { lo: 0.02, hi: 8, desc: 'beetles and fouled cells per hundred bees, mean of the last year' }, comb: { lo: 450, hi: 1650, desc: 'cells of brood and pots' }, nectar: { lo: 5, hi: 65 }, queen: { lo: 8, hi: 100 },
+        bees: { lo: 120, hi: 900 }, brood: { lo: 15, hi: 620, desc: 'cells of brood' }, honey: { lo: 15, hi: 560 }, pollen: { lo: 25, hi: 500, desc: 'pollen in the pots, mean of the last year' }, warmth: { lo: 18, hi: 39 }, mites: { lo: 0.02, hi: 8, desc: 'beetles and fouled cells per hundred bees, mean of the last year' }, comb: { lo: 450, hi: 1650, desc: 'cells of brood and pots' }, nectar: { lo: 5, hi: 65 }, queen: { lo: 8, hi: 100 },
         resin: { lo: 30, hi: 270, desc: 'resin in the pots' },
       },
     },
