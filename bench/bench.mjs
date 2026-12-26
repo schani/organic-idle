@@ -73,7 +73,7 @@ export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log =
       const d = names.map((v) => [v, mean(rs.map((r) => r.drift[v]))]).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))[0];
       if (rs.length >= 3) check(`no shared drift (${p})`, Math.abs(d[1]) < LIMITS.seedDrift, `${d[0]} ${f2(d[1])} sd`);
     }
-    each('steady cost', (r) => cost(r) < LIMITS.slowdown, (r) => `late/early ${f2(cost(r))}`);
+    each('steady cost', (r) => r.slowdown < LIMITS.slowdown, (r) => `late/early ${f2(r.slowdown)}`);
     each('bounded state', (r) => r.size[1] / r.size[0] < LIMITS.growth || r.size[1] < 20000, (r) => `${r.size[0]} → ${r.size[1]} chars`);
     if (home.length) {
       const use = names.map((v) => {
@@ -120,7 +120,7 @@ export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log =
     check(`hurts: ${s}`, rs.some((r) => r.felt), '');
   }
 
-  const tick = mean(runs.flatMap((r) => r.tickMs));
+  const tick = mean(runs.map((r) => r.tickMs));
   const report = {
     game: meta.id, title: meta.title, mode: modeName, wallSeconds: (Date.now() - started) / 1000,
     simHours: list.reduce((s, j) => s + (j.seconds ?? 0), 0) / H, tickMs: tick, ticksPerSecond: meta.ticksPerSecond,
@@ -135,8 +135,6 @@ export async function bench(simPath, modeName = 'quick', { jobs = 4, only, log =
 }
 
 const tag = (j) => [j.kind === 'run' ? '' : j.kind, j.world, j.policy, j.ablate ?? j.shock, `s${j.seed}`].filter(Boolean).join('/');
-const median = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
-const cost = (r) => { const q = r.tickMs.length >> 2; return median(r.tickMs.slice(-q)) / median(r.tickMs.slice(q, 2 * q)); };
 
 function pool(list, n, log) {
   const out = new Array(list.length);

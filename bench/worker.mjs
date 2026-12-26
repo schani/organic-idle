@@ -19,7 +19,6 @@ const policies = {
     for (let i = 0; i < 20 && sim.act(a.id, p); i++);
   },
 };
-// Thread CPU time, so a busy machine does not read as a slowdown.
 const cpu = () => { const u = process.threadCpuUsage(); return (u.user + u.system) / 1000; };
 const spot = (rng) => ({ x: rng.next(), y: rng.next(), x2: rng.next(), y2: rng.next() });
 
@@ -33,7 +32,7 @@ async function run(job) {
   return job.kind === 'reload' ? reload(mod, job) : simulate(mod, job);
 }
 
-function simulate({ meta: home, createSim, bots = {} }, job) {
+function simulate({ meta: home, createSim, loadSim, bots = {} }, job) {
   const meta = { ...home, vitals: { ...home.vitals, ...home.worlds?.[job.world]?.vitals } };
   const tps = meta.ticksPerSecond;
   const vitals = Object.keys(meta.vitals);
@@ -52,9 +51,9 @@ function simulate({ meta: home, createSim, bots = {} }, job) {
   const events = [];
   const unlockAt = {};
   const collection = [];
-  const chunk = [];
   let size0 = 0, t0 = cpu();
-  const chunkTicks = Math.max(1, Math.floor(ticks / 200));
+  const snaps = { early: [], late: [] };
+  const snapAt = new Map([[0.3, 'early'], [0.4, 'early'], [0.5, 'early'], [0.8, 'late'], [0.9, 'late'], [1, 'late']].map(([q, k]) => [Math.round(ticks * q), k]));
 
   for (let t = 1; t <= ticks; t++) {
     sim.tick();
@@ -71,16 +70,27 @@ function simulate({ meta: home, createSim, bots = {} }, job) {
       collection.push(sim.progress().collection);
     }
     if (t === ticks >> 1) size0 = sim.save().length;
-    if (t % chunkTicks === 0) { const n = cpu(); chunk.push((n - t0) / chunkTicks); t0 = n; }
+    if (job.kind === 'run' && snapAt.has(t)) snaps[snapAt.get(t)].push(sim.save());
   }
+  const tickMs = (cpu() - t0) / ticks;
   const p = sim.progress();
   const record = analyse({ meta, series, events, every, warm, ticks, shockAt });
   return {
     job, ...record,
-    tickMs: chunk, size: [size0, sim.save().length],
+    tickMs, slowdown: job.kind === 'run' ? slowdown(loadSim, snaps, tickMs) : 1, size: [size0, sim.save().length],
     progress: { score: p.score, unlocks: unlockAt, collection: thin(collection, 60) },
     charts: Object.fromEntries(vitals.map((v) => [v, thin(series[v], 240)])),
   };
+}
+
+// Late worlds against early ones, timed in turns so that core switches hit both alike.
+function slowdown(loadSim, { early, late }, tickMs) {
+  const n = Math.max(20, Math.ceil(3 / tickMs));
+  const a = early.map(loadSim), b = late.map(loadSim);
+  const time = (sims) => { const t = cpu(); for (const s of sims) { for (let i = 0; i < n; i++) s.tick(); s.drainEvents(); } return cpu() - t; };
+  time(a); time(b);
+  const r = Array.from({ length: 15 }, (_, i) => (i % 2 ? 1 / (time(a) / time(b)) : time(b) / time(a))).sort((x, y) => x - y);
+  return r[7];
 }
 
 function reload({ meta, createSim, loadSim, bots = {} }, job) {
