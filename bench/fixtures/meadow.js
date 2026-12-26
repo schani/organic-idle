@@ -6,7 +6,7 @@ export function meadow(flaw = null) {
     id: `meadow${flaw ? '-' + flaw : ''}`, title: 'Meadow', ticksPerSecond: 1, warmup: 1800, botEvery: 5, offlineCap: 8 * 3600,
     vitals: {
       grass: { lo: 0.4, hi: 100, desc: 'standing grass' },
-      hares: { lo: 0.5, hi: 60, desc: 'hares' },
+      hares: { lo: 0.5, hi: 90, desc: 'hares' },
       foxes: { lo: 0.1, hi: 20, desc: 'foxes' },
       rain: { lo: 0.2, hi: 1.8, desc: 'rainfall' },
     },
@@ -28,13 +28,14 @@ export function meadow(flaw = null) {
       tick() {
         s.t++;
         if (flaw === 'frozen') return;
+        if (flaw === 'hoarding') s.junk = `${s.junk ?? ''}acorn `;
         if (flaw === 'slowing') for (let i = 3 * s.t; i > 0; i--) s.toil = Math.sqrt(i + (s.toil ?? 0));
         if (flaw === 'clock') {
           const p = s.t / 600;
           s.grass = 40 + 20 * Math.sin(p); s.hares = 20 + 8 * Math.cos(p); s.foxes = 5 + 2 * Math.sin(p + 1); s.rain = 1 + 0.4 * Math.cos(p + 2);
         } else {
           const h = 0.02;
-          s.rain += (1 - s.rain) * 0.003 + rng.gauss() * 0.016;
+          s.rain += (1 + (flaw === 'ageing' ? s.t / 240000 : 0) - s.rain) * 0.003 + rng.gauss() * 0.016;
           s.rain = Math.max(0.05, s.rain);
           const eat = off('grazing') ? 0 : (0.05 * s.grass * s.hares) / (1 + 0.03 * s.grass);
           const kill = off('predation') ? 0 : (0.3 * s.hares ** 2 * s.foxes) / (40 + s.hares ** 2);

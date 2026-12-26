@@ -1,7 +1,7 @@
 // Runs one job (one seed × policy × ablation/shock) and posts back a compact record.
 import { parentPort } from 'node:worker_threads';
 import { makeRng } from '../shared/rng.js';
-import { analyse, thin } from './checks.mjs';
+import { analyse, thin, mean } from './checks.mjs';
 
 const policies = {
   afk: () => {},
@@ -51,7 +51,7 @@ function simulate({ meta: home, createSim, loadSim, bots = {} }, job) {
   const events = [];
   const unlockAt = {};
   const collection = [];
-  let size0 = 0, t0 = cpu();
+  const t0 = cpu();
   const snaps = { early: [], late: [] };
   const snapAt = new Map([5, 6, 7, 8, 9, 10, 15, 16, 17, 18, 19, 20].map((q) => [Math.round((ticks * q) / 20), q <= 10 ? 'early' : 'late']));
 
@@ -72,7 +72,6 @@ function simulate({ meta: home, createSim, loadSim, bots = {} }, job) {
       collection.push(sim.progress().collection);
     }
     if (marks.has(t)) marks.set(t, cpu());
-    if (t === ticks >> 1) size0 = sim.save().length;
     if (job.kind === 'run' && snapAt.has(t)) snaps[snapAt.get(t)].push(sim.save());
   }
   const tickMs = (cpu() - t0) / ticks, [q1, q2, q3, q4] = marks.values();
@@ -81,7 +80,8 @@ function simulate({ meta: home, createSim, loadSim, bots = {} }, job) {
   return {
     job, ...record,
     // Real growth shows both in the live world and in reloaded ones.
-    tickMs, slowdown: job.kind === 'run' ? Math.min((q4 - q3) / (q2 - q1), slowdown(loadSim, snaps, tickMs)) : 1, size: [size0, sim.save().length],
+    tickMs, slowdown: job.kind === 'run' ? Math.min((q4 - q3) / (q2 - q1), slowdown(loadSim, snaps, tickMs)) : 1,
+    size: [snaps.early, snaps.late].map((a) => Math.round(mean(a.map((x) => x.length)))),
     progress: { score: p.score, unlocks: unlockAt, collection: thin(collection, 60) },
     charts: Object.fromEntries(vitals.map((v) => [v, thin(series[v], 240)])),
   };

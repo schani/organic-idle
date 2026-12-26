@@ -8,7 +8,8 @@ export const LIMITS = {
   loop: 0.85,          // autocorrelation of a repeating loop
   drift: 2,            // |mean(Q4) - mean(Q3)| in SDs, single run; a day is short enough to catch slow wandering
   soakDrift: 1.25,     // same over two weeks, where wandering averages out
-  seedDrift: 0.5,      // same, signed and averaged over seeds
+  sharedDrift: 1,      // same, signed and averaged over n runs, times √n: a steady trend moves every run the same way
+  policyDrift: 0.75,   // same, for one way of playing
   eventTypes: 4,       // distinct event types in the last quarter
   slowdown: 1.6,       // late / early tick cost
   growth: 1.25,        // save size at the end / at half time: a world may fill up, not keep swelling
