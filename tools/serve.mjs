@@ -1,3 +1,6 @@
 import { serve } from './static.mjs';
-const { port } = await serve(Number(process.env.PORT ?? 4173));
-console.log(`http://localhost:${port}`);
+
+const first = Number(process.env.PORT ?? 4173);
+for (let port = first; ; port++) {
+  try { await serve(port); console.log(`http://localhost:${port}`); break; } catch (e) { if (e.code !== 'EADDRINUSE' || port > first + 20) throw e; }
+}

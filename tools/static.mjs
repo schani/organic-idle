@@ -25,5 +25,5 @@ export function serve(port = 0) {
       res.end(body);
     } catch { res.writeHead(404); res.end('not found'); }
   });
-  return new Promise((ok) => server.listen(port, '127.0.0.1', () => ok({ server, port: server.address().port })));
+  return new Promise((ok, no) => server.once('error', no).listen(port, '127.0.0.1', () => ok({ server, port: server.address().port })));
 }

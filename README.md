@@ -2,7 +2,7 @@
 
 Ten idle worlds. Each runs by itself; you nudge it.
 
-    npm start        # http://localhost:4173, nothing to install or build
+    npm start        # prints the address, nothing to install or build
 
 `stability.html` shows the benchmark results.
 
