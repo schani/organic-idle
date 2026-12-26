@@ -47,11 +47,11 @@ export const meta = {
   worlds: {
     tarn: {
       title: 'The tarn', desc: 'A lake under a glacier. Ice comes and goes with the seasons, floes carry the singers about, few sing at once, the northern lights silence them all.',
-      vitals: { frogs: { lo: 10, hi: 90 }, kinds: { lo: 1.4, hi: 8 }, rests: { lo: 0.08, hi: 0.94, desc: 'share of the dark with two voices or fewer, over the last nights' }, bats: { lo: 0.2, hi: 5.5, desc: 'hunters: one white owl' }, accord: { lo: 0.18, hi: 0.93 }, clarity: { lo: 0.26, hi: 0.985 }, tadpoles: { lo: 15, hi: 330 } },
+      vitals: { frogs: { lo: 7, hi: 90 }, kinds: { lo: 1.4, hi: 8 }, rests: { lo: 0.08, hi: 0.94, desc: 'share of the dark with two voices or fewer, over the last nights' }, bats: { lo: 0.2, hi: 5.5, desc: 'hunters: one white owl' }, accord: { lo: 0.18, hi: 0.93 }, clarity: { lo: 0.26, hi: 0.985 }, tadpoles: { lo: 15, hi: 330 } },
     },
     cave: {
       title: 'The cave', desc: 'No moon and no weather. The far wall repeats everything after two seconds, bats feed the pool once a day, blind hunters listen.',
-      vitals: { frogs: { lo: 28, hi: 200 }, rests: { lo: 0.015, hi: 0.75 }, insects: { lo: 0.15, hi: 1.4 }, bats: { lo: 0.6, hi: 8, desc: 'hunters: olms under the water' }, accord: { lo: 0.05, hi: 0.75 }, clarity: { lo: 0.26, hi: 0.93 }, tadpoles: { lo: 60, hi: 620 } },
+      vitals: { frogs: { lo: 28, hi: 200 }, rests: { lo: 0.015, hi: 0.75 }, insects: { lo: 0.15, hi: 1.4 }, bats: { lo: 0.6, hi: 8, desc: 'hunters: olms under the water' }, accord: { lo: 0.03, hi: 0.75 }, clarity: { lo: 0.26, hi: 0.93 }, tadpoles: { lo: 60, hi: 620 } },
     },
   },
   forces: {
