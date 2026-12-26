@@ -24,7 +24,7 @@ export const meta = {
   ticksPerSecond,          // low is good; the view interpolates
   warmup,                  // sim seconds before the bands apply
   botEvery,                // sim seconds between bot decisions
-  offlineCap,              // sim seconds of catch-up after time away
+  offlineCap,              // sim seconds of catch-up after time away (it must run in well under 30 s)
   cycle,                   // optional: length in sim seconds of a forced day or year
   vitals: { name: { lo, hi, desc } },   // 5–8 numbers that say whether the world is well
   forces: { name: 'what it does' },     // 5–8 opposing mechanisms, each removable. Or { desc, policy: 'greedy' } if it needs unlocks

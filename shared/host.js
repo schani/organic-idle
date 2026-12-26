@@ -1,8 +1,11 @@
 // Runs a sim in the browser: fixed-step loop, speed, autosave, offline catch-up.
 // Views read `h.sim`; the only way to change it is `h.act`.
 import { makeRng } from './rng.js';
+import { load, store } from './store.js';
 
 const params = new URLSearchParams(location.search);
+const debug = ['warp', 'seed', 'fresh', 'nosave'].some((k) => params.has(k));
+const stored = debug ? null : await load(location.pathname.split('/').filter((p) => p && p !== 'index.html').at(-1));
 const num = (k, d) => (params.has(k) ? Number(params.get(k)) : d);
 
 /**
@@ -14,24 +17,18 @@ const num = (k, d) => (params.has(k) ? Number(params.get(k)) : d);
  */
 export function startHost({ module, frame, onEvents = () => {} }) {
   const { meta, createSim, loadSim, bots = {} } = module;
-  const key = `vivarium:${meta.id}`;
   const tps = meta.ticksPerSecond;
-  const debug = params.has('warp') || params.has('seed') || params.has('fresh') || params.has('nosave');
   const bot = bots[params.get('bot')];
   const botRng = makeRng(99);
   const botTicks = Math.max(1, Math.round((meta.botEvery ?? 5) * tps));
 
   let sim, ticks = 0, owed = 0, last = performance.now(), hiddenAt = 0, lastSave = 0;
 
-  const read = () => {
-    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
-  };
   const boot = () => {
-    const saved = debug ? null : read();
-    if (saved) {
+    if (stored) {
       try {
-        sim = loadSim(saved.sim);
-        startCatchup((Date.now() - saved.at) / 1000);
+        sim = loadSim(stored.sim);
+        startCatchup((Date.now() - stored.at) / 1000);
         return;
       } catch (e) { console.warn('save discarded', e); }
     }
@@ -46,10 +43,7 @@ export function startHost({ module, frame, onEvents = () => {} }) {
     ready: false,
     setSpeed(s) { h.speed = s; },
     act(id, args = {}) { return sim.act(id, args); },
-    save() {
-      if (debug) return;
-      try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), sim: sim.save() })); } catch { /* storage full or blocked */ }
-    },
+    save: () => (debug ? null : store(meta.id, { at: Date.now(), sim: sim.save() })),
     reset(seed = (Math.random() * 2 ** 31) | 0) {
       sim = createSim({ seed });
       h.catchup = null;
@@ -59,7 +53,7 @@ export function startHost({ module, frame, onEvents = () => {} }) {
 
   function startCatchup(seconds) {
     const total = Math.min(seconds, meta.offlineCap ?? 8 * 3600);
-    if (total > 5) h.catchup = { done: 0, total, wall: performance.now(), limit: 12000 };
+    if (total > 5) h.catchup = { done: 0, total, wall: performance.now(), limit: 30000 };
   }
 
   function step() {
@@ -75,7 +69,7 @@ export function startHost({ module, frame, onEvents = () => {} }) {
     const t0 = performance.now();
     if (h.catchup) {
       const c = h.catchup;
-      const budget = c.limit === Infinity ? 200 : 14;
+      const budget = c.limit === Infinity ? 200 : 40;
       while (c.done < c.total && performance.now() - t0 < budget) { step(); c.done += 1 / tps; }
       sim.drainEvents();
       if (c.done >= c.total || now - c.wall > c.limit) h.catchup = null;
