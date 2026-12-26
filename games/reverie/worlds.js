@@ -85,6 +85,6 @@ export const WORLD = {
       return o.flatMap((r) => NUCLEI[r].slice(0, 2));
     },
     lamp: [0.8, 0.5], pendulum: [0.08, 0.14], mids: 0.26, short: 0.7,
-    great: [], P: { k0: 28, u: 0.5, tr: 60, we: 0.35, r0: 0.012, gi: 1, breath: 0.3, heed: 500, wean: 0.08, fill: 30, clasp: 0.85, pass: 0.2, tp: 12, tm: 10, tire: 0.2, adDec: 0.985 },
+    great: [], P: { k0: 28, u: 0.5, tr: 60, we: 0.35, r0: 0.012, gi: 1, breath: 0.3, heed: 500, wean: 0.08, fill: 30, room: 10, clasp: 0.85, pass: 0.2, tp: 12, tm: 10, tire: 0.2, adDec: 0.985 },
   },
 };

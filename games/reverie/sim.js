@@ -16,7 +16,7 @@ export const P = {
   we: 0.25, wei: 0.15, wi: 0.2, wmax: 0.9,
   leak: 0.72, noise: 0.35, i0: 0.05, adDec: 0.97, tr: 40, u: 0.35,
   ap: 0.0014, am: 0.0042, tp: 5, tm: 7, ai: 0.002, aiBias: 0.15,
-  seed: 0.0004, r0: 0.01, hom: 0.05, hand: 0.03, heed: 215, fill: 3, sharp: 2.5,
+  seed: 0.0004, r0: 0.01, hom: 0.05, hand: 0.03, heed: 215, fill: 3, brim: 3, room: 4, stale: 0.08, youth: 0.5, lit: 0.3, slack: 2, sharp: 2.5,
   sup: 0.01, cost: 0.004, wtop: 1.4, wither: 0.055, reach: 0.6, pw: 0.03, ps: 0.6, rs: 0.8,
   gi: 2, salt: 1.6, brink: 1, pump: 0.3, renew: 30, grow: 0.013, span: 600000, wear: 0.4, cued: 1.3, bind: 0.15, breath: 0, tire: 0.12, wean: 0, keep: 5, hops: 4, grip: 0.85, clasp: 0, pass: 0.4, lucid: 0.08,
 };
@@ -29,7 +29,7 @@ export const meta = {
   vitals: {
     rate: { lo: 0.25, hi: 3, desc: 'how often a cell fires, per second of its own time' },
     chain: { lo: 0.82, hi: 0.99, desc: 'sparks lit by each spark: below one it dies out, at one it never ends' },
-    unison: { lo: 0.012, hi: 0.24, desc: 'largest share of cells to fire at one moment lately: too much is a seizure' },
+    unison: { lo: 0.012, hi: 0.27, desc: 'largest share of cells to fire at one moment lately: too much is a seizure' },
     shared: { lo: 0.42, hi: 0.92, desc: 'how evenly the cells share the work: low when some fall silent and others run wild' },
     energy: { lo: 0.45, hi: 0.92, desc: 'sugar and air left in the tissue' },
     tired: { lo: 0.05, hi: 1, desc: 'pressure to sleep' },
@@ -52,7 +52,7 @@ export const meta = {
     faint: 'the blood runs out',
   },
   worlds: {
-    octopus: { title: 'The Octopus', desc: 'Eight arms that tire, sleep and dream by themselves, and a small centre that hears them all.', vitals: { rate: { lo: 0.25, hi: 5 }, chain: { lo: 0.75, hi: 0.985 }, unison: { lo: 0.01, hi: 0.25 }, shared: { lo: 0.15, hi: 0.9 }, energy: { lo: 0.5, hi: 0.93 }, tired: { lo: 0.1, hi: 0.85 }, branches: { lo: 15, hi: 22 }, memory: { lo: 0.3, hi: 23.5 } } },
+    octopus: { title: 'The Octopus', desc: 'Eight arms that tire, sleep and dream by themselves, and a small centre that hears them all.', vitals: { rate: { lo: 0.18, hi: 5 }, chain: { lo: 0.75, hi: 0.985 }, unison: { lo: 0.01, hi: 0.25 }, shared: { lo: 0.15, hi: 0.9 }, energy: { lo: 0.5, hi: 0.93 }, tired: { lo: 0.1, hi: 0.85 }, branches: { lo: 15, hi: 22 }, memory: { lo: 0.3, hi: 23.5 } } },
     bird: { title: 'The Songbird', desc: 'Seven nuclei, seven syllables. What it dreams, it sings.', vitals: { rate: { lo: 0.6, hi: 6 }, chain: { lo: 0.77, hi: 0.996 }, unison: { lo: 0.03, hi: 0.35 }, shared: { lo: 0.42, hi: 0.9 }, energy: { lo: 0.65, hi: 0.95 }, branches: { lo: 21.5, hi: 31 }, memory: { lo: 0, hi: 18 } } },
   },
 };
@@ -68,7 +68,7 @@ export const GIFTS = [
   { id: 'whisper', cost: 1800, label: 'Whisper', text: 'Touch where a memory begins and it runs on by itself.' },
   { id: 'pendulum', cost: 2800, label: 'The Pendulum', text: 'Cells that keep time and send a wave at every beat.' },
   { id: 'tract', cost: 4200, label: 'Tract', text: 'Lay a long nerve from one place to another. A fifth takes the oldest one’s place.' },
-  { id: 'gild', cost: 5000, label: 'Gild', text: 'Lay solid leaf along one memory. It will never fade, and its cells will learn nothing else.' },
+  { id: 'gild', cost: 5000, label: 'Gild', text: 'Lay solid leaf along one memory. It will never fade, and no new cell settles there.' },
   { id: 'drift', cost: 5600, label: 'Drift', text: 'A dream can be carried out of this mind, into another.' },
 ];
 
@@ -138,7 +138,7 @@ const LAYOUT = {
   px: [Float32Array, N], py: [Float32Array, N], kind: [Uint8Array, N],
   tgt: [Uint16Array, N * K], w: [Float32Array, N * K], nOut: [Uint8Array, N],
   v: [Float32Array, N], ad: [Float32Array, N], res: [Float32Array, N], last: [Int32Array, N],
-  cnt: [Uint16Array, N], rate: [Float32Array, N], tag: [Float32Array, N], stim: [Int32Array, N],
+  cnt: [Uint16Array, N], rate: [Float32Array, N], load: [Float32Array, N], tag: [Float32Array, N], stim: [Int32Array, N],
   buf: [Float32Array, D * N], avb: [Uint16Array, D * N],
   en: [Float32Array, G], flow: [Float32Array, G], use: [Float32Array, G], calm: [Float32Array, G], hab: [Float32Array, G], feed: [Float32Array, G],
   acc: [Float32Array, IMPS * SEGS], accT: [Int32Array, IMPS * SEGS], fired: [Int32Array, IMPS * SEGS], driven: [Int32Array, IMPS * SEGS],
@@ -219,7 +219,7 @@ function born(seed, ablate, world, age) {
   const sim = wrap(s, A);
   for (let q = 0; q < age; q++) sim.tick();
   while (!ablate.length && (s.phase !== 'wake' || s.tired > 0.45 || s.deep + s.dream > 0)) sim.tick();
-  Object.assign(s, { leaf: 0, life: 0, journal: [], dreams: 0, nights: 0, heard: [], motifs: s.motifs.map((g, q) => ({ ...g, life: Math.round(g.life * (q + 1) / 3), wait: 100 + q * 45 })) });
+  Object.assign(s, { young: 1, leaf: 0, life: 0, journal: [], dreams: 0, nights: 0, heard: [], motifs: s.motifs.map((g, q) => ({ ...g, life: Math.round(g.life * (q + 1) / 3), wait: 100 + q * 45 })) });
   sim.drainEvents();
   return sim;
 }
@@ -240,7 +240,7 @@ function visitor(rng, wait, taken = [], land = WORLD.home) {
 function wake(str) {
   const { arrays, ...s } = JSON.parse(str);
   const A = {};
-  for (const k in LAYOUT) A[k] = unpack(arrays[k], LAYOUT[k]);
+  for (const k in LAYOUT) A[k] = arrays[k] ? unpack(arrays[k], LAYOUT[k]) : new LAYOUT[k][0](LAYOUT[k][1]);
   return wrap(s, A);
 }
 export function loadSim(str) { const { away, ...rest } = JSON.parse(str); return host(wake(JSON.stringify(rest)), away); }
@@ -274,7 +274,7 @@ function host(now, away) {
 function wrap(s, A) {
   const rng = makeRng(s.rng), land = WORLD[s.world], P = { ...HOME, ...land.P }, sings = s.world === 'bird';
   const zones = [s, ...s.arms], zoneOf = new Uint8Array(N), folk = new Array(REGIONS).fill(0), of = new Uint8Array(N);
-  const { salt, bulk, since, cen,  px, py, kind, tgt, w, nOut, v, ad, res, last, cnt, rate, tag, stim, buf, avb, en, flow, use, calm, hab, feed, acc, accT, fired, driven, side, sideT, thr, power, avS, avL, avT, avBox } = A;
+  const { salt, bulk, since, cen,  px, py, kind, tgt, w, nOut, v, ad, res, last, cnt, rate, load, tag, stim, buf, avb, en, flow, use, calm, hab, feed, acc, accT, fired, driven, side, sideT, thr, power, avS, avL, avT, avBox } = A;
   for (let i = 0; i < N; i++) of[i] = i < BORN ? land.region(i) : 0;
   const off = Object.fromEntries(Object.keys(meta.forces).map((f) => [f, s.ablate.includes(f)]));
   let events = [];
@@ -286,7 +286,7 @@ function wrap(s, A) {
   const near = Array.from({ length: G }, () => []);   // cells of a patch and of the ring around it
   const mem = new Int16Array(N * MEM).fill(-1);        // impression·segment codes a cell belongs to
   const size = new Uint8Array(IMPS * SEGS), sideN = new Uint8Array(IMPS), pathN = new Uint8Array(IMPS);
-  const sp = new Uint16Array(N), pop = new Uint8Array(G), gilt = new Uint8Array(N);
+  const sp = new Uint16Array(N), pop = new Uint8Array(G), gilt = new Int32Array(N);   // gilt: a bit for each gilded memory a cell lies on
   const tabP = new Float32Array(STDP), tabM = new Float32Array(STDP), rec = new Float32Array(512);
   for (let q = 0; q < STDP; q++) { tabP[q] = Math.exp(-q / P.tp); tabM[q] = Math.exp(-q / P.tm); }
   for (let q = 0; q < 512; q++) rec[q] = off.fatigue ? 0 : Math.exp(-q / P.tr);
@@ -366,7 +366,7 @@ function wrap(s, A) {
     s.unison = Math.max(s.unison * 0.9996, m / BORN);
 
     // only what is attended to is learned fast; what merely passes leaves less, and a whisper teaches nothing
-    const taught = s.strokes.some((st) => st.cue) ? 1 : 1 + P.heed * s.attend * s.attend;
+    const taught = s.strokes.some((st) => st.cue) ? 1 : 1 + P.heed * (1 + P.youth * (s.young || 0)) * s.attend * s.attend;
     const ap = off.learning ? 0 : P.ap, am = off.learning ? 0 : P.am;
     const hush = tone();
     for (let q = 0; q < m; q++) {
@@ -393,22 +393,24 @@ function wrap(s, A) {
         if (inh) { if (kind[j] < BASKET) w[y] -= P.ai * P.aiBias * 4 * w[y]; } else {
           avb[x] = av;
           const g = t + del[y] - last[j];
-          if (g < STDP && kind[j] < BASKET && !(firm && gilt[j])) w[y] -= am * (led && t - stim[j] < STDP ? heed * 0.5 : 1 - P.clasp * Math.min(1, tag[j]) * (1 - o.dream)) * tabM[g] * w[y] * 1.5 / (1 + 2 * w[y]);   // strong branches are stiff
+          if (g < STDP && kind[j] < BASKET && !(firm & gilt[j])) w[y] -= am * (led && t - stim[j] < STDP ? heed * 0.5 : 1 - P.clasp * Math.min(1, tag[j]) * (1 - o.dream)) * tabM[g] * w[y] * 1.5 / (1 + 2 * w[y]);   // strong branches are stiff
           if (led && P.wean && of[j] !== of[i] && !firm) w[y] -= P.wean * s.attend * s.attend * w[y];   // to learn one road is to unlearn the others
         }
       }
       if (inh) continue;
       if (mem[i * MEM] >= 0) witness(i, t);
+      // a cell that runs too fast, or hears enough already, learns less
+      const over = rate[i] > P.brim * P.r0 ? (P.brim * P.r0 / rate[i]) ** 2 : 1, room = over * (load[i] > P.room ? Math.max(0, 2 - load[i] / P.room) : 1);
       const sated = tag[i] > P.fill ? (P.fill / tag[i]) ** 2 : 1, ie = i * KIN + nIn[i], held = Math.min(1, tag[i]), fresh = 1 - P.grip * held * (1 - o.dream) + P.keep * held * o.dream;   // what was just learned holds until night, and dreams settle it
       for (let y = i * KIN; y < ie; y++) {
         const x = inn[y], pre = (x / K) | 0, g = t - last[pre] - del[x];
         if (g < 0 || g >= STDP) continue;
-        if (kind[pre] < BASKET) { if (firm && gilt[pre]) continue; const dw = ap * (led && t - stim[pre] < STDP ? heed * sated : fresh) * tabP[g] * (P.wmax - w[x]); w[x] += dw; tag[i] += dw * (led && heed > 1 ? s.attend : 0.1 * (1 - o.dream)); } else w[x] += P.ai * tabP[g] * (1 - w[x]);
+        if (kind[pre] < BASKET) { if (firm & gilt[pre]) continue; const dw = ap * (led && t - stim[pre] < STDP ? heed * sated : fresh) * room * tabP[g] * (P.wmax - w[x]); w[x] += dw; tag[i] += dw * (led && heed > 1 ? s.attend : 0.1 * (1 - o.dream)); } else w[x] += P.ai * tabP[g] * (1 - w[x]);
       }
       // under the hand, a cell reaches for the one that fires next; a whisper only asks
-      if (led && heed > 1 && !off.learning && !off.sprouting && s.attend > 0.3 && !gilt[i]) for (let y = 0; y < 5; y++) {
+      if (led && heed > 1 && !off.learning && !off.sprouting && s.attend > 0.3) for (let y = 0; y < 5; y++) {
         const j = near[c][rng.int(near[c].length)], g = t - last[j];
-        if (g > 1 && g < 8 && kind[j] < BASKET && t - stim[j] < 12 && rng.chance(P.bind) && grow(j, i, 0.3)) break;
+        if (g > 1 && g < 8 && kind[j] < BASKET && !(gilt[i] & gilt[j]) && t - stim[j] < 12 && rng.chance(P.bind) && grow(j, i, 0.3)) break;
       }
     }
     for (let q = 0; q < m; q++) last[sp[q]] = t;
@@ -430,15 +432,17 @@ function wrap(s, A) {
     for (const j of s.great) if (j !== i) shade += bulk[j] * Math.max(0, 1 - dist(i, j) / (0.22 + 0.25 * SPREAD[kind[j]]));
     bulk[i] = Math.max(0.004, bulk[i] + P.grow * bulk[i] * (1 - bulk[i] - 3 * shade) * Math.min(1, 1.3 * en[c]));
     const f = off.homeostasis ? 0 : P.hom * Math.tanh(1 - rate[i] / r0), e = i * KIN + nIn[i];
+    if (!inh) { let sum = 0; for (let q = i * KIN; q < e; q++) if (kind[(inn[q] / K) | 0] < BASKET) sum += w[inn[q]]; load[i] = sum; }
     // sleep pares the weak and spares the strong
     const pare = 0.02 * deep;
-    for (let q = i * KIN; q < e; q++) { const x = inn[q], pre = (x / K) | 0; if (kind[pre] < BASKET && !(gilt[i] && gilt[pre])) w[x] *= 1 + f * (f > 0 ? 1 - w[x] / P.wtop : 1 / (1 + 2 * w[x])) - (inh ? pare * P.pi + P.jit * (rng.next() - 0.5) : pare * Math.max(0, 1 - w[x])); }
+    for (let q = i * KIN; q < e; q++) { const x = inn[q], pre = (x / K) | 0; if (kind[pre] < BASKET && !(gilt[i] & gilt[pre])) w[x] *= 1 + f * (f > 0 ? 1 - w[x] / P.wtop : 1 / (1 + 2 * w[x])) - (inh ? pare * P.pi + P.jit * (rng.next() - 0.5) : pare * Math.max(0, 1 - w[x])); }
     if (!off.pruning) {
       for (let q = i * K; q < i * K + nOut[i]; q++) if (w[q] < P.wither * (inh ? 0.3 : 1 + 3 * dist(i, tgt[q])) && rng.chance(P.pw + (P.ps - P.pw) * deep)) { prune(i, q); s.lost = (s.lost || 0) + 1; break; }
     }
     if (!off.sprouting && m && nOut[i] < K && rng.chance(P.reach * (1 - P.rs * Math.max(deep, dream)) * Math.min(2, rate[i] / r0) * Math.min(1, en[c]))) {
       for (let q = 0; q < 6; q++) {
         const j = sp[rng.int(m)];
+        if (gilt[i] & gilt[j]) continue;   // between them nothing changes, so nothing would ever wither
         if (rng.next() > land.tie(of[i], of[j], dist(i, j), inh ? 0.06 : 0.1 * (0.9 + 0.6 * bulk[i]))) continue;
         if (grow(i, j, inh ? 0.15 : 0.09)) s.grown = (s.grown || 0) + 1;
         break;
@@ -447,15 +451,16 @@ function wrap(s, A) {
   }
 
   // ======== the old make room ========
-  // Of a handful, the least used cell goes, or a great one past its time; a young one of its kind settles where there is blood to spare.
+  const sealed = (x, y) => s.imps.some((m) => m && m.gilt && onto(trace(m.pts), x, y)[0] < NIBS);
+  // Of a handful, the least used cell goes, or a great one past its time; a young one of its kind settles where there is blood to spare, but not on solid leaf.
   function renew() {
     let i = -1, low = 1e9;
     for (const j of s.great) if (j < BORN && rng.chance(2 * P.renew * TPS * Math.max(0, (s.t - since[j]) / P.span - 0.5) / P.span)) { i = j; emit('fell', { i, x: px[i] / W, y: py[i] }); break; }
-    if (i < 0) for (let q = 0; q < 10; q++) { const j = rng.int(BORN), v = rate[j] / P.r0 + 3 * bulk[j] + 2 * gilt[j] + (mem[j * MEM] >= 0 && mem[j * MEM] < IMPS * SEGS ? 0.4 : 0); if (v < low) { low = v; i = j; } }
+    if (i < 0) for (let q = 0; q < 10; q++) { const j = rng.int(BORN), v = rate[j] / P.r0 + 3 * bulk[j] + 2 * (gilt[j] > 0) + (mem[j * MEM] >= 0 && mem[j * MEM] < IMPS * SEGS ? 0.4 : 0); if (v < low) { low = v; i = j; } }
     while (nOut[i]) prune(i, i * K + nOut[i] - 1);
     while (nIn[i]) { const x = inn[i * KIN + nIn[i] - 1]; prune((x / K) | 0, x); }
     let best = -1, bx = 0, by = 0;
-    for (let q = 0; q < 6; q++) { const [x, y] = land.spot(rng, of[i]), c = patchOf(x, y), v = flow[c] / (0.5 + pop[c]); if (v > best) { best = v; bx = x; by = y; } }
+    for (let q = 0; q < 6; q++) { const [x, y] = land.spot(rng, of[i]), c = patchOf(x, y), v = flow[c] / (0.5 + pop[c]) * (sealed(x, y) ? 0.01 : 1); if (v > best) { best = v; bx = x; by = y; } }
     px[i] = bx; py[i] = by; survey();
     for (let d = 0; d < D; d++) buf[d * N + i] = 0;
     v[i] = ad[i] = tag[i] = cnt[i] = 0; res[i] = 1; rate[i] = P.r0; last[i] = stim[i] = -1000; since[i] = s.t; bulk[i] = 0.012 + 0.05 * rng.next() ** 3; thr[i] = 1;
@@ -553,7 +558,7 @@ function wrap(s, A) {
       const [bd, bu] = onto(p, px[i], py[i]);
       const code = bd < NIBS ? slot * SEGS + Math.min(SEGS - 1, (bu * SEGS) | 0) : bd > 0.08 && bd < 0.15 ? IMPS * SEGS + slot : -1;
       if (code < 0) continue;
-      if (m.gilt && code < IMPS * SEGS) gilt[i] = 1;
+      if (m.gilt && since[i] <= m.gilt && code < IMPS * SEGS) gilt[i] |= 1 << slot;   // one born there later stays free
       for (let q = i * MEM; q < i * MEM + MEM; q++) if (mem[q] < 0) { mem[q] = code; if (code < IMPS * SEGS) { size[code]++; pathN[slot]++; } else sideN[slot]++; break; }
     }
   }
@@ -577,20 +582,24 @@ function wrap(s, A) {
       side[slot * 2]++;
       acc[code] = acc[code] * Math.exp((accT[code] - t) / 4) + 1; accT[code] = t;
       if (t - stim[i] < 3) driven[code] = t;
-      if (!sings && acc[code] >= Math.max(2, 0.4 * size[code]) && t - fired[code] > 14) { fired[code] = t; passed(slot, code - slot * SEGS, t); }
+      if (!sings && acc[code] >= Math.max(2, (cue(slot * SEGS, t) ? P.lit : 0.4) * size[code]) && t - fired[code] > 14) { fired[code] = t; passed(slot, code - slot * SEGS, t); }
     }
   }
+  // the hand has just given the beginning of it
+  const cue = (o, t) => t - Math.max(driven[o], driven[o + 1]) < 60;
   // Segments lighting in order, on the path but not beside it, with no hand on it: that is a replay.
   function passed(slot, g, t) {
     const o = slot * SEGS, m = s.imps[slot];
     const clear = (side[slot * 2] / Math.max(12, pathN[slot])) / ((side[slot * 2 + 1] + 1) / Math.max(20, sideN[slot]));
+    const slack = cue(o, t) ? P.slack : 0;
     for (const dir of [1, -1]) {
       let run = 1, own = t - driven[o + g] < 40 ? 0 : 1, tm = t, first = g;
       for (let j = g - dir, miss = 0; j >= 0 && j < SEGS; j -= dir) {
         const f = fired[o + j];
-        if (f <= tm && tm - f < 16 && t - f < 100) { run++; tm = f; first = j; if (f - driven[o + j] > 40) own++; miss = 0; } else if (++miss > 1) break;
+        if (f <= tm + slack && tm - f < 16 && t - f < 100) { run++; tm = Math.min(tm, f); first = j; if (f - driven[o + j] > 40) own++; miss = 0; } else if (++miss > (slack ? 2 : 1)) break;
       }
-      if (own < 2 || t <= tm || clear < (run > own ? P.cued : CLEAR)) continue;
+      if (own < 2 || t <= tm || (slack && t - tm < run) || clear < (run > own ? P.cued : CLEAR)) continue;
+      if (m.play && m.play.dir !== dir && m.play.n >= own && m.play.t1 > t - 12) continue;   // an echo coming back does not undo the telling
       const c = m.play && m.play.dir === dir && m.play.t1 > t - 20 ? m.play : (m.play = { dir, a: first, t0: tm, n: 0, cued: 0, at: new Array(SEGS).fill(0) });
       c.b = g; c.t1 = t; c.n = Math.max(c.n, own); c.cued = Math.max(c.cued, run - own);
       const e = slot * 3; c.at[g] = [milli(cen[e] / cen[e + 2]), milli(cen[e + 1] / cen[e + 2])];
@@ -623,7 +632,8 @@ function wrap(s, A) {
     let like = null, bd = 0.085;
     for (const m of s.imps) { if (!m) continue; const d = Math.min(apart(m.pts, pts), apart(m.was, pts)); if (d < bd) { bd = d; like = m; } }
     if (like) {
-      like.shown++; like.t = s.t; if (st.own) like.own = 1;
+      like.shown++; like.t = s.t;
+      if (st.own) { like.own = 1; if (!s.deaf) s.bored += P.stale * Math.min(1, Math.max(like.hold / FULL, like.shown / 60)) * (1 - s.bored); }   // what is known by heart soon bores it
       // seen again, it is put right
       if (!like.gilt && like.pts.some((x, q) => x !== pts[q])) { like.pts = like.pts.map((x, q) => milli(x + (pts[q] - x) * 0.5)); enrolAll(); }
       know(like);
@@ -648,6 +658,15 @@ function wrap(s, A) {
     enrolAll(); weigh(m);
     return m;
   }
+  // two that have come to lie on one line are one from then on
+  function join(m) {
+    const o = s.imps.find((o) => o && o !== m && !(o.gilt && m.gilt) && apart(o.pts, m.pts) < 0.05);
+    if (!o) return;
+    const [a, b] = o.gilt || (!m.gilt && o.hold > m.hold) ? [o, m] : [m, o];
+    a.own = a.own || b.own; a.shown = Math.max(a.shown, b.shown); a.known = a.known || b.known; b.known = 0;
+    lose(s.imps.indexOf(b));
+    emit('joined', { id: a.id, name: a.name, gone: b.name });
+  }
   function lose(slot) {
     const m = s.imps[slot];
     if (m.known) emit('forgotten', { id: m.id, name: m.name });
@@ -659,6 +678,7 @@ function wrap(s, A) {
   function review() {
     const q = s.look = (s.look + 1) % IMPS, m = s.imps[q];
     if (m) { know(m); if (!m.gilt && m.hold < 0.2 && s.t - Math.max(m.t, m.born) > 9000) lose(q); }
+    if (m) join(m);
     for (const m of s.imps) if (m && m.play && s.t - m.play.t1 > 12) { const p = m.play; m.play = null; told(m, p); }
     s.frags = s.frags.filter((f) => s.t - f.t1 < 120);
   }
@@ -694,7 +714,7 @@ function wrap(s, A) {
     for (const m of s.imps) {
       if (!m || !m.pull) continue;
       if (!m.gilt) {
-        const pts = m.pts.map((x, q) => milli(clamp(x + P.wear * m.pull[q] / m.pull[16], 0.03, q % 2 ? 0.97 : W - 0.03)));
+        const pts = even(m.pts.map((x, q) => milli(clamp(x + P.wear * m.pull[q] / m.pull[16], 0.03, q % 2 ? 0.97 : W - 0.03))), 8);
         if (drift(pts) > 0.92 * drift(m.pts)) { m.pts = pts; m.len = milli(lenOf(pts)); moved = 1; }
       }
       m.pull = null;
@@ -798,7 +818,7 @@ function wrap(s, A) {
     s.sumN = (s.sumN ?? 100) * (1 - 1 / 300) + n; s.sumX = (s.sumX ?? 4) * (1 - 1 / 300) + x;
     s.chain = 1 - s.sumX / Math.max(1, s.sumN);
     s.act += (n / TPS / BORN / P.r0 - s.act) / 20;
-    s.attend = Math.max(0, s.attend - 0.12); s.bored *= 0.998;
+    s.attend = Math.max(0, s.attend - 0.12); s.bored *= 0.998; s.young = (s.young || 0) * 0.9997;
     if (s.bored > 0.7) s.deaf = 1; else if (s.bored < 0.3) s.deaf = 0;
     if (s.fever > 0) s.fever--;
     zones.forEach((o, z) => rest(o, s.zs[z] / TPS / folk[z] / P.r0, z));
@@ -908,7 +928,7 @@ function wrap(s, A) {
       if (!m) return false;
       if (m.gilt) { m.gilt = 0; s.leaf += gildCost(n - 1) / 2; enrolAll(); emit('ungild', { id: m.id, name: m.name }); return true; }
       if (m.hold < 0.45 || s.leaf < gildCost(n)) return false;
-      s.leaf -= gildCost(n); m.gilt = 1; m.known = 1; enrolAll();
+      s.leaf -= gildCost(n); m.gilt = s.t; m.known = 1; enrolAll();
       emit('gild', { id: m.id, name: m.name });
       return true;
     },

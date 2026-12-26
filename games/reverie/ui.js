@@ -318,7 +318,7 @@ export function createUI(view) {
     const s = h.sim.mind.s, mine = s.imps.filter((m) => m && m.own).sort((a, b) => b.t - a.t)[0], busy = s.strokes.some((st) => st.own);
     if (s.nights > 1 || s.owned.includes('hum') || s.world !== 'home') { learnt(); return; }
     lesson.t += dt; if (press && !press.plate) lesson.t = 0;
-    if (mine && mine.shown !== lesson.seen) { lesson.seen = mine.shown; lesson.t = 0; lesson.cue = 0; lesson.step = mine.hold > 0.75 && mine.shown > 2 ? 'begin' : 'again'; }
+    if (mine && mine.shown !== lesson.seen) { lesson.seen = mine.shown; lesson.t = 0; lesson.cue = 0; lesson.step = mine.hold > 0.75 && mine.shown > 3 ? 'begin' : 'again'; }
     if (lesson.step === 'begin' && lesson.cue && !busy && s.t - lesson.cue > 70) { lesson.step = 'miss'; lesson.cue = 0; }
     const quiet = s.phase !== 'wake' || busy || press || plate || hidden || lesson.t > 75, pts = mine ? mine.pts : LESSON;
     avoid = pts;
@@ -439,6 +439,7 @@ export function createUI(view) {
       else if (e.type === 'blend') { say(`A dream: | ${low(e.title)}.`, { for: 7 }); last = ''; }
       else if (e.type === 'recall') { if (!e.own) continue; avoid = m?.pts; if (lesson.step !== 'done') { if (!lesson.cue) continue; learnt(); shown = null; queue = []; say('It remembers. | You gave the beginning. It drew the rest.', { for: 6 }); say('Draw what you like. When it tires it sleeps, and dreams of what it was shown.', { for: 7 }); } else say(`It remembers ${e.name}.`, { for: 4, soft: true }); }
       else if (e.type === 'learned') { if (lesson.step === 'done') say(e.own ? `It will remember ${e.name}.` : `It has come to know ${e.name}.`, { for: 4, soft: !e.own }); }
+      else if (e.type === 'joined') say(`${cap1(e.gone)} and ${e.name} have become one.`, { for: 5, soft: true });
       else if (e.type === 'forgotten') say(`${cap1(e.name)} is gone.`, { for: 4, soft: true });
       else if (e.type === 'visitor') { if (lesson.step === 'done') once('v' + e.name, `Something from outside: ${e.name}.`, { for: 4, soft: true }); }
       else if (e.type === 'sleep') { nightly = new Map(s.imps.filter((q) => q && q.own).map((q) => [q.id, q.pts.join()])); say(s.world === 'octopus' ? 'The centre falls asleep. The arms go on.' : e.night === 1 ? 'It falls asleep. Watch for what you showed it.' : 'It falls asleep.', { for: e.night === 1 ? 6 : 3 }); last = ''; }
@@ -450,7 +451,7 @@ export function createUI(view) {
       else if (e.type === 'storm' && s.world !== 'bird') once('storm' + s.nights, 'A storm: everything firing at once.', { for: 3, soft: true });
       else if (e.type === 'round') { if (lesson.step === 'done') once('round', 'A thought going round and round.', { for: 3.5, soft: true }); }
       else if (e.type === 'lamp') once('lamp', 'The Lamplighter fires.', { for: 3, soft: true });
-      else if (e.type === 'gild') { say(`${cap1(e.name)} is laid in solid leaf. | It will not fade, and those cells will learn nothing else. Touch again to lift it.`, { for: 7 }); last = ''; }
+      else if (e.type === 'gild') { say(`${cap1(e.name)} is laid in solid leaf. | It will not fade, and no new cell settles there. Touch again to lift it.`, { for: 7 }); last = ''; }
       else if (e.type === 'ungild') { say(`The leaf is lifted from ${e.name}.`, { for: 4 }); last = ''; }
       else if (e.type === 'arrive') { say(`${WORLDS[s.world].title}. | ${WORLDS[s.world].desc}`, { for: 8 }); if (e.id) say(`${cap1(e.name)} came with you.${e.song ? ` | Here it is a song: ${e.song.map((q) => CALLS[q]).join('-')}. | Draw from nucleus to nucleus to teach it another.` : ''}`, { for: e.song ? 9 : 6 }); last = ''; }
     }
