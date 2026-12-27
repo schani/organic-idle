@@ -61,11 +61,12 @@ void main() { vec3 a = textureLod(uFine, uv, 0.).rgb; float sky = 0.; vec3 got =
 
 const VERT = HEAD + /* glsl */ `
 in vec2 position; uniform mat4 uVP; uniform vec3 uCam; uniform vec4 uFan; uniform sampler2D uFine; uniform float uGrid;
-uniform sampler2D uWater; out vec3 vP; void main() {
+uniform sampler2D uWater; out vec3 vP; float tall(vec2 e, float lod) { return textureLod(uFine, (uCam.xz + e) / 256., lod).r; }
+void main() {
   float a = uFan.x + position.x * uFan.y, r = uFan.z * exp(position.y * uFan.w), step = uFan.w / 460.; vec2 d = vec2(cos(a), sin(a));
-  float lod = max(0., log2(max(r * uFan.y / uGrid, r * step * .2) * 8.)), q[9], top = 0., best = 0.; // slide vertices onto the crest nearest them, or skylines come out sawn
-  for (int i = 0; i < 9; i++) q[i] = textureLod(uFine, (uCam.xz + d * r * exp((float(i) - 4.) * .2 * step)) / 256., lod).r;
-  float lean = (q[8] - q[0]) / 8.; for (int i = 1; i < 8; i++) { float dev = q[i] - q[0] - lean * float(i); if (dev > top) { top = dev; float l = q[i] - q[i - 1] - lean, u = q[i] - q[i + 1] + lean; best = float(i) - 4. + clamp((l - u) / (2. * max(l, u) + 1e-6), -.5, .5); } }
+  float lod = max(0., log2(max(r * uFan.y / uGrid, r * step * .2) * 8.)); // slide vertices onto the crest nearest them, or skylines come out sawn
+  float first = tall(d * r * exp(-.8 * step), lod), last = tall(d * r * exp(.8 * step), lod), lean = (last - first) / 8., top = 0., best = 0., was = first, now = tall(d * r * exp(-.6 * step), lod); // not an array of nine heights: that takes half as many registers again, and Mesa on Apple GPUs can then lose quads at random, blocks that flash up
+  for (int i = 1; i < 8; i++) { float next = i == 7 ? last : tall(d * r * exp((float(i) - 3.) * .2 * step), lod), dev = now - first - lean * float(i); if (dev > top) { top = dev; float l = now - was - lean, u = now - next + lean; best = float(i) - 4. + clamp((l - u) / (2. * max(l, u) + 1e-6), -.5, .5); } was = now; now = next; }
   r *= exp(best * .2 * step * smoothstep(.01, .03, top / (r * step))) * float(position.y > 0.); vec2 p = uCam.xz + d * r; float h = max(textureLod(uFine, p / 256., lod).r, textureLod(uWater, p / 256., 0.).r);
   vP = vec3(p.x, h - r * r * 4e-6, p.y); gl_Position = uVP * vec4(vP, 1.); }`;
 
@@ -85,7 +86,16 @@ vec2 stride(vec2 p, ivec2 e) { // from this pixel to the next along the ground, 
 uniform sampler2D uFine; uniform sampler2D uLand; uniform sampler2D uTrack; uniform sampler2D uTone; uniform float uTime; uniform vec4 uWind; uniform vec4 uRip; uniform float uBlow; uniform vec3 uFocus; uniform vec4 uMark; uniform float uWaterView; uniform vec4 uLine; uniform float uLineOn; uniform vec3 uSand[3]; uniform vec3 uStone[2]; uniform vec3 uCrag[2]; uniform vec3 uPebble; uniform float uVeiled; uniform float uHeat;
 // ripples of one bearing: slope along d
 vec4 pebbles(vec2 p) { vec2 c = floor(p); vec4 r = vec4(0.); for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 k = c + vec2(i, j), h = hash22(k), q = p - k - h; float a = hash12(k + 5.) * 3.14, sz = .16 + .34 * pow(hash12(k + 11.), 3.); mat2 R = mat2(cos(a), -sin(a), sin(a), cos(a)); q = R * q; q.y *= 1.5; float l = length(q) / sz; if (l < 1.) { float z = sqrt(1. - l * l); if (z * sz > r.z) r = vec4((q * R) / sz, z * sz, .45 + .9 * hash12(k + 2.)); } } return r; }
-uniform sampler2D uWater;
+uniform sampler2D uWater; uniform vec4 uFan;
+// The mesh spreads from under the eye and slides over the rock as that moves; a cliff is only a few of its rows deep. So the ground is looked for again along the ray, near where the mesh has it
+float above(vec3 v, float d, float lod) { vec3 q = uCam - v * d; vec2 r = q.xz - uCam.xz; return q.y + dot(r, r) * 4e-6 - max(textureLod(uFine, q.xz / 256., lod).r, textureLod(uWater, q.xz / 256., 0.).r); }
+float exact(vec3 v, float d, float foot) {
+  float lod = max(0., log2(foot * 8.)), g = above(v, d, lod); if (foot > .4 || abs(g) < .003 + foot * .1) return d;
+  float w = d * uFan.w / 460. * 1.5, a = d - w, ga = above(v, a, lod); if (ga <= 0.) return d;
+  for (int i = 0; i < 6; i++) { float b = a + w / 3., gb = above(v, b, lod); if (gb <= 0.) { for (int j = 0; j < 3; j++) { float m = mix(a, b, clamp(ga / (ga - gb), .1, .9)), gm = above(v, m, lod); if (gm > 0.) { a = m; ga = gm; } else { b = m; gb = gm; } } return mix(a, b, ga / (ga - gb)); } a = b; ga = gb; }
+  return d; }
+const mat2 ASKEW = mat2(.82, .57, -.57, .82); // no lattice may line up with the beds of the rock, or a cliff looks built of blocks
+vec2 dent(vec2 q) { q = ASKEW * q; return vec2(vnoise(q + vec2(.4, 0.)) - vnoise(q - vec2(.4, 0.)), vnoise(q + vec2(0., .4)) - vnoise(q - vec2(0., .4))) * ASKEW; }
 // open water: what lies under it near the edge, the sky and the dunes in it further out
 vec3 shore(vec3 bed, vec3 alb, vec2 p, vec3 v, float d, float dist, float sh, vec4 glow) {
   float w = smoothstep(0., .02, d); if (w < .001) return bed * mix(1., .55, smoothstep(-.05, 0., d));
@@ -103,7 +113,7 @@ float comb(vec2 p, vec2 d, float l, float seed) { vec2 e = vec2(-d.y, d.x); vec2
 void main() {
   float dist = texelFetch(uWhere, ivec2(gl_FragCoord.xy), 0).r; if (dist == 0.) { o = vec4(0.); return; }
   vec3 v = -ray(vec2(0.)); vP = uCam - v * dist; vec2 px = stride(-v.xz * dist, ivec2(1, 0)), py = stride(-v.xz * dist, ivec2(0, 1)), gx = px / 256., gy = py / 256.; // gx, gy: one pixel on the maps
-  vec2 p = vP.xz; vec2 u = p / 256.; float foot = max(length(px), length(py)); vec4 f = textureGrad(uFine, u + normalize(v.xz + 1e-5) * min(foot * .8, .3) / 256., gx, gy); // a hair towards the eye: a skyline shows its near side
+  float foot = max(length(px), length(py)); vP = uCam - v * exact(v, dist, foot); vec2 p = vP.xz; vec2 u = p / 256.; vec4 f = textureGrad(uFine, u + normalize(v.xz + 1e-5) * min(foot * .8, .3) / 256., gx, gy); // a hair towards the eye: a skyline shows its near side
   vec2 g = f.gb; float cover = f.a; vec4 land = textureLod(uLand, u, 0.); // land: tamarisk+palm, wet, wear, water depth
   vec3 n0 = normalize(vec3(-g.x, 1., -g.y)); float slope = length(g);
   vec2 wd = uWind.xy; float across = dot(n0.xz, vec2(-wd.y, wd.x)), along = dot(g, wd);
@@ -134,10 +144,12 @@ void main() {
   vec3 rock = sand; if (cover < 1.) {
   float grit = vnoise(p * 1.9) * .45 + vnoise(p * 5.3) * .3 + vnoise(p * 13.) * .25, veil = smoothstep(.36, .66, mid * .55 + grit * .45 + .06);
   vec3 rockA = mix(mix(uStone[0], uStone[1], grit), sand * .92, veil * uVeiled), rockB = uCrag[1];
-  float joint = vnoise(p * 2.6) * .6 + vnoise(p * 7.) * .4, beds = vP.y + mid * .5, fineBed = smoothstep(.5, .08, foot / .06); float strata = vnoise(vec2(beds * 5., 1.)) * .6 + mix(.5, vnoise(vec2(beds * 21., 7.)), fineBed) * .4; float high = smoothstep(2.9, 4.2, vP.y) * (1. - cover);
+  float cliff = smoothstep(2.9, 4.2, vP.y) * (1. - cover) * smoothstep(.35, .9, slope), side = smoothstep(.3, .7, n0.x * n0.x / (n0.x * n0.x + n0.z * n0.z + 1e-5)); vec2 wx = vec2(p.x, vP.y), wz = vec2(p.y + 31., vP.y); // the face of a cliff seen along one axis and along the other
+  float joint = .5, warp = 0.; if (cliff > .01) { vec2 k = vec2(1.9, 1.1); joint = mix(vnoise(ASKEW * wx * k) * .6 + vnoise(ASKEW * wx * k * 2.7) * .4, vnoise(ASKEW * wz * k) * .6 + vnoise(ASKEW * wz * k * 2.7) * .4, side); warp = (joint - .5) * .16; }
+  float beds = vP.y + mid * .5 + warp, fineBed = smoothstep(.5, .08, foot / .06); float strata = vnoise(vec2(beds * 5., 1.)) * .6 + mix(.5, vnoise(vec2(beds * 21., 7.)), fineBed) * .4; float high = smoothstep(2.9, 4.2, vP.y) * (1. - cover);
   rock = mix(rockA, mix(uCrag[0], rockB, strata), high);
-  float cliff = high * smoothstep(.35, .9, slope); if (high > .01) { rock *= mix(1., mix(.62, 1.14, smoothstep(.25, .6, joint)), cliff); rock = mix(rock, sand * .95, high * smoothstep(.5, .2, slope) * smoothstep(.35, .6, grit) * .7);
-    float e = .012, up = (vnoise(vec2((beds + e) * 21., 7.)) - vnoise(vec2((beds - e) * 21., 7.))) * fineBed; vec2 q = p * 5.; n = normalize(n + (vec3(0., up * 1.6, 0.) + vec3(vnoise(q + vec2(.4, 0.)) - vnoise(q - vec2(.4, 0.)), 0., vnoise(q + vec2(0., .4)) - vnoise(q - vec2(0., .4))) * .9 * smoothstep(.5, .1, foot / .15)) * cliff); }
+  if (high > .01) { rock *= mix(1., mix(.62, 1.14, smoothstep(.25, .6, joint)), cliff); rock = mix(rock, sand * .95, high * smoothstep(.5, .2, slope) * smoothstep(.35, .6, grit) * .7);
+    float e = .012, up = (vnoise(vec2((beds + e) * 21., 7.)) - vnoise(vec2((beds - e) * 21., 7.))) * fineBed; float near = smoothstep(.5, .1, foot / .15); if (cliff > .01) { vec2 a = dent(wx * 4.) + .6 * dent(wx * 10.), b = dent(wz * 4.) + .6 * dent(wz * 10.); n = normalize(n + (vec3(0., up * 1.5 * smoothstep(.25, .6, joint), 0.) + mix(vec3(a, 0.), vec3(0., b.y, b.x), side) * .6 * near) * cliff); } }
   if (cover < .98) for (int i = 0; i < 2; i++) { float z = i == 0 ? 6.5 : 19.; float kf = smoothstep(.45, .1, foot * z) * (1. - cover) * (1. - veil * .75) * (1. - .9 * cliff); if (kf < .01) continue; vec4 b = pebbles(p * z + float(i) * 31.); if (b.z > 0.) { rock = mix(rock, uPebble * b.w, kf * .85); n = normalize(n + vec3(b.x, .0, b.y) * 1.1 * kf); } }
   float pan = smoothstep(.72, 1., land.a) * (1. - cover); float crackle = abs(vnoise(p * 2.3) - .5) + abs(vnoise(p * 5.1 + 9.) - .5) * .5; rock = mix(rock, mix(vec3(.80, .74, .66), vec3(.60, .50, .41), smoothstep(.10, .03, crackle)), pan * smoothstep(.3, .6, mid + .12) * .8); }
   vec3 alb = mix(rock, sand, cover);
