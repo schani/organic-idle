@@ -14,6 +14,7 @@ Ten idle worlds. Each runs by itself; you nudge it.
     node bench/selftest.mjs                             # does the bench catch broken worlds?
     node tools/report.mjs                               # results → stability.html
     node tools/shot.mjs <game> --at 7200 --bot greedy   # screenshot after two hours; needs npm install
+    node tools/perf.mjs <game> --hours 2                # what a frame costs, and what grows while the page stays open
 
 Page parameters: `?seed= &warp=<seconds> &bot=greedy &speed= &world=<id> &fresh`
 

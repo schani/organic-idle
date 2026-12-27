@@ -26,8 +26,12 @@ const COUNT = `(() => {
         const make = c['create' + k].bind(c), drop = c['delete' + k].bind(c); live[k] = live[k] ?? 0;
         c['create' + k] = () => (live[k]++, make()); c['delete' + k] = (o) => { if (o) live[k]--; drop(o); };
       }
-      for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) { const f = c[k].bind(c); c[k] = (...a) => (window.__perf.draws++, f(...a)); }
-      for (const k of ['texImage2D', 'texSubImage2D', 'bufferData', 'bufferSubData']) { const f = c[k].bind(c); c[k] = (...a) => { for (const x of a) window.__perf.bytes += x?.byteLength ?? 0; return f(...a); }; }
+      const count = (o, k) => { const f = o[k].bind(o); o[k] = (...a) => (window.__perf.draws++, f(...a)); };
+      for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) count(c, k);
+      const ext = c.getExtension.bind(c); c.getExtension = (name) => { const e = ext(name); if (e?.multiDrawArraysWEBGL && !Object.hasOwn(e, 'multiDrawArraysWEBGL')) count(e, 'multiDrawArraysWEBGL'); return e; };
+      // a part of an array: bufferData(_, data, _, from, length), bufferSubData(_, _, data, from, length); a length of 0 is all the rest
+      for (const [k, at] of [['bufferData', 1], ['bufferSubData', 2]]) { const f = c[k].bind(c); c[k] = (...a) => { const x = a[at], one = x?.BYTES_PER_ELEMENT ?? 1; window.__perf.bytes += a[4] ? a[4] * one : Math.max(0, (x?.byteLength ?? 0) - (a[3] ?? 0) * one); return f(...a); }; }
+      for (const k of ['texImage2D', 'texSubImage2D']) { const f = c[k].bind(c); c[k] = (...a) => { const x = a.at(-1); window.__perf.bytes += x?.byteLength ?? (x?.width * x?.height * 4 || 0); return f(...a); }; }
     }
     return c;
   };
@@ -52,7 +56,7 @@ const COUNT = `(() => {
         for (const [c, , q] of qs) { c.flush(); while (!c.getQueryParameter(q, c.QUERY_RESULT_AVAILABLE)) await window.__clock.sleep(1); sum += c.getQueryParameter(q, c.QUERY_RESULT) / 1e6; c.deleteQuery(q); }
         all.push(sum);
       }
-      return all.sort((a, b) => a - b)[n >> 2]; // what others do on the GPU only adds
+      return all.reduce((a, b) => a + b) / n; // the mean: many games spread their work over frames
     },
     whole(n, ms) { this.finish(); const a = real(); for (let i = 0; i < n; i++) { window.__clock.step(ms); this.finish(); } return (real() - a) / n; },
   };
@@ -80,7 +84,7 @@ if (opt('profile')) { await cdp.send('Profiler.enable'); await cdp.send('Profile
 const rows = [];
 const f = (x, d = 2) => (x === undefined ? '-' : x.toFixed(d));
 for (let r = 0; r <= ROUNDS; r++) {
-  const run = await page.evaluate(() => window.__perf.run(300, 1000 / 60)), whole = await page.evaluate(() => window.__perf.whole(60, 1000 / 60)), gpu = await page.evaluate(() => window.__perf.gpu(40, 1000 / 60)), s = await state();
+  const run = await page.evaluate(() => window.__perf.run(300, 1000 / 60)), whole = await page.evaluate(() => window.__perf.whole(60, 1000 / 60)), gpu = await page.evaluate(() => window.__perf.gpu(120, 1000 / 60)), s = await state();
   rows.push({ hour: hours * r / (ROUNDS || 1), ...run, gpu, whole, ...s });
   const x = rows.at(-1); if (!argv.includes('--json')) console.log(`${game} ${f(x.hour, 1)}h  script ${f(x.mean)} ms (p50 ${f(x.p50)} p99 ${f(x.p99)} max ${f(x.max, 0)})  gpu ${f(x.gpu)} ms  together ${f(whole)} ms  draws ${f(x.draws, 0)}  upload ${f(x.kb, 0)} kB  heap ${f(x.heap, 1)} MB  nodes ${x.nodes}  listeners ${x.listeners}  textures ${x.Texture ?? '-'}  buffers ${x.Buffer ?? '-'}  save ${f(x.saveKb, 0)} kB ${f(x.saveMs, 1)} ms`);
   if (r < ROUNDS) await page.evaluate(async ([n]) => { for (let i = 0; i < n; i++) { window.__clock.step(100); if (i % 50 === 0) { window.__perf.finish(); await window.__clock.sleep(0); } } }, [Math.round(hours * 36000 / ROUNDS)]);

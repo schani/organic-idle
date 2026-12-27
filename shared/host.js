@@ -62,15 +62,19 @@ export function startHost({ module, frame, onEvents = () => {} }) {
     if (bot && ++ticks % botTicks === 0) bot(sim, botRng);
   }
 
-  // Fewer pixels rather than fewer frames. Tries more again now and then, each time it fails a longer while later.
-  let seen = 0, late = 0, wait = 60000, triedAt = last;
+  // Fewer pixels rather than fewer frames, unless frames come no faster for it (a capped browser, a busy processor).
+  // Tries more again now and then, each time it fails a longer while later.
+  let seen = 0, late = 0, spent = 0, full = 0, wait = 60000, triedAt = last, useless = 0;
   function pace(gap, wanted, now) {
     if (debug || h.catchup || gap > 1000) return;
-    seen++; if (gap > wanted * 1.4) late++;
+    seen++; spent += gap; if (gap > wanted * 1.4) late++;
     if (seen < 120) return;
-    if (late > 30 && h.quality > 0.5) { if (now - triedAt < 20000) wait = Math.min(wait * 2, 3600000); h.quality = Math.max(0.5, h.quality * 0.85); triedAt = now; }
-    else if (late < 4 && h.quality < 1 && now - triedAt > wait) { h.quality = Math.min(1, h.quality / 0.85); triedAt = now; }
-    seen = late = 0;
+    const mean = spent / seen, slow = late > 30, fine = late < 4, set = (q) => { h.quality = q; triedAt = now; };
+    seen = late = spent = 0;
+    if (h.quality === 1) full = mean;
+    if (slow && h.quality === 0.5) { if (mean > full * 0.85) { useless = now + 3600000; set(1); } }
+    else if (slow && now > useless) { if (now - triedAt < 20000) wait = Math.min(wait * 2, 3600000); set(Math.max(0.5, h.quality * 0.85)); }
+    else if (fine && h.quality < 1 && now - triedAt > wait) set(Math.min(1, h.quality / 0.85));
   }
 
   let frames = 0;

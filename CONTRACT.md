@@ -72,5 +72,8 @@ The bench removes each force in turn; if nothing breaks, the balance was fake.
 - Works at 390×844 with touch.
 - `node bench/bench.mjs <id> full` passes. Thresholds are in `bench/checks.mjs` and are not negotiable.
 - `node tools/shot.mjs <id>` reports no errors.
+- `node tools/perf.mjs <id>`: GPU about 3 ms a frame, script p99 under 4 ms, and nothing grows. Upload and redraw only what changed.
+- Draw at `h.quality` of the full resolution; the host lowers it on slow machines.
+- Suspend the AudioContext while muted or hidden.
 - `three` needs an import map: `{"imports":{"three":"../../vendor/three.module.js","three/addons/":"../../vendor/three-addons/"}}`.
 - Fonts: vendor OFL `.woff2` files in `games/<id>/fonts/`, or draw the letters.
