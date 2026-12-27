@@ -28,7 +28,7 @@ void main() {
   p *= iA.w; float c = cos(iB.x), s = sin(iB.x); p.xz = vec2(c * p.x - s * p.z, s * p.x + c * p.z); n.xz = vec2(c * n.x - s * n.z, s * n.x + c * n.z);
   vH = p.y;
 #if KIND == 2
-  float g = .35 + uWind.z; float w = tag.y * iA.w * g * (.16 + .10 * sin(uTime * 2.1 + iB.y * 40. + p.x * 3.) + .05 * sin(uTime * 5.3 + iB.y * 90. + p.y * 9.)); p.xz += uWind.xy * w; p.y -= w * .35; vLeaf = tag.x;
+  float g = .35 + uWind.z; float w = tag.y * iA.w * g * (.16 + .10 * sin(uTime * 2.1 + iB.y * 40. + p.x * 3.) + FLUTTER * sin(uTime * 5.3 + iB.y * 90. + p.y * 9.)); p.xz += uWind.xy * w; p.y -= w * .35; vLeaf = tag.x;
 #else
   if (tag.x > 6.5 && tag.x < 7.5) { float w = tag.y * (.02 + .05 * uWind.z) * sin(uTime * 4. + position.x * 14. + iB.y * 30.); p.xz += uWind.xy * w; vLeaf = .6; }
   if (tag.x > 7.5) { p.xz *= .8 + .2 * sin(uTime * 11. + iB.y * 9.); p.y *= .8 + .35 * sin(uTime * 13. + position.x * 90. + iB.y * 40.); }
@@ -61,16 +61,16 @@ void main() {
   if (vC.a > 1.9) c = vec3(5., 1.9, .35) * 1.6; else if (vC.a > .1) c += vec3(1., .50, .16) * uNightness * 1.5 * vC.a;
   o = vec4(mix(c, vAir.rgb, vAir.a), 1.);
 }`;
-const FCAST = HEAD + `in vec3 vP; in vec3 vN; in vec4 vC; in float vH; in float vLeaf; out vec4 o; void main() { o = vec4(1.); }`;
+const FCAST = HEAD + `in vec3 vP; in vec3 vN; in vec4 vC; in float vH; in float vLeaf; out vec4 o; void main() { o = vec4(1., gl_FragCoord.z - .5, 0., 1.); }`;
 
 class Flock {
   constructor(world, geometry, cap, kind, grounded, cast = true) {
     this.g = geometry; this.cap = cap; this.n = 0; this.world = world;
     this.a = ['iA', 'iB', 'iC'].map((k) => { const b = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); b.setUsage(THREE.DynamicDrawUsage); geometry.setAttribute(k, b); return b; });
-    const mk = (cs) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: cs ? FCAST : FRAG, uniforms: world.U, defines: { KIND: kind, GROUNDED: grounded ? 1 : 0, ...(cs ? { CAST: 1 } : {}) }, side: kind === LEAF || cs ? THREE.DoubleSide : THREE.DoubleSide });
+    const mk = (cs) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: cs ? FCAST : FRAG, uniforms: world.U, defines: { KIND: kind, GROUNDED: grounded ? 1 : 0, FLUTTER: cs ? '0.' : '.05', ...(cs ? { CAST: 1 } : {}) }, side: kind === LEAF || cs ? THREE.DoubleSide : THREE.DoubleSide });
     const key = `${kind}${grounded}`; world.mats[key] ??= mk(false); world.casts[key] ??= mk(true);
     this.mesh = new THREE.Mesh(geometry, world.mats[key]); this.mesh.frustumCulled = false; world.scene.add(this.mesh);
-    if (cast) { this.shadow = new THREE.Mesh(geometry, world.casts[key]); this.shadow.frustumCulled = false; world.castScene.add(this.shadow); }
+    if (cast) { this.shadow = new THREE.Mesh(geometry, world.casts[key]); this.shadow.frustumCulled = false; (kind === LEAF ? world.leafScene : world.castScene).add(this.shadow); }
     world.flocks.push(this);
   }
   clear() { this.n = 0; }
@@ -84,7 +84,7 @@ class Flock {
 const GOOD = [[0.80, 0.76, 0.70], [0.42, 0.20, 0.09], [0.075, 0.10, 0.26], [0.50, 0.21, 0.09]];
 
 export function makeThings(gl, U, sim, land) {
-  const w = { U, mats: {}, casts: {}, scene: new THREE.Scene(), castScene: new THREE.Scene(), flocks: [], near };
+  const w = { U, mats: {}, casts: {}, scene: new THREE.Scene(), castScene: new THREE.Scene(), leafScene: new THREE.Scene(), flocks: [], near };
   // What stands well outside the picture is left out; only a shadow thirty cells long could reach in.
   const from = { x: 0, z: 0, yaw: 0, wide: 0 }, turned = (a) => a - Math.round(a / 6.283185) * 6.283185;
   function near(x, z) { const dx = x - from.x, dz = z - from.z, d = Math.hypot(dx, dz); return d < 30 || from.wide > 3 || Math.abs(turned(Math.atan2(dz, dx) - from.yaw)) < from.wide + 0.2 + 30 / d; }
@@ -92,7 +92,7 @@ export function makeThings(gl, U, sim, land) {
     const f = U.uFan.value, wide = f.y / 2, yaw = f.x + wide, p = cam.position; if (Math.hypot(p.x - from.x, p.z - from.z) < 8 && Math.abs(turned(yaw - from.yaw)) + Math.abs(wide - from.wide) < 0.1) return false;
     from.x = p.x; from.z = p.z; from.yaw = yaw; from.wide = wide; return true;
   }
-  Object.assign(U, { uNightness: { value: 0 }, uCastBias: { value: 0.001 }, uFires: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uFireOn: { value: 0 }, uDress: { value: [0, 1, 2].map(() => new THREE.Vector3()) } });
+  Object.assign(U, { uNightness: { value: 0 }, uCastBias: { value: 0.001 }, uCastDeep: { value: 1 }, uLeaves: { value: null }, uFires: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uFireOn: { value: 0 }, uDress: { value: [0, 1, 2].map(() => new THREE.Vector3()) } });
   const f = (g, cap, kind, ground, cast) => new Flock(w, g, cap, kind, ground, cast);
   const date = [f(S.palm(true), 420, LEAF, true), f(S.palm(false), 5000, LEAF, true)], gold = [f(S.poplar(true), 420, LEAF, true), f(S.poplar(false), 5000, LEAF, true)], bushA = f(S.bush(true), 900, LEAF, true), bushB = f(S.bush(false), 9000, LEAF, true, false);
   const styles = Object.fromEntries(Object.keys(HOUSE).map((w) => [w, [0, 1, 2, 3, 4].map((k) => f(HOUSE[w](k), 600, SOLID, false))])), graves = f(S.grave(), 700, SOLID, true), ruins = [0, 1, 2].map((k) => f(S.ruin(k), 700, SOLID, false));
@@ -209,18 +209,22 @@ export function makeThings(gl, U, sim, land) {
   function oldRoads(s) { gl.setRenderTarget(track); gl.clear(true, false, false); for (const k in s.roads) { const P = s.roads[k].path.map((g) => [(g % 64) * 4 + 2, (g / 64 | 0) * 4 + 2]); const pts = []; for (let i = 1; i + 2 < P.length; i++) { const [a, b, c, d] = [P[i - 1], P[i], P[i + 1], P[i + 2]].map((q) => [P[i][0] + toward(P[i][0], q[0]), P[i][1] + toward(P[i][1], q[1])]); for (let t = 0; t < 1; t += 0.045) { const f1 = (j) => ((1 - t) ** 3 * a[j] + (3 * t ** 3 - 6 * t * t + 4) * b[j] + (-3 * t ** 3 + 3 * t * t + 3 * t + 1) * c[j] + t ** 3 * d[j]) / 6; pts.push(f1(0) + N, f1(1) + N); } } for (let o = 0; o < pts.length; o += 8000) print(pts.slice(o, o + 8000), 0.17, 3); } }
 
   // sun's-eye view of whatever stands near the focus
-  const depth = new THREE.DepthTexture(2048, 2048, THREE.UnsignedIntType); depth.minFilter = depth.magFilter = THREE.NearestFilter; const castRT = new THREE.WebGLRenderTarget(2048, 2048, { depthTexture: depth, format: THREE.RedFormat, type: THREE.UnsignedByteType });
-  U.uCast.value = depth; const sunCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), eye = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  function cast(cam, dist) {
-    const c = U.uFocus.value, r = Math.min(150, Math.max(9, dist * 0.95)), deep = r * 1.5 + 30, d = U.uKeyDir.value; const px = (2 * r) / 2048;
+  const depth = new THREE.DepthTexture(2048, 2048, THREE.UnsignedIntType); depth.minFilter = depth.magFilter = THREE.LinearFilter; depth.compareFunction = THREE.LessEqualCompare; const castRT = new THREE.WebGLRenderTarget(2048, 2048, { depthTexture: depth, format: THREE.RedFormat, type: THREE.UnsignedByteType });
+  const leafRT = new THREE.WebGLRenderTarget(1024, 1024, { samples: 4, format: THREE.RGFormat, type: THREE.HalfFloatType, resolveDepthBuffer: false });
+  // a leaflet slips between the samples as it sways, and its shadow would flicker: each picture is laid over the last ones, over a tenth of a second
+  const leafy = [0, 1].map(() => target(1024, 1024, { format: THREE.RGFormat, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping })), was = new THREE.Matrix4(), wasSun = new THREE.Vector3(), over = pass('out vec4 o; uniform sampler2D uNew; uniform sampler2D uOld; uniform mat4 uBack; uniform mat4 uForth; uniform float uK; void main() { vec2 a = textureLod(uNew, uv, 0.).rg, q = (uBack * vec4(uv * 2. - 1., 0., 1.)).xy, b = textureLod(uOld, q * .5 + .5, 0.).rg; b.g = b.g * uForth[2][2] + b.r * .5 * (uForth * vec4(q, 0., 1.)).z; o = vec4(mix(b, a, any(greaterThan(abs(q), vec2(1.))) ? 1. : uK), 0., 1.); }', { uNew: { value: leafRT.texture }, uOld: { value: null }, uBack: { value: new THREE.Matrix4() }, uForth: { value: new THREE.Matrix4() }, uK: { value: 1 } });
+  function settle(dt) { const u = over.uniforms, d = U.uKeyDir.value, M = U.uCastM.value; u.uBack.value.copy(M).invert().premultiply(was); u.uForth.value.copy(u.uBack.value).invert(); u.uK.value = dt > 0 ? Math.min(1, 1 - Math.exp(-dt * 10) + d.distanceTo(wasSun) * 100) : 1; u.uOld.value = leafy[0].texture; draw(gl, over, leafy[1]); leafy.reverse(); U.uLeaves.value = leafy[0].texture; was.copy(M); wasSun.copy(d); }
+  U.uCast.value = depth; U.uLeaves.value = leafy[0].texture; const sunCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), eye = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  function cast(cam, dist, dt) { // its texels keep still on the ground close by, whatever the sun and the eye do, or the edges of shadows boil
+    const c = U.uFocus.value, r = Math.min(150, 9 * 1.25 ** Math.max(0, Math.ceil(Math.log(dist / 9.5) / Math.log(1.25)))), deep = r * 1.5 + 30, d = U.uKeyDir.value; const px = (2 * r) / 1024;
     sunCam.left = sunCam.bottom = -r; sunCam.right = sunCam.top = r; sunCam.near = 0; sunCam.far = deep * 2; sunCam.position.copy(d).multiplyScalar(deep).add(c); sunCam.up = up; sunCam.lookAt(c.x, c.y, c.z); sunCam.updateMatrixWorld();
-    eye.set(0, 0, 0).applyMatrix4(sunCam.matrixWorldInverse); sunCam.left -= ((eye.x % px) + px) % px - px; sunCam.right = sunCam.left + 2 * r; sunCam.bottom -= ((eye.y % px) + px) % px - px; sunCam.top = sunCam.bottom + 2 * r; sunCam.updateProjectionMatrix();
-    U.uCastM.value.multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse); U.uCastBias.value = (0.012 + px * 1.2) / (deep * 2);
-    U.uCastOn.value = d.y > 0.01 ? 1 : 0; U.uCast.value = null; gl.setRenderTarget(castRT); gl.setClearColor(0xffffff, 1); gl.clear(true, true, false); gl.render(w.castScene, cam); U.uCast.value = depth;
+    eye.set(Math.round(c.x / 4) * 4, Math.round(c.y), Math.round(c.z / 4) * 4).applyMatrix4(sunCam.matrixWorldInverse); sunCam.left -= ((eye.x % px) + px) % px - px; sunCam.right = sunCam.left + 2 * r; sunCam.bottom -= ((eye.y % px) + px) % px - px; sunCam.top = sunCam.bottom + 2 * r; sunCam.updateProjectionMatrix();
+    U.uCastM.value.multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse); U.uCastBias.value = (0.012 + px * 1.5) / (deep * 2);
+    U.uCastOn.value = d.y > 0.01 ? 1 : 0; U.uCast.value = null; gl.setRenderTarget(castRT); gl.setClearColor(0xffffff, 1); gl.clear(true, true, false); gl.render(w.castScene, cam); U.uCastDeep.value = deep * 2; gl.setRenderTarget(leafRT); gl.setClearColor(0, 0); gl.clear(true, true, false); gl.render(w.leafScene, cam); settle(dt); U.uCast.value = depth;
   }
 
   return {
-    restart(l, world) { look = l; [palmA, palmB] = world === 'stars' ? gold : date; houses = styles[world]; camels = herd[world === 'stars' ? 1 : 0]; l.dress.forEach((c, i) => U.uDress.value[i].set(...c)); strings.clear(); bandsAt.clear(); layouts.clear(); }, scene: w.scene, castScene: w.castScene, track, strings, bandsAt, get smokes() { return [...smokes.slice(0, 8), ...cookSmoke]; },
+    restart(l, world) { look = l; [palmA, palmB] = world === 'stars' ? gold : date; houses = styles[world]; camels = herd[world === 'stars' ? 1 : 0]; l.dress.forEach((c, i) => U.uDress.value[i].set(...c)); strings.clear(); bandsAt.clear(); layouts.clear(); }, scene: w.scene, castScenes: [w.castScene, w.leafScene], track, strings, bandsAt, get smokes() { return [...smokes.slice(0, 8), ...cookSmoke]; },
     update({ dt, speed, alpha, now, cam, dist, night, first }) {
       const s = sim(), reach = Math.min(330, Math.max(110, dist * 3.2)); since += dt;
       U.uNightness.value = night; U.uFireOn.value = Math.min(1, night * 1.4);
@@ -229,7 +233,7 @@ export function makeThings(gl, U, sim, land) {
       const feet = beasts(s, dt * Math.max(1, speed), alpha, reach, night, now); printed += dt; wiped += dt;
       if (printed > 0.25 && feet.length) { printed = 0; print(feet, 0.06, 2.4); }
       if (wiped > 1.5) { wiped = 0; wipe.uniforms.uK.value = 1 - 0.006 * (0.4 + U.uWind.value.w); draw(gl, wipe, track); }
-      sunned += dt; if (sunned > 0.025 || first) { sunned = 0; cast(cam, dist); }
+      sunned += dt; if (dist < 40 || sunned > 0.025 || first) { cast(cam, dist, first ? 0 : sunned); sunned = 0; }
     },
   };
 }

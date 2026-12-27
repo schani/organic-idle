@@ -22,15 +22,15 @@ A sand sea on a torus (256², one cell = 8 m), the water under it, and towns bet
 
 ## Tuning
 - `standing` is the harmonic mean age of the towns: low when they are lost too fast, high when nothing is ever lost.
-- `crew` (worlds.js) is what a town of any size can shovel. Too little and `standing` falls through its floor; too much and towns never end. `spades`, by head, feeds on itself: raise it and big towns are permanent. Colonies from thriving towns keep `standing` from running away in quiet times; the first families out of a sanded-up town join kin, or every burial would found hamlets that die at once.
+- `crew` (worlds.js) is what a town of any size can shovel. The founders dig nearly twice as hard as their great-grandchildren (`spade`), which keeps new towns alive and lets old ones end; without it `standing` runs through its ceiling in quiet centuries. Too little and `standing` falls through its floor; too much and towns never end. `spades`, by head, feeds on itself: raise it and big towns are permanent. Sand has to be strewn well out in the lee, or it blows straight back and no crew is enough. Long settled towns send out colonies, which keeps `standing` from running away in quiet times; the first families out of a sanded-up town join kin, and so do most refugees while the country is full, or every bad year would end in a dozen hamlets that die at once.
 - `P.flux` sets the pace of everything human: towns live 100–400 years. Double it and nobody stays.
-- The front carries its sand along when the wind changes quarter, and gusts rise slowly (`turn`, `force` in sand.js). Anything done all at once where a sweep begins shows as a straight ridge along the edge of the map.
+- The front carries its sand along when the wind changes quarter, and gusts rise slowly (`turn`, `force` in sand.js). Anything done all at once where a sweep begins shows as a straight ridge along the edge of the map. Digging and heaping must fade out the same way (`mound`, `shovel`, `yard` in people.js), or cells show as tiles.
 - `lee`/`reach` shape horns; `keen`, `sat` set the smallest dune. `far` spreads what big crests lose: lower it and dunes coarsen for days.
 - Seasons (`era`) are dealt from a shuffled hand, and every desert begins part-way through it. Longer ones make everything drift.
 - Roots and the wandering wind only shift the balance; the other five forces break it. Green swings fivefold with the wells.
 - Own expeditions pay 25 + 0.6/year lost, at most 225; finds by passers-by 6. That and the asks make the player matter.
 
 ## View
-three.js for plumbing, own shaders. Height → smoothed along crests → sharpened to 2048² → normals, doubling-max sun shadows, one bounce of light (gl/terrain.js), refreshed over eight frames. The ground is shaded once per pixel, before the scene, and laid on its mesh there. look.js and gl/houses.js dress each desert. scenes.js judges a ring of views before it cuts, and goes where the news is. Render scale follows `h.quality`.
+three.js for plumbing, own shaders. Height → smoothed along crests → sharpened to 2048² → normals, doubling-max sun shadows, one bounce of light (gl/terrain.js), refreshed over eight frames; each new shadow map is eased in. Leaves cast into a map of their own that holds cover and is averaged over a tenth of a second (`settle`), and the texels of both are pinned to the ground: anything else flickers. The ground is shaded once per pixel, before the scene, and laid on its mesh there. look.js and gl/houses.js dress each desert. scenes.js judges a ring of views before it cuts, and goes where the news is. Render scale follows `h.quality`.
 
 Type: Aref Ruqaa (hand) and Amiri (print), both OFL. URL: `?world=` and `?x=&z=&yaw=&tilt=&dist=&hour=&res=` pose the camera.

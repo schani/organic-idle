@@ -22,6 +22,7 @@ export const near = (a, b) => { let d = Math.abs(a - b) % N; return d > N / 2 ? 
 export const toward = (a, b) => { const d = (((b - a) % N) + N) % N; return d > N / 2 ? d - N : d; };
 export const dist = (p, x, y) => Math.hypot(near(p.x, x), near(p.y, y));
 export const wrap = (v) => ((v % N) + N) % N;
+const smooth = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
 const hash = (n) => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
 export const nameHash = (t) => { let h = 7; for (const c of t) h = (h * 31 + c.charCodeAt(0)) % 99991; return h; };
 const count = (t) => Math.min(30, 4 + Math.floor(t.peak / 17));
@@ -43,7 +44,7 @@ export function price(t, g) {
 }
 
 export function makePeople(s, rng, off, land, say) {
-  const { H, B, T, Z, tam, palm, wear, wet } = s, { custom: native, brine, lakes, salt = 0, crew } = WORLDS[s.world], spade = (t) => crew + t.pop * C.spades;
+  const { H, B, T, Z, tam, palm, wear, wet } = s, { custom: native, brine, lakes, salt = 0, crew } = WORLDS[s.world], spade = (t) => crew * (0.7 + Math.exp((t.born - s.t) / (100 * YEAR))) + t.pop * C.spades; // the founders all dig; their grandchildren have trades
   const town = (id) => s.towns.find((t) => t.id === id);
   const names = () => new Set([...s.towns, ...s.ruins].map((t) => t.name));
   const ground = (x, y) => H[cell(x, y)];
@@ -52,15 +53,25 @@ export function makePeople(s, rng, off, land, say) {
     const R = Math.ceil(r);
     for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) if (i * i + j * j <= r * r) f(cell(Math.round(x) + i, Math.round(y) + j));
   }
+  function mound(x, y, r, f) { // the same with a soft edge and a centre anywhere, so that no cell shows: f(cell, share of the whole)
+    const X = Math.floor(x), Y = Math.floor(y), R = Math.ceil(r), at = []; let sum = 0;
+    for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) { const d = ((X + i + 0.5 - x) ** 2 + (Y + j + 0.5 - y) ** 2) / (r * r); if (d < 1) { const w = (1 - d) ** 2; at.push(cell(X + i, Y + j), w); sum += w; } }
+    for (let k = 0; k < at.length; k += 2) f(at[k], at[k + 1] / sum, at[k + 1]);
+  }
   function load(p, r) { let a = 0, n = 0; disc(p.x, p.y, r, (i) => { a += H[i]; n++; }); return a / n - p.floor; }
   function sandAt(x, y, r) { let a = 0, n = 0; disc(x, y, r, (i) => { a += H[i] - B[i]; n++; }); return a / n; }
-  const plans = new Map(); // the cells the houses stand on
+  const plans = new Map(); // the cells the houses stand on, and the ground that is kept clear: how high its banks may stand, how much it matters
   function plan(t) {
     const n = count(t); let p = plans.get(t.id);
-    if (p?.n !== n) { if (plans.size > 100) plans.clear(); p = { n, at: layout(t).slice(1).map((h) => cell(Math.floor(h.x), Math.floor(h.z))) }; plans.set(t.id, p); }
-    return p.at;
+    if (p?.n !== n) {
+      if (plans.size > 100) plans.clear();
+      const homes = layout(t), R = Math.ceil(radius(t)) + 3, yard = [];
+      for (let j = -R; j <= R; j++) for (let i = -R; i <= R; i++) { let d = 9; for (const h of homes) d = Math.min(d, Math.hypot(t.x + i + 0.5 - h.x, t.y + j + 0.5 - h.z)); if (d < 2.9) yard.push({ i: cell(t.x + i, t.y + j), bank: 0.06 + 0.9 * smooth(1.3, 2.9, d), need: 0.3 + 0.7 * smooth(2, 0.8, d) }); }
+      p = { n, at: homes.slice(1).map((h) => cell(Math.floor(h.x), Math.floor(h.z))), yard }; plans.set(t.id, p);
+    }
+    return p;
   }
-  function shut(t) { const at = plan(t); let n = 0; for (const i of at) if (H[i] - t.floor > C.door) n++; return n / at.length; }
+  function shut(t) { const { at } = plan(t); let n = 0; for (const i of at) if (H[i] - t.floor > C.door) n++; return n / at.length; }
   function rockAt(x, y, r) { let a = 0, n = 0; disc(x, y, r, (i) => { a += B[i]; n++; }); return a / n; }
   function gardens(t) {
     let a = 0; const X = t.x >> 1, Y = t.y >> 1;
@@ -119,7 +130,7 @@ export function makePeople(s, rng, off, land, say) {
     relics.push({ what: keepsake(rng), maker: t.name, good: -1, lost: s.t });
     s.ruins.push({ id: s.nextId++, name: t.name, x: t.x, y: t.y, floor: t.floor, make: t.make, peak: t.peak, born: t.born, lost: s.t, kind: 'town', relics: relics.slice(-6), load: t.load, whole: 1, hidden: false, since: s.t, why, graves: t.graves, ...(t.salt ? { salt: t.salt } : {}), ...(t.vow ? { vow: true } : {}), ...(s.ask?.town === t.id ? { asked: s.ask.help } : t.let ? { asked: 0 } : {}) });
     say(why === 'thirst' || why === 'salt' ? 'forsaken' : why === 'sand' ? 'buried' : 'drowned', why === 'sand' ? `${t.name} is lost to the sand.` : why === 'water' ? `The lake has come up over ${t.name}. The last boats go.` : why === 'salt' ? `The gardens of ${t.name} are white with salt. The last families go.` : `The wells of ${t.name} are dry. The last families go.`, t.x, t.y);
-    if (t.pop > 8) wander(t, t.pop);
+    if (t.pop > 8) wander(t, t.pop, rng.chance(s.towns.length / 20)); // the fuller the country, the more of them go to kin: or a bad year would end in a dozen hamlets
     for (const o of s.towns) delete o.know[t.id];
   }
   function flit(t) { // pack the town up and carry it upwind, past the dune
@@ -189,20 +200,22 @@ export function makePeople(s, rng, off, land, say) {
     if (t.pop < 14 || (1 - open > C.bury && s.t - t.born > 2 * YEAR)) return abandon(t, t.under > 0.25 ? 'sand' : t.salt > 0.7 ? 'salt' : 'thirst');
     if (1 - open > 0.25 && t.pop > 60 && s.t - (t.fled ?? -9e9) > 12 * YEAR) { t.fled = s.t; const go = t.pop * Math.min(0.6, t.under); t.pop -= go; wander(t, go, true); say('leaving', `Sand is over the doors in ${t.name}. Those whose houses are gone go to their kin.`, t.x, t.y); }
     if (t.ease < 0.35 && t.pop > 90 && rng.chance(0.004)) { const go = t.pop * 0.35; t.pop -= go; wander(t, go); say('leaving', `Families are leaving ${t.name}: ${t.water < 0.5 ? 'the well is low' : t.salt > 0.7 ? 'the gardens have turned to salt' : t.sat[1] < 0.4 ? 'there is nothing to eat' : 'hard years'}.`, t.x, t.y); }
-    if (t.pop > 200 && t.ease > 0.66 && rng.chance(0.02)) { const to = seek(t.x, t.y, 50); if (to) { t.pop -= 60; depart({ kind: 'folk', from: t, x: t.x, y: t.y, to, toId: 0, n: 8, pop: 60, home: t.id, homeName: t.name }); } }
-    if (!off.trade && !(t.ill > 0 && t.shut) && t.out < 1 + t.pop / 130 && t.pop > 30 && rng.chance((s.storm > 0 ? 0.03 : 0.14) * open)) trade(t); // nobody sets out into a storm
+    if (t.pop > 200 && t.ease > 0.66 && rng.chance(0.04 * Math.min(1, (s.t - t.born) / (200 * YEAR)))) { // the long settled send out colonies
+      const to = seek(t.x, t.y, 50); if (to) { t.pop -= 60; depart({ kind: 'folk', from: t, x: t.x, y: t.y, to, toId: 0, n: 8, pop: 60, home: t.id, homeName: t.name }); } }
+    if (!off.trade && !(t.ill > 0 && t.shut) && t.out < 1 + t.pop / 130 && t.pop > 30 && rng.chance((s.storm > 0 ? 0.03 : 0.14) * open * Math.max(0, 1 - (s.caravans.length / 70) ** 4))) trade(t); // nobody sets out into a storm, and camels run short when many are on the road
   }
   function lapped(t) { let n = 0; for (let k = 0; k < 8; k++) if (T[square(wrap(t.x + Math.cos(k * 0.785) * 9), wrap(t.y + Math.sin(k * 0.785) * 9))] > t.floor + 0.1) n++; return n; } // sides on which the lake is at the walls
-  function shovel(t, R) { // carry sand to the lee of the town
-    let left = spade(t), moved = 0;
-    const x = Math.round(t.x + s.cos * (R + 3)), y = Math.round(t.y + s.sin * (R + 3));
-    const dig = (i) => {
-      const over = Math.min(H[i] - B[i], H[i] - t.floor - 0.06);
-      if (over > 0 && left > 0) { const m = Math.min(over, left, 0.12); H[i] -= m; left -= m; moved += m; }
-    };
-    for (const i of plan(t)) dig(i); // the doors first, then the lanes
-    disc(t.x, t.y, R + 0.5, dig);
-    if (moved > 0) for (let k = -2; k <= 2; k++) for (let j = -2; j <= 2; j++) H[cell(x + k, y + j)] += moved / 25;
+  function shovel(t, R) { // everybody digs a little everywhere, and it is strewn in a broad drift down the wind. Whole cells dug or heaped at once would show as tiles
+    const { yard } = plan(t), over = ({ i, bank, need }) => Math.min(H[i] - B[i], H[i] - t.floor - bank, 0.12) * need; let want = 0;
+    for (const c of yard) want += Math.max(0, over(c));
+    if (want < 1e-4) return;
+    const k = Math.min(1, spade(t) / want), W = R + 8.5, E = Math.ceil(W); let moved = 0, sum = 0; const to = [];
+    for (const c of yard) { const m = k * Math.max(0, over(c)); H[c.i] -= m; moved += m; }
+    for (let j = -E; j <= E; j++) for (let i = -E; i <= E; i++) {
+      const d = Math.hypot(i, j); if (d >= W || d <= R + 1.5) continue;
+      const w = smooth(R + 1.5, R + 4, d) * smooth(W, R + 5, d) * smooth(0, 0.8, (i * s.cos + j * s.sin) / d); if (w > 0) { to.push(cell(t.x + i, t.y + j), w); sum += w; }
+    }
+    for (let q = 0; q < to.length; q += 2) H[to[q]] += (moved * to[q + 1]) / sum;
   }
 
   // ——— caravans
@@ -332,9 +345,9 @@ export function makePeople(s, rng, off, land, say) {
     if (!r || c.work > 260) { if (r && !c.got) say('nothing', `The diggers at ${r.name} come home with nothing.`, r.x, r.y); const h = town(c.home); if (h) h.pop += c.pop; return false; }
     c.work = (c.work ?? 0) + 1; c.digging = true;
     if (c.work % 4 === 0) {
-      const R = 3.5, X = Math.round(r.x + s.cos * 9), Y = Math.round(r.y + s.sin * 9); let m = 0;
-      disc(r.x, r.y, R, (i) => { const o = Math.min(H[i] - B[i], H[i] - r.floor); if (o > 0.05) { const q = Math.min(o, 0.05 + 0.03 * o); H[i] -= q; m += q; } });
-      for (let k = -3; k <= 3; k++) for (let j = -3; j <= 3; j++) H[cell(X + k, Y + j)] += m / 49;
+      const R = 3.5, a = c.tip ??= Math.atan2(s.push.y, s.push.x), X = r.x + Math.cos(a) * 9, Y = r.y + Math.sin(a) * 9; let m = 0; // one heap, wherever the wind goes
+      mound(r.x + 0.5, r.y + 0.5, R + 2, (i, _, w) => { const o = Math.min(H[i] - B[i], H[i] - r.floor); if (o > 0) { const q = Math.min(o, 0.05 + 0.03 * o) * Math.min(1, w * 2); H[i] -= q; m += q; } });
+      mound(X, Y, 5, (i, w) => { H[i] += m * w; });
       r.load = load(r, 3); if (r.load < 0.9) { r.hidden = false; r.seen ||= s.t; }
       if (r.load < 1.2 && r.relics.length && c.work > 40 && rng.chance(0.09)) { c.got = (c.got ?? 0) + 1; unearth(r, 'the diggers', true); }
       if (!r.relics.length) c.work = 261;
@@ -389,7 +402,7 @@ export function makePeople(s, rng, off, land, say) {
   }
 
   const self = {
-    asks: null, brine, spade, lose, price, town, found, wander, depart, seek, site, unearth, sandAt, rockAt, load, square, cell, ground, disc,
+    asks: null, brine, spade, lose, price, town, found, wander, depart, seek, site, unearth, sandAt, rockAt, load, square, cell, ground, disc, mound,
     tick() {
       const t = s.t;
       for (let i = s.towns.length - 1; i >= 0; i--) { const w = s.towns[i]; if (w && (t + w.id) % STEP === 0) live(w); }

@@ -30,7 +30,7 @@ export function makeView(canvas, h) {
 
   const eye = { x: 128, z: 128, yaw: 0.6, tilt: 0.32, dist: 46, y: 4, hour: params.has('hour') ? Number(params.get('hour')) : null };
   const posed = params.has('x'); for (const k of ['x', 'z', 'yaw', 'tilt', 'dist']) if (params.has(k)) eye[k] = Number(params.get(k));
-  const dust = makeDust(U, () => h.sim.state, land); scene.add(dust.mesh); for (const s of [scene, things.castScene]) gl.compile(s, cam); // all of it now, not when the first tent is pitched
+  const dust = makeDust(U, () => h.sim.state, land); scene.add(dust.mesh); for (const s of [scene, ...things.castScenes]) gl.compile(s, cam); // all of it now, not when the first tent is pitched
   const self = { eye, U, land, things }, scenes = makeScenes(h, self), rig = makeRig(eye, cam, land, scenes);
 
   function placeCamera(dt, busy) {
@@ -51,11 +51,12 @@ export function makeView(canvas, h) {
   }
 
   // ——— light
-  const wind = { x: 1, z: 0, p: 0.8, rip: 0, bin: 0 }, light = { hour: -1, elev: 0, night: 0, noon: 0, storm: 0, exposure: 1 };
-  function hour() { return eye.hour != null ? eye.hour / 24 : (((h.sim.state.t / 2 - 1200) / DAY + 0.285) % 1 + 1) % 1; }
+  let painted = -1; const wind = { x: 1, z: 0, p: 0.8, rip: 0, bin: 0 }, light = { hour: -1, elev: 0, night: 0, noon: 0, storm: 0, exposure: 1 };
+  let part = 1; // how far the clock has gone from the last tick but one to the last: the sun must not move by ticks
+  function hour() { return eye.hour != null ? eye.hour / 24 : ((((h.sim.state.t - 1 + part) / 2 - 1200) / DAY + 0.285) % 1 + 1) % 1; }
   function daylight(dt) {
     const d = hour(), blow = h.sim.state.storm > 0 ? 1 : 0; let storm = mix(light.storm, blow, 1 - Math.exp(-dt * 0.4)); if (Math.abs(storm - blow) < 0.001) storm = blow;
-    if (light.jump || d !== light.hour || storm !== light.storm) { relight(d, storm); sky.update(gl); }
+    if (light.jump || d !== light.hour || storm !== light.storm) { if (light.jump || storm !== light.storm || Math.abs(d - painted) > 0.0004) { painted = d; relight(d, storm); sky.update(gl); } else relight(d, storm); } // the sky itself changes slowly
     // exposure follows the light, as an eye would, but not all the way
     const lum = 0.3 * U.uKey.value.x * Math.max(0.15, U.uKeyDir.value.y) + 0.55 * U.uKey.value.y * Math.max(0.15, U.uKeyDir.value.y) + U.uSkyUp.value.y * 0.9;
     light.exposure = mix(light.exposure, clamp(0.60 / Math.pow(lum + 0.004, 0.74), 0.08, 4) * (1 - 0.42 * light.night) * (1 + 0.14 * light.noon), dt > 0 && !light.jump ? 1 - Math.exp(-dt * 1.5) : 1); light.jump = false;
@@ -112,7 +113,7 @@ export function makeView(canvas, h) {
     visit(x, z, dist, high) { rig.fly({ x, z, ...scenes.view(x, z, dist, high) }, 3); }, heard(ev) { if (scenes.heard(ev)) rig.hurry(); },
     frame({ dt, now, alpha }) {
       const s = h.sim.state, fresh = s !== here; if (fresh) arrive(s); size(); if (fresh) land.update(0); mark.step(dt); U.uWaterView.value += (this.water - U.uWaterView.value) * (1 - Math.exp(-dt * 3));
-      weather(fresh ? 1e9 : dt, now); daylight(first ? 0 : dt);
+      weather(fresh ? 1e9 : dt, now); part = alpha; daylight(first ? 0 : dt);
       if (fresh && !(first && posed)) rig.begin(scenes.opening());
       placeCamera(fresh ? 0 : dt, this.busy);
       land.update(dt * Math.max(1, h.speed));

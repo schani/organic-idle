@@ -2,6 +2,7 @@
 export const HEAD = /* glsl */ `
 precision highp float;
 precision highp sampler2D;
+precision highp sampler2DShadow;
 `;
 
 export const NOISE = /* glsl */ `
@@ -37,7 +38,7 @@ vec3 through(vec3 col, vec3 pos) { vec4 a = air(pos); return mix(col, a.rgb, a.a
 
 // Terrain light: cast shadow, sky seen, light thrown back by lit sand.
 export const LIGHT = /* glsl */ `
-uniform sampler2D uShade; uniform sampler2D uGlow; uniform sampler2D uCast; uniform mat4 uCastM; uniform float uCastOn; uniform vec3 uKey; uniform vec3 uKeyDir; uniform float uSoft; uniform float uCastBias; uniform vec4 uFires[12]; uniform float uFireOn;
+uniform sampler2D uShade; uniform sampler2D uGlow; uniform sampler2DShadow uCast; uniform sampler2D uLeaves; uniform float uCastDeep; uniform mat4 uCastM; uniform float uCastOn; uniform vec3 uKey; uniform vec3 uKeyDir; uniform float uSoft; uniform float uCastBias; uniform vec4 uFires[12]; uniform float uFireOn;
 vec3 fireLight(vec3 p, vec3 n) { vec3 c = vec3(0.); if (uFireOn < .01) return c; for (int i = 0; i < 12; i++) { if (uFires[i].w <= 0.) break; vec3 d = uFires[i].xyz - p; float r = dot(d, d); c += vec3(1., .43, .12) * uFires[i].w * (.35 + .65 * max(0., dot(n, d) / sqrt(r + .01))) / (1. + r * 1.6) * smoothstep(400., 60., r); } return c * uFireOn; }
 float gSoft = .34;
 float sunAt(vec3 p) { vec2 s = textureLod(uShade, p.xz / 256., 0.).rg; return smoothstep(-1., 1., (p.y - s.x) / (s.y * uSoft + .2)); } // for what is itself soft
@@ -45,10 +46,17 @@ float sandShadow(vec3 p) { float a = 0.; for (int i = 0; i < 5; i++) { vec2 o = 
 float castShadow(vec3 p) {
   if (uCastOn < .5) return 1.;
   vec4 q = uCastM * vec4(p, 1.); vec3 c = q.xyz * .5 + .5; if (any(lessThan(c, vec3(.002))) || any(greaterThan(c, vec3(.998)))) return 1.;
-  vec2 px = 1. / vec2(textureSize(uCast, 0)); float s = 0.;
-  float r = hash12(gl_FragCoord.xy) * 6.2832;
-  for (int i = 0; i < 6; i++) { float a = r + float(i) * 2.4, k = sqrt((float(i) + .5) / 6.) * 1.7; float z = textureLod(uCast, c.xy + vec2(cos(a), sin(a)) * k * px, 0.).r; s += step(c.z - uCastBias, z); }
-  vec2 e = smoothstep(vec2(.5), vec2(.44), abs(c.xy - .5)); return mix(1., s / 6., e.x * e.y);
+  // a tent over 7 by 7 texels in 16 reads. It has to be smooth, not dithered: dots stand still on the screen while the camera drifts, and leaves seem to boil
+  vec2 n = vec2(textureSize(uCast, 0)), q2 = c.xy * n, b = floor(q2 + .5), f = q2 + .5 - b; b = (b - .5) / n; float s = 0.;
+  vec4 wx = vec4(5. * f.x - 6., 11. * f.x - 28., -11. * f.x - 17., -5. * f.x - 1.), wy = vec4(5. * f.y - 6., 11. * f.y - 28., -11. * f.y - 17., -5. * f.y - 1.);
+  vec4 ox = (vec4(4. * f.x - 5., 4. * f.x - 16., -7. * f.x - 5., -f.x) / wx + vec4(-3., -1., 1., 3.)) / n.x, oy = (vec4(4. * f.y - 5., 4. * f.y - 16., -7. * f.y - 5., -f.y) / wy + vec4(-3., -1., 1., 3.)) / n.y;
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) s += wx[i] * wy[j] * textureLod(uCast, vec3(b + vec2(ox[i], oy[j]), c.z - uCastBias), 0.);
+  vec2 e = smoothstep(vec2(.5), vec2(.44), abs(c.xy - .5)); s /= 2704.;
+  // leaves are finer than a texel, so for them the map holds how much they cover (r) and how far off they are (g), smoothed by a cubic in four reads
+  n *= .5; q2 = c.xy * n - .5; b = floor(q2); f = q2 - b; vec2 f2 = f * f, f3 = f2 * f, w0 = (1. - f) * (1. - f) * (1. - f) / 6., w1 = (4. - 6. * f2 + 3. * f3) / 6., w3 = f3 / 6., g1 = 1. - w0 - w1, g0 = w0 + w1, h0 = (b - .5 + w1 / g0) / n, h1 = (b + 1.5 + w3 / g1) / n;
+  vec2 m = g0.y * (g0.x * textureLod(uLeaves, h0, 0.).rg + g1.x * textureLod(uLeaves, vec2(h1.x, h0.y), 0.).rg) + g1.y * (g0.x * textureLod(uLeaves, vec2(h0.x, h1.y), 0.).rg + g1.x * textureLod(uLeaves, h1, 0.).rg);
+  if (m.r > .002) s *= 1. - m.r * smoothstep(.02, .3, (c.z - .5 - m.g / m.r) * uCastDeep);
+  return mix(1., s, e.x * e.y);
 }
 vec3 skyLight(vec3 n, vec4 g) { // g: bounce rgb, open sky a
   vec3 up = uSkyUp, side = skyAt(normalize(vec3(n.x, .25, n.z) + vec3(0, .02, 0)));

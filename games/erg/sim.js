@@ -269,9 +269,9 @@ function run(s, from) {
   // ——— crews with baskets, working their way along a line
   function haul(c) {
     c.left--; if (c.left % 4) return c.left > 0;
-    const k = (Math.sin(c.left * 0.21) + 1) / 2, x = Math.round(c.x + c.dx * k), y = Math.round(c.y + c.dy * k); let m = 0;
-    folk.disc(x, y, 2.3, (i) => { const o = H[i] - B[i] - 0.04; if (o > 0) { const q = Math.min(o, 0.05 + 0.05 * Math.min(4, o)); H[i] -= q; m += q; } });
-    for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) H[folk.cell(x + c.ox + u, y + c.oy + v)] += m / 25;
+    const k = (Math.sin(c.left * 0.21) + 1) / 2, x = c.x + c.dx * k, y = c.y + c.dy * k; let m = 0;
+    folk.mound(x, y, 3.4, (i, _, w) => { const o = H[i] - B[i] - 0.04; if (o > 0) { const q = Math.min(o, 0.05 + 0.05 * Math.min(4, o)) * Math.min(1, w * 2); H[i] -= q; m += q; } });
+    folk.mound(x + c.ox, y + c.oy, 3.6, (i, w) => { H[i] += m * w; });
     c.moved += m; return c.left > 0;
   }
   function tip(x, y) { // where a crew empties its baskets: low, near, and away from people

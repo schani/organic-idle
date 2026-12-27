@@ -47,6 +47,8 @@ void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec2 c = texelFetch(uHigh, p, 0)
 const FIRST = /* glsl */ `out vec4 o; uniform sampler2D uFine; uniform vec2 uStep; uniform float uFall; uniform float uFar; void main() { o = vec4(textureLod(uFine, uv + uStep, 0.).r - uFall, uFar, 0., 1.); }`;
 const DOUBLE = /* glsl */ `out vec4 o; uniform sampler2D uPrev; uniform vec2 uStep; uniform float uFall; uniform float uFar; void main() { vec2 a = textureLod(uPrev, uv, 0.).rg, b = textureLod(uPrev, uv + uStep, 0.).rg + vec2(-uFall, uFar); o = vec4(b.x > a.x ? b : a, 0., 1.); }`;
 
+const BLEND = /* glsl */ `out vec4 o; uniform sampler2D uOld; uniform sampler2D uNew; uniform float uK; void main() { ivec2 p = ivec2(gl_FragCoord.xy); o = mix(texelFetch(uOld, p, 0), texelFetch(uNew, p, 0), uK); }`;
+
 // open sky (a) and the warm light that sunlit slopes throw at each other (rgb)
 const BOUNCE = NOISE + /* glsl */ `
 out vec4 o; uniform sampler2D uFine; uniform sampler2D uShade; uniform vec3 uKeyDir; uniform vec3 uKey; uniform float uSoft; uniform vec3 uSandB;
@@ -177,7 +179,7 @@ export function makeTerrain(gl, U, sim) {
   const foldRT = target(N, N), smooth32 = gl.extensions.has('OES_texture_float_linear') ? {} : { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
   const highRT = target(FINE, FINE, { type: THREE.FloatType, format: THREE.RGFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   const fineRT = target(FINE, FINE, { minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: false, anisotropy: 8 });
-  const shade = [0, 1, 2, 3].map(() => target(SHADE, SHADE, { format: THREE.RGFormat }));
+  const shade = [0, 1, 2, 3, 4, 5].map(() => target(SHADE, SHADE, { format: THREE.RGFormat }));
   const glowRT = target(GLOW, GLOW);
   Object.assign(U, { uFine: { value: fineRT.texture }, uShade: { value: null }, uGlow: { value: glowRT.texture }, uLand: { value: landTex }, uSoft: { value: 0.02 }, uWater: { value: lakeTex } });
   const toneRT = target(1024, 1024, { format: THREE.RGFormat, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 4 }); draw(gl, pass(NOISE + 'out vec4 o; void main() { o = vec4(pfbm(uv * 5., 5.), pfbm(uv * 23. + .3, 23.), 0., 1.); }', {}), toneRT); U.uTone = { value: toneRT.texture };
@@ -188,6 +190,7 @@ export function makeTerrain(gl, U, sim) {
   function slopes() { draw(gl, mSoft, softRT); mComb.uniforms.uGround.value = groundTex; draw(gl, mComb, combRT[0]); mComb.uniforms.uGround.value = combRT[0].texture; draw(gl, mComb, combRT[1]); draw(gl, mFold, foldRT); }
   const mFirst = pass(FIRST, { uFine: U.uFine, uStep: { value: new THREE.Vector2() }, uFall: { value: 0 }, uFar: { value: 0 } });
   const mDouble = pass(DOUBLE, { uPrev: { value: null }, uStep: { value: new THREE.Vector2() }, uFall: { value: 0 }, uFar: { value: 0 } });
+  const mBlend = pass(BLEND, { uOld: { value: null }, uNew: { value: null }, uK: { value: 1 } });
   const mBounce = pass(BOUNCE, { uFine: U.uFine, uShade: U.uShade, uKeyDir: U.uKeyDir, uKey: U.uKey, uSoft: U.uSoft, uSandB: U.uSandB });
 
   // the ground you see: a fan of quads spreading from under the camera, evenly fine on screen
@@ -220,8 +223,8 @@ export function makeTerrain(gl, U, sim) {
     for (let i = 0; i < 4096; i++) lakeTex.image.data[i] = THREE.DataUtils.toHalfFloat(T[i]);
     landTex.needsUpdate = lakeTex.needsUpdate = true;
   }
-  // ten doublings: a and b take turns, the last goes to whichever of c and d is not on show
-  const cast = { k: 0, to: 2, dir: new THREE.Vector3(), shown: new THREE.Vector3() };
+  // ten doublings: a and b take turns, the last goes to one of c, d and e. A finished map is eased in over eight frames, from the one before it, or shadows would move in steps
+  const cast = { k: 0, old: 2, now: 3, to: 4, in: 1, dir: new THREE.Vector3(), last: new THREE.Vector3() };
   function shadows(n) { // n more of the eleven passes
     for (; n > 0; n--) shadow();
   }
@@ -229,8 +232,10 @@ export function makeTerrain(gl, U, sim) {
     if (cast.k === 0) cast.dir.copy(U.uKeyDir.value);
     const d = cast.dir, flat = Math.hypot(d.x, d.z) || 1, tan = Math.max(0.012, d.y / flat), ux = d.x / flat, uz = d.z / flat, k = cast.k, s = (N / SHADE) * 2 ** Math.max(0, k - 1), m = k ? mDouble : mFirst, u = m.uniforms, to = k === STEPS ? cast.to : k & 1;
     if (k) u.uPrev.value = shade[1 - (k & 1)].texture; u.uStep.value.set((ux * s) / N, (uz * s) / N); u.uFall.value = s * tan; u.uFar.value = s; draw(gl, m, shade[to]); cast.k++;
-    if (k === STEPS) { U.uShade.value = shade[to].texture; cast.shown.copy(d); cast.to = 5 - to; cast.k = 0; }
+    if (k === STEPS) { cast.to = cast.old; cast.old = cast.now; cast.now = to; cast.in = cast.k = 0; }
   }
+  function whole() { cast.k = 0; shadows(STEPS + 1); cast.in = 1; U.uShade.value = shade[cast.now].texture; }
+  function ease() { if (cast.in >= 1) return; cast.in = Math.min(1, cast.in + 0.125); const u = mBlend.uniforms; u.uOld.value = shade[cast.old].texture; u.uNew.value = shade[cast.now].texture; u.uK.value = cast.in; draw(gl, mBlend, shade[5]); U.uShade.value = shade[5].texture; }
   const finer = (mips) => { fineRT.texture.generateMipmaps = mips; draw(gl, mHigh, highRT); draw(gl, mTilt, fineRT); };
 
   return {
@@ -246,12 +251,12 @@ export function makeTerrain(gl, U, sim) {
     update(dt) {
       owed += dt; if (row === 0 || !started) { takeGround(owed); owed = 0; }
       if (!started) {
-        takeLand(); slopes(); highRT.scissorTest = fineRT.scissorTest = false; finer(true); cast.k = 0; shadows(STEPS + 1); glowRT.scissorTest = false; draw(gl, mBounce, glowRT); started = true; return;
+        takeLand(); slopes(); highRT.scissorTest = fineRT.scissorTest = false; finer(true); whole(); cast.last.copy(U.uKeyDir.value); glowRT.scissorTest = false; draw(gl, mBounce, glowRT); started = true; return;
       }
       // everything else is spread over eight frames
       if (row === 0) slopes(); else if (row === 4) takeLand();
       strip(highRT, (row * FINE) / 8, ((row + 1) * FINE) / 8); strip(fineRT, (row * FINE) / 8, ((row + 1) * FINE) / 8); finer(row === 7);
-      if (cast.shown.distanceTo(U.uKeyDir.value) > 0.007) { cast.k = 0; shadows(STEPS + 1); } else shadows(row < 3 ? 2 : 1); // a quick sun, or the moon taking over, will not wait
+      if (cast.last.distanceTo(U.uKeyDir.value) > 0.003) whole(); else { shadows(row < 3 ? 2 : 1); ease(); } cast.last.copy(U.uKeyDir.value); // a quick sun, or the moon taking over, will not wait
       strip(glowRT, (row * GLOW) / 8, ((row + 1) * GLOW) / 8); draw(gl, mBounce, glowRT);
       row = (row + 1) & 7;
     },
