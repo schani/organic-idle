@@ -12,8 +12,9 @@ const STEP = 8;                    // ticks between visits to a town
 const DT = STEP / YEAR;
 export const C = {
   draw: 0.0042,       // water one person lifts in a year
-  spade: 2.2, spades: 0.0062,   // sand a town can carry off: a few always dig, the rest by head
-  bury: 2,            // sand over the floor that ends a town
+  spades: 0.004,     // sand each head can carry off, on top of the crew that always digs (worlds.js)
+  door: 0.25,         // sand over the floor that shuts a house
+  bury: 0.5,          // share of the houses shut that ends a town
   birth: 0.11,
 };
 
@@ -21,7 +22,18 @@ export const near = (a, b) => { let d = Math.abs(a - b) % N; return d > N / 2 ? 
 export const toward = (a, b) => { const d = (((b - a) % N) + N) % N; return d > N / 2 ? d - N : d; };
 export const dist = (p, x, y) => Math.hypot(near(p.x, x), near(p.y, y));
 export const wrap = (v) => ((v % N) + N) % N;
-export const radius = (t) => 1.8 + Math.sqrt(t.pop ?? t.peak) / 10;
+const hash = (n) => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
+export const nameHash = (t) => { let h = 7; for (const c of t) h = (h * 31 + c.charCodeAt(0)) % 99991; return h; };
+const count = (t) => Math.min(30, 4 + Math.floor(t.peak / 17));
+export const radius = (t) => 1.02 * Math.sqrt(count(t) + 0.6) + 0.8;
+export function layout(t) { // where the houses of a town stand; the same for the living town and its ruin. The first is the well
+  const h0 = nameHash(t.name) + t.x * 3 + t.y * 7, n = count(t), turn = hash(h0) * 1.57, out = [];
+  for (let i = 0; i < n; i++) {
+    const r = 1.02 * Math.sqrt(i + 1.6) * (0.92 + 0.2 * hash(h0 + i)), a = i * 2.39996 + hash(h0 + i * 3) * 0.5; const k = i === 3 ? 4 : i === 5 ? 3 : [0, 1, 2, 0, 1][(hash(h0 + i * 7) * 5) | 0];
+    out.push({ x: t.x + 0.5 + Math.cos(a) * r, z: t.y + 0.5 + Math.sin(a) * r, k, yaw: turn + Math.round(hash(h0 + i * 5) * 4) * 1.5708 + (hash(h0 + i * 11) - 0.5) * 0.24, s: 0.92 + 0.22 * hash(h0 + i * 13), seed: hash(h0 + i * 17), ruin: i % 3 });
+  }
+  return out;
+}
 const square = (x, y) => ((y / K) & GM) * G + ((x / K) & GM);
 const cell = (x, y) => (y & M) * N + (x & M);
 
@@ -31,7 +43,7 @@ export function price(t, g) {
 }
 
 export function makePeople(s, rng, off, land, say) {
-  const { H, B, T, Z, tam, palm, wear, wet } = s, { custom: native, brine, lakes, salt = 0 } = WORLDS[s.world];
+  const { H, B, T, Z, tam, palm, wear, wet } = s, { custom: native, brine, lakes, salt = 0, crew } = WORLDS[s.world], spade = (t) => crew + t.pop * C.spades;
   const town = (id) => s.towns.find((t) => t.id === id);
   const names = () => new Set([...s.towns, ...s.ruins].map((t) => t.name));
   const ground = (x, y) => H[cell(x, y)];
@@ -42,6 +54,13 @@ export function makePeople(s, rng, off, land, say) {
   }
   function load(p, r) { let a = 0, n = 0; disc(p.x, p.y, r, (i) => { a += H[i]; n++; }); return a / n - p.floor; }
   function sandAt(x, y, r) { let a = 0, n = 0; disc(x, y, r, (i) => { a += H[i] - B[i]; n++; }); return a / n; }
+  const plans = new Map(); // the cells the houses stand on
+  function plan(t) {
+    const n = count(t); let p = plans.get(t.id);
+    if (p?.n !== n) { if (plans.size > 100) plans.clear(); p = { n, at: layout(t).slice(1).map((h) => cell(Math.floor(h.x), Math.floor(h.z))) }; plans.set(t.id, p); }
+    return p.at;
+  }
+  function shut(t) { const at = plan(t); let n = 0; for (const i of at) if (H[i] - t.floor > C.door) n++; return n / at.length; }
   function rockAt(x, y, r) { let a = 0, n = 0; disc(x, y, r, (i) => { a += B[i]; n++; }); return a / n; }
   function gardens(t) {
     let a = 0; const X = t.x >> 1, Y = t.y >> 1;
@@ -83,7 +102,7 @@ export function makePeople(s, rng, off, land, say) {
     const t = {
       id: s.nextId++, name: own.name ?? (old ? old.name : placeName(rng, names(), s.world)), x, y, floor, make, pop, peak: pop, born: s.t, well: Math.max(1.5, deep + 1),
       stock: NEED.map((n) => n * pop / 100 * 12), from: ['', '', '', ''], sat: [0.7, 0.7, 0.7, 0.7], know: {}, water: 1, load: 0, ease: 0.7, out: 0, fair: 0, news: s.t,
-      customs: own.customs?.slice() ?? (rng.chance(0.4) ? [native] : []), ill: 0, spared: 0, graves: old?.graves ?? 0, ...(own.kin ? { kin: own.kin, art: own.art, vow: own.vow } : {}),
+      under: 0, customs: own.customs?.slice() ?? (rng.chance(0.4) ? [native] : []), ill: 0, spared: 0, graves: old?.graves ?? 0, ...(own.kin ? { kin: own.kin, art: own.art, vow: own.vow } : {}),
     };
     if (old) { s.ruins.splice(s.ruins.indexOf(old), 1); t.relics = old.relics; if (old.salt) t.salt = old.salt * Math.exp((old.lost - s.t) / (150 * YEAR)); }
     else if (salt) t.salt = 0.5 * rng.next(); // no two grounds start alike
@@ -120,9 +139,9 @@ export function makePeople(s, rng, off, land, say) {
     t.ill = 2.4 + rng.next(); t.shut = rng.chance(0.35);
     say('fever', from === t.name ? `Fever has come home to ${t.name} with its own caravan.` : from ? `Fever has come to ${t.name} with the caravan from ${from}.` : `Fever in ${t.name}. ${t.shut ? 'The gates are shut.' : 'The caravans have already left.'}`, t.x, t.y);
   }
-  function wander(t, pop) { // people on the move
+  function wander(t, pop, kin) { // people on the move; those with kin to go to found nothing
     let to = seek(t.x, t.y, 45), join = null;
-    if (!to || pop < 30 || rng.chance(0.3)) { join = s.towns.filter((o) => o !== t && o.water > 0.6).sort((a, b) => dist(a, t.x, t.y) - dist(b, t.x, t.y))[0]; to = join ?? (pop < 30 ? null : to); }
+    if (!to || kin || pop < 30 || rng.chance(0.3)) { join = s.towns.filter((o) => o !== t && o.water > 0.6).sort((a, b) => dist(a, t.x, t.y) - dist(b, t.x, t.y))[0]; to = join ?? (pop < 30 ? null : to); }
     if (!to) return;
     depart({ kind: 'folk', from: t, x: t.x, y: t.y, to, toId: join ? join.id : 0, n: Math.min(16, 4 + (pop / 14 | 0)), pop, home: t.id, homeName: t.name });
   }
@@ -135,10 +154,11 @@ export function makePeople(s, rng, off, land, say) {
     const deep = t.floor - T[g];
     t.water = Math.max(0, Math.min(1, (t.well - deep) / 0.8));
     if (t.water < 0.95 && t.well < brine) t.well += 0.05 * DT;
+    t.under = shut(t); const open = off.burial ? 1 : 1 - t.under; // nobody lives or works in a house with the door under
     const green = gardens(t);
     t.green = green;
     for (let k = 0; k < 4; k++) {
-      let made = k === t.make ? MAKE[k] * p * t.water * (t.art ?? 1) : 0;
+      let made = k === t.make ? MAKE[k] * p * t.water * open * (t.art ?? 1) : 0;
       if (k === 1) made += Math.min(green * 0.05, 0.5 * p);
       t.stock[k] += made * DT * (1 / (1 + t.stock[k] / (NEED[k] * p * 160 + 3)));
       const want = NEED[k] * p * DT, use = Math.min(want, t.stock[k]);
@@ -149,7 +169,7 @@ export function makePeople(s, rng, off, land, say) {
     if (salt) { t.salt = Math.max(0, (t.salt ?? 0) + DT * (salt * (0.0006 + t.pop * 5e-6) - 0.05 * wet[g])); t.ease *= 1 - Math.max(0, t.salt - 0.4); } // watered ground turns to salt; rain washes it out
     t.load = load(t, R);
     let grow = C.birth * (t.ease - 0.55);
-    if (!off.burial) grow -= Math.max(0, t.load - 0.3) * 0.35;
+    grow -= (1 - open) * 0.35;
     if (thrift < 1) grow -= C.birth * 0.12;
     t.pop += t.pop * grow * DT;
     if (t.ill > 0) { const dead = t.pop * 0.21 * DT; t.pop -= dead; t.graves += dead; if ((t.ill -= DT) <= 0) { t.ill = 0; t.spared = s.t + 30 * YEAR; say('well', `The fever has left ${t.name}.`, t.x, t.y); } }
@@ -164,22 +184,24 @@ export function makePeople(s, rng, off, land, say) {
     }
     if (t.customs.length && rng.chance(0.0005)) { const c = rng.pick(t.customs); if (s.towns.some((o) => o !== t && o.customs.includes(c))) t.customs = t.customs.filter((q) => q !== c); }
     shovel(t, R);
-    if (!off.burial && t.load > 1 && t.pop > 40 && t.customs.includes('flit') && flit(t)) return;
+    if (!off.burial && t.under > 0.4 && t.pop > 40 && t.customs.includes('flit') && flit(t)) return;
     if (lakes && lapped(t) > 2) { if (t.pop > 60) { const go = t.pop * 0.7; t.pop -= go; wander(t, go); } return abandon(t, 'water'); }
-    if (t.pop < 14 || (!off.burial && t.load > C.bury)) return abandon(t, t.load > 0.5 ? 'sand' : t.salt > 0.7 ? 'salt' : 'thirst');
-    if (t.load > 0.8 && !off.burial && t.pop > 60 && s.t - (t.fled ?? -9e9) > 12 * YEAR) { t.fled = s.t; const go = t.pop * 0.6; t.pop -= go; wander(t, go); say('leaving', `Sand is over the thresholds of ${t.name}. Most of its people take to the road.`, t.x, t.y); }
+    if (t.pop < 14 || (1 - open > C.bury && s.t - t.born > 2 * YEAR)) return abandon(t, t.under > 0.25 ? 'sand' : t.salt > 0.7 ? 'salt' : 'thirst');
+    if (1 - open > 0.25 && t.pop > 60 && s.t - (t.fled ?? -9e9) > 12 * YEAR) { t.fled = s.t; const go = t.pop * Math.min(0.6, t.under); t.pop -= go; wander(t, go, true); say('leaving', `Sand is over the doors in ${t.name}. Those whose houses are gone go to their kin.`, t.x, t.y); }
     if (t.ease < 0.35 && t.pop > 90 && rng.chance(0.004)) { const go = t.pop * 0.35; t.pop -= go; wander(t, go); say('leaving', `Families are leaving ${t.name}: ${t.water < 0.5 ? 'the well is low' : t.salt > 0.7 ? 'the gardens have turned to salt' : t.sat[1] < 0.4 ? 'there is nothing to eat' : 'hard years'}.`, t.x, t.y); }
-    if (t.pop > 200 && t.ease > 0.68 && rng.chance(0.007)) { const to = seek(t.x, t.y, 50); if (to) { t.pop -= 60; depart({ kind: 'folk', from: t, x: t.x, y: t.y, to, toId: 0, n: 8, pop: 60, home: t.id, homeName: t.name }); } }
-    if (!off.trade && !(t.ill > 0 && t.shut) && t.out < 1 + t.pop / 130 && t.pop > 30 && rng.chance(s.storm > 0 ? 0.03 : 0.14)) trade(t); // nobody sets out into a storm
+    if (t.pop > 200 && t.ease > 0.66 && rng.chance(0.02)) { const to = seek(t.x, t.y, 50); if (to) { t.pop -= 60; depart({ kind: 'folk', from: t, x: t.x, y: t.y, to, toId: 0, n: 8, pop: 60, home: t.id, homeName: t.name }); } }
+    if (!off.trade && !(t.ill > 0 && t.shut) && t.out < 1 + t.pop / 130 && t.pop > 30 && rng.chance((s.storm > 0 ? 0.03 : 0.14) * open)) trade(t); // nobody sets out into a storm
   }
   function lapped(t) { let n = 0; for (let k = 0; k < 8; k++) if (T[square(wrap(t.x + Math.cos(k * 0.785) * 9), wrap(t.y + Math.sin(k * 0.785) * 9))] > t.floor + 0.1) n++; return n; } // sides on which the lake is at the walls
   function shovel(t, R) { // carry sand to the lee of the town
-    let left = C.spade + t.pop * C.spades, moved = 0;
+    let left = spade(t), moved = 0;
     const x = Math.round(t.x + s.cos * (R + 3)), y = Math.round(t.y + s.sin * (R + 3));
-    disc(t.x, t.y, R + 0.5, (i) => {
+    const dig = (i) => {
       const over = Math.min(H[i] - B[i], H[i] - t.floor - 0.06);
       if (over > 0 && left > 0) { const m = Math.min(over, left, 0.12); H[i] -= m; left -= m; moved += m; }
-    });
+    };
+    for (const i of plan(t)) dig(i); // the doors first, then the lanes
+    disc(t.x, t.y, R + 0.5, dig);
     if (moved > 0) for (let k = -2; k <= 2; k++) for (let j = -2; j <= 2; j++) H[cell(x + k, y + j)] += moved / 25;
   }
 
@@ -367,7 +389,7 @@ export function makePeople(s, rng, off, land, say) {
   }
 
   const self = {
-    asks: null, brine, spade: (t) => C.spade + t.pop * C.spades, lose, price, town, found, wander, depart, seek, site, unearth, sandAt, rockAt, load, square, cell, ground, disc,
+    asks: null, brine, spade, lose, price, town, found, wander, depart, seek, site, unearth, sandAt, rockAt, load, square, cell, ground, disc,
     tick() {
       const t = s.t;
       for (let i = s.towns.length - 1; i >= 0; i--) { const w = s.towns[i]; if (w && (t + w.id) % STEP === 0) live(w); }

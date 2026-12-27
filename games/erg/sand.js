@@ -20,6 +20,7 @@ export function makeSand(s, off = {}, own = {}) { // own: what is particular to 
   // s: { H, B, air, front, axis, cos, sin, power, lean }; air holds, for each line of the front: shelter, upwind ground, load, dust
   const { H, B, air } = s, P = { ...SAND, ...own };
   const spare = new Float64Array(N * 4);
+  s.force ??= s.power;
 
   function geometry() {
     const xm = Math.abs(s.cos) >= Math.abs(s.sin);
@@ -28,34 +29,44 @@ export function makeSand(s, off = {}, own = {}) { // own: what is particular to 
     return { dir, L: Math.hypot(1, sl), st: xm ? 1 : N, sj: xm ? N : 1, jo, f: -sl - jo, axis: (xm ? 0 : 2) + (dir > 0 ? 0 : 1) };
   }
 
-  function turn(cos, sin, power) { // only between sweeps
+  function turn(cos, sin, power, hold) { // only between sweeps
     s.cos = cos; s.sin = sin; s.power = power;
     const g = geometry();
     if (g.axis === s.axis) return;
-    // the wind has swung to another quarter: what is in the air settles, and the front starts afresh
-    if (s.axis >= 0) {
-      const xm = s.axis < 2, st = xm ? 1 : N, sj = xm ? N : 1, d = s.axis % 2 ? M : 0;
-      for (let j = 0; j < N; j++) { H[d * st + j * sj] += air[j * 4 + 2] + air[j * 4 + 3]; air[j * 4 + 2] = air[j * 4 + 3] = 0; }
-    }
+    // The wind has swung to another quarter, and the front starts from another edge of the map with the same sand in the air.
+    // It comes in loaded as if it had blown there all along: were the sand dropped here and picked up anew there, every swing would draw the edge of the map on the ground.
+    let all = 0, load = 0; for (let j = 0; j < N * 4; j += 4) all += air[j + 2] + air[j + 3];
     s.axis = g.axis;
     const { L, st, sj, jo, f, dir } = g, start = dir > 0 ? 0 : M;
-    for (let j = 0; j < N; j++) air[j * 4] = air[j * 4 + 1] = H[((start - dir * 60) & M) * st + j * sj];
+    for (let j = 0; j < N; j++) { air[j * 4] = air[j * 4 + 1] = H[((start - dir * 60) & M) * st + j * sj]; air[j * 4 + 2] = 0; }
+    const F = P.flux * s.force, fall = Math.min(1, L / P.fall);
     for (let k = 59; k > 0; k--) {
       const I = ((start - dir * k) & M) * st;
       for (let j = 0; j < N; j++) {
         const a = ((j + jo) & M) * 4, b = ((j + jo + 1) & M) * 4, su = air[a] * (1 - f) + air[b] * f - P.lee * L, h = H[I + j * sj], e = h > su ? h : su;
         const w = air[a + 1] * (1 - f) + air[b + 1] * f; spare[j * 4] = e; spare[j * 4 + 1] = w + ((e - w) * L) / P.reach;
+        let q = air[a + 2] * (1 - f) + air[b + 2] * f; // as in blow, but the ground is left alone
+        if (su > h + 0.03) q -= q * fall;
+        else {
+          const x = h - w, i = I + j * sj, deep = Math.max(0, h - B[i]); let u = Math.max(0, x > 0 ? 1 + (P.gust * x) / (1 + x / P.full) : 1 + P.gust * x) * F * (1 - hold[i]);
+          if (deep < 0.04 && q > u) u = Math.min(q, u * P.hard);
+          q += Math.min(deep, ((u - q) * L) / P.sat);
+        }
+        spare[j * 4 + 2] = q;
       }
-      for (let j = 0; j < N * 4; j += 4) { air[j] = spare[j]; air[j + 1] = spare[j + 1]; }
+      for (let j = 0; j < N * 4; j += 4) { air[j] = spare[j]; air[j + 1] = spare[j + 1]; air[j + 2] = spare[j + 2]; }
     }
+    for (let j = 0; j < N * 4; j += 4) load += air[j + 2];
+    const k = load > all ? all / load : 1, rest = (all - load * k) / N; for (let j = 0; j < N * 4; j += 4) { air[j + 2] *= k; air[j + 3] = rest; } // what is over goes with the dust
   }
 
   function blow(lines, hold) {
     const { L, st, sj, jo, f, dir } = geometry(), f1 = 1 - f, start = dir > 0 ? 0 : M;
-    const drop = P.lee * L, kw = L / P.reach, ks = L / P.sat, F = P.flux * s.power, A = P.gust, full = 1 / P.full, hard = P.hard, fall = Math.min(1, L / P.fall);
-    const lift = off.smoke ? 0 : P.lift * F * L, keen = P.keen, stay = 1 - L / P.far, h0 = H, b0 = B;
+    const drop = P.lee * L, kw = L / P.reach, ks = L / P.sat, A = P.gust, full = 1 / P.full, hard = P.hard, fall = Math.min(1, L / P.fall);
+    const smoke = off.smoke ? 0 : P.lift * L, keen = P.keen, stay = 1 - L / P.far, h0 = H, b0 = B;
     let from = air, to = spare;
     for (let n = 0; n < lines; n++) {
+      s.force += (s.power - s.force) / 32; const F = P.flux * s.force, lift = smoke * F; // a gust rises over some distance, or it would leave a step where it began
       let i = ((start + dir * s.front) & M) * st, b = (jo & M) * 4;
       let s0 = from[b], w0 = from[b + 1], q0 = from[b + 2], v0 = from[b + 3];
       for (let j = 0; j < N * 4; j += 4, i += sj) {

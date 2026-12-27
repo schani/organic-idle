@@ -8,25 +8,25 @@ export const WORLDS = {
     title: 'The Sand Sea', custom: 'hedge',
     desc: 'More sand than ground. For a lifetime or two one wind heaps it in long waves, then two winds comb it, then three pile it into stars.',
     winds: ['steady', 'double', 'triple'], era: [200, 80], turn: 0.0012, gale: [0.0028, 0.5], lines: 16,
-    sand: { lift: 0.15 }, mean: 1.05, piles: null, rock: [2.1, 0.9, 0.25], outcrops: [6, 3.5, 8, 2.5, 6], water: [0.4, 5.8, 1.1], lakes: 0, brine: 4.6, leaf: 1.3,
+    sand: { lift: 0.15 }, mean: 1.05, piles: null, rock: [2.1, 0.9, 0.25], outcrops: [6, 3.5, 8, 2.5, 6], water: [0.4, 5.8, 1.1], lakes: 0, brine: 4.6, leaf: 1.3, crew: 3.3, // how much sand a town digs whatever its size: more where dunes walk through
   },
   reg: {
     title: 'The Black Plain', custom: 'flit',
     desc: 'Hard ground, little sand and one wind. Every dune is a crescent on the march, and every town has met them before.',
     winds: ['steady'], era: [120, 200], turn: 0.0015, gale: [0.006, 1.2], lines: 22,
-    sand: { lift: 0.05 }, mean: 0.34, piles: [7, 14], rock: [1.5, 0.7, 0.3], outcrops: [15, 3, 6.5, 3, 7], water: [0.35, 7, 1], lakes: 0, brine: 4.6, leaf: 1,
+    sand: { lift: 0.05 }, mean: 0.34, piles: [7, 14], rock: [1.5, 0.7, 0.3], outcrops: [15, 3, 6.5, 3, 7], water: [0.35, 7, 1], lakes: 0, brine: 4.6, leaf: 1, crew: 2.8,
   },
   seif: {
     title: 'The Swords', custom: 'measure',
     desc: 'Two winds take turns, and draw the sand out into blades a day’s march long. Towns and roads live in the lanes between.',
     winds: ['double'], era: [150, 200], turn: 0.0022, gale: [0.0028, 0.4], lines: 16,
-    sand: { lift: 0.14 }, mean: 0.95, piles: null, rock: [1.6, 0.6, 0.2], outcrops: [5, 3, 7, 3, 8], water: [0.4, 6.5, 1], lakes: 0, brine: 4.6, leaf: 0.8,
+    sand: { lift: 0.14 }, mean: 0.92, piles: null, rock: [1.6, 0.6, 0.2], outcrops: [5, 3, 7, 3, 8], water: [0.4, 6.5, 1], lakes: 0, brine: 4.6, leaf: 0.8, crew: 2,
   },
   stars: {
     title: 'The Star Basin', custom: 'night',
     desc: 'Three winds meet and none of them wins. The sand stands up in mountains that hardly move. It is the lakes that come and go, and the towns follow the shore.',
     winds: ['triple'], era: [150, 200], turn: 0.0012, gale: [0.0028, 0.3], lines: 14,
-    sand: { lift: 0.3, keen: 3 }, mean: 0.95, piles: [18, 26], rock: [1.4, 0.6, 0.2], outcrops: [4, 3, 6, 3, 6], water: [0.5, 7, 0.95], lakes: 7, brine: 3.8, tide: 0.75, salt: 1.8, leaf: 10, // wells deeper than the brine turn salt; the lakes rise and fall by the tide; watered ground salts up; `leaf` is the usual cover, percent, that herds are used to
+    sand: { lift: 0.3, keen: 3 }, mean: 0.95, piles: [18, 26], rock: [1.4, 0.6, 0.2], outcrops: [4, 3, 6, 3, 6], water: [0.5, 7, 0.95], lakes: 7, brine: 3.8, tide: 0.75, salt: 1.8, leaf: 10, crew: 2.6, // wells deeper than the brine turn salt; the lakes rise and fall by the tide; watered ground salts up; `leaf` is the usual cover, percent, that herds are used to
   },
 };
 

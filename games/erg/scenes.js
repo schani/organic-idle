@@ -37,7 +37,7 @@ export function makeScenes(h, view) {
     ruin: (s) => { const r = pick(s.ruins.filter((r) => r.kind === 'town' && !r.hidden && r.load < 1.2)); return r && shot(mid(r), [0.12, 0.3], [8, 16], { say: `${r.name}, empty these ${Math.round((s.t - r.lost) / 60)} years.` }); },
     camp: (s) => { const b = pick(s.bands.filter((b) => !b.moving)); return b && shot({ x: b.x, z: b.y }, [0.1, 0.25], [7, 12], { say: `Herders, with ${Math.round(b.herd)} goats.` }); },
     dig: (s) => { const c = pick(s.caravans.filter((c) => c.digging)); return c && shot({ x: c.x, z: c.y }, [0.2, 0.35], [9, 14], { say: `Diggers from ${c.homeName} at ${c.to.name}.` }); },
-    peril: (s) => { const t = s.towns.slice().sort((a, b) => b.load - a.load)[0]; return t?.load > 0.45 && shot(mid(t), [0.16, 0.34], [10, 17], { say: `${t.name}. The sand is over the thresholds.` }); },
+    peril: (s) => { const t = s.towns.slice().sort((a, b) => b.under - a.under)[0]; return t?.under > 0.15 && shot(mid(t), [0.16, 0.34], [10, 17], { say: `${t.name}. The sand is over the doors.` }); },
     crew: (s) => { const c = pick(s.crews); return c && shot({ x: c.x + c.dx / 2, z: c.y + c.dy / 2 }, [0.2, 0.4], [12, 18], { say: 'Men with baskets, against the wind.' }); },
     lake: (s) => { const o = []; for (let k = 0; k < 4096; k += 3) { const x = (k & 63) * 4 + 2, z = (k >> 6) * 4 + 2; if (s.T[k] - s.H[z * N + x] > 0.25) o.push({ x, z }); } const p = pick(o); return p && shot(p, [0.1, 0.3], [16, 34], { say: '' }); },
   };

@@ -6,7 +6,7 @@ A sand sea on a torus (256², one cell = 8 m), the water under it, and towns bet
 - Wind heaps sand ↔ avalanches, creep and a wandering wind pull it down. Tall crests also lose sand to the air (`lift`, `far` in sand.js); without that one dune eats the rest.
 - Roots pin sand and still the ground beside them ↔ thirst, goats, burial, and flying sand, which cuts down whatever stands alone. Locusts come when there is most to eat. Herds grow with the leaf and starve without it (`leaf` in worlds.js is the cover they are used to), and old roots sprout when the country is bare, so green has a ceiling and a floor.
 - Towns drink wells down ↔ water seeps back towards rest level `Z`. A falling well kills palms, then trade, then the town.
-- Shovels and tamarisk ↔ a dune at the door. Over `C.bury` the town is lost, floor and all, and its houses reappear in the same places when the dune has passed.
+- Shovels and tamarisk ↔ a dune at the door. A house with `C.door` of sand over its floor is shut: nobody lives, works or lights a lamp there. With `C.bury` of its houses shut the town is lost, floor and all, and its houses reappear in the same places when the dune has passed.
 - People breed and found towns ↔ fever, which travels with the caravans, so it finds the busiest years.
 - Want raises prices ↔ caravans level them. Each caravan carries prices it has heard; stale news makes bad bargains. Tolls on the gain are the player's silver.
 - Sand covers ruins and keeps them ↔ open air wears them away.
@@ -22,7 +22,9 @@ A sand sea on a torus (256², one cell = 8 m), the water under it, and towns bet
 
 ## Tuning
 - `standing` is the harmonic mean age of the towns: low when they are lost too fast, high when nothing is ever lost.
+- `crew` (worlds.js) is what a town of any size can shovel. Too little and `standing` falls through its floor; too much and towns never end. `spades`, by head, feeds on itself: raise it and big towns are permanent. Colonies from thriving towns keep `standing` from running away in quiet times; the first families out of a sanded-up town join kin, or every burial would found hamlets that die at once.
 - `P.flux` sets the pace of everything human: towns live 100–400 years. Double it and nobody stays.
+- The front carries its sand along when the wind changes quarter, and gusts rise slowly (`turn`, `force` in sand.js). Anything done all at once where a sweep begins shows as a straight ridge along the edge of the map.
 - `lee`/`reach` shape horns; `keen`, `sat` set the smallest dune. `far` spreads what big crests lose: lower it and dunes coarsen for days.
 - Seasons (`era`) are dealt from a shuffled hand, and every desert begins part-way through it. Longer ones make everything drift.
 - Roots and the wandering wind only shift the balance; the other five forces break it. Green swings fivefold with the wells.

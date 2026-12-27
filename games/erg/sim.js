@@ -206,7 +206,7 @@ function run(s, from) {
     else if (rng.chance(W.gale[0])) { s.storm = 9 + rng.int(12); s.gale = 2.1; s.slant = (rng.chance(0.5) ? 1 : -1) * W.gale[1] * rng.range(0.6, 1.1); const n = windName(a + s.slant, s.world); say('storm', `${/^[AEIOU]/.test(n) ? 'An' : 'A'} ${n} storm. The sun goes out.`, N / 2, N / 2); }
     s.blows = a; s.push.x += (Math.cos(a) * p - s.push.x) * 0.025; s.push.y += (Math.sin(a) * p - s.push.y) * 0.025;
     s.windNow = windName(a, s.world);
-    sand.turn(Math.cos(a), Math.sin(a), p);
+    sand.turn(Math.cos(a), Math.sin(a), p, hold);
   }
 
   function climate() { // once a year

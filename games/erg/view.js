@@ -61,9 +61,9 @@ export function makeView(canvas, h) {
     light.exposure = mix(light.exposure, clamp(0.60 / Math.pow(lum + 0.004, 0.74), 0.08, 4) * (1 - 0.42 * light.night) * (1 + 0.14 * light.noon), dt > 0 && !light.jump ? 1 - Math.exp(-dt * 1.5) : 1); light.jump = false;
   }
   function relight(d, storm) {
-    const a = (d - 0.25) * 2 * Math.PI;
+    const p = (d + 0.75) % 1, a = p * 2 * Math.PI; // counted from sunrise, so that nothing jumps at midnight
     // the sun lingers near the horizon and never climbs overhead
-    const e = Math.sin(a) > 0 ? Math.asin(Math.sin(a) * 0.57) : Math.asin(Math.sin(a) * 0.86) * 0.8, az = 0.5 + (d - 0.25) * 2 * Math.PI * 0.86, s = V(Math.cos(e) * Math.cos(az), Math.sin(e), Math.cos(e) * Math.sin(az));
+    const e = Math.sin(a) > 0 ? Math.asin(Math.sin(a) * 0.57) : Math.asin(Math.sin(a) * 0.86) * 0.8, az = 0.5 + 2 * Math.PI * (p < 0.5 ? 0.86 * p : 1.14 * p - 0.14), s = V(Math.cos(e) * Math.cos(az), Math.sin(e), Math.cos(e) * Math.sin(az));
     light.hour = d; light.elev = e; light.storm = storm; U.uSun.value.copy(s);
     const dust = look.dust + 2.2 * storm, noon = light.noon = smooth(0.2, 0.55, e), sc = sunColour(Math.max(e, -0.03), dust), white = (sc[0] + sc[1] + sc[2]) / 3; sc.forEach((v, i) => { sc[i] = mix(v, white, 0.5 * noon); }); const dim = smooth(-0.04, 0.03, e) * (1 - 0.72 * storm);
     U.uSunCol.value.set(sc[0], sc[1], sc[2]).multiplyScalar(20 * dim);

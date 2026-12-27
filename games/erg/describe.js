@@ -1,6 +1,7 @@
 // Says what a thing is and what is happening to it.
 import { GOODS, CRAFT } from './names.js';
 import { WORLDS, CUSTOMS } from './worlds.js';
+import { layout } from './people.js';
 
 const N = 256, G = 64, F = 128, YEAR = 60, START = 400, WORTH = [1.1, 0.8, 2.6, 3.6];
 export const M = 8; // metres to a cell
@@ -22,14 +23,14 @@ export function describe(sim, sel, past) {
 
 const SAY = {
   town(t, s, sim) {
-    const g = square(t.x, t.y), deep = t.floor - s.T[g], drawn = s.Z[g] - s.T[g], grow = 0.11 * (t.ease - 0.55) - Math.max(0, t.load - 0.3) * 0.35;
-    const short = t.sat.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0])[0], why = t.ill > 0 ? 'fever' : t.load > 0.45 ? 'the sand is at the doors' : t.water < 0.75 ? 'the well is failing' : t.salt > 0.7 ? 'the gardens are white with salt' : short[0] < 0.6 ? `there is little ${GOODS[short[1]]}` : 'hard years';
+    const g = square(t.x, t.y), deep = t.floor - s.T[g], drawn = s.Z[g] - s.T[g], grow = 0.11 * (t.ease - 0.55) - (t.under ?? 0) * 0.35, shut = Math.round((t.under ?? 0) * (layout(t).length - 1));
+    const short = t.sat.map((v, i) => [v, i]).sort((a, b) => a[0] - b[0])[0], why = t.ill > 0 ? 'fever' : t.under > 0.1 ? 'the sand is over their doors' : t.water < 0.75 ? 'the well is failing' : t.salt > 0.7 ? 'the gardens are white with salt' : short[0] < 0.6 ? `there is little ${GOODS[short[1]]}` : 'hard years';
     return {
       title: t.name, sub: `${cap(CRAFT[t.make])}, since ${yr(t.born)}${t.ill > 0 ? '. Fever is in the town' : ''}`,
       lines: [
         ['People', `${num(t.pop)}, ${grow > 0.003 ? 'and growing' : grow < -0.003 ? `fewer each year: ${why}` : 'holding'}`],
         ['Water', `${m(Math.max(0, deep))} down in a well of ${m(t.well)}. ${drawn > 0.5 ? `They have drunk it ${m(drawn)} lower` : 'It fills as fast as they drink'}`],
-        ['Sand', t.load > 0.06 ? `${m(t.load)} against the walls. ${t.load > 1.2 ? 'The baskets are losing' : 'Baskets carry it off'}` : 'Swept clean, for now'],
+        ['Sand', shut ? `Over the doors of ${many(shut, 'house')}, which stand${shut === 1 ? 's' : ''} empty. If half go under, the town is lost` : t.load > 0.06 ? `${m(t.load)} against the walls. Baskets carry it off` : 'Swept clean, for now'],
         ...(t.salt > 0.35 ? [['Salt', `${t.salt > 0.7 ? 'White on the gardens. Little will grow' : 'Rising in the watered ground'}. Rain would wash it out`]] : []),
         ...(t.kin ? [['Kin', `Came by the Long Road from ${from(s, t.kin.from)}${t.kin.what ? `, with a ${t.kin.what}` : ''}${t.vow ? '. They always come back' : t.art ? '. Nobody makes it better' : ''}`]] : []),
         ...(t.customs.length ? [['Ways', t.customs.map((k) => CUSTOMS[k].note).join(' ')]] : []),

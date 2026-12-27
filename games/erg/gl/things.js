@@ -4,11 +4,11 @@ import { HEAD, NOISE, AIR, LIGHT } from './glsl.js';
 import { pass, draw, target } from './passes.js';
 import * as S from './shapes.js';
 import { HOUSE } from './houses.js';
+import { layout, nameHash as strHash, C } from '../people.js';
 
 const N = 256, F = 128, WALK = 1, LEAF = 2, SOLID = 0;
 export const toward = (a, b) => { const d = (((b - a) % N) + N) % N; return d > N / 2 ? d - N : d; };
 const hash = (n) => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
-const strHash = (t) => { let h = 7; for (const c of t) h = (h * 31 + c.charCodeAt(0)) % 99991; return h; };
 
 const VERT = HEAD + NOISE + AIR + /* glsl */ `
 in vec3 position; in vec3 normal; in vec4 tint; in vec2 tag; in vec4 iA; in vec4 iB; in vec4 iC;
@@ -81,14 +81,6 @@ class Flock {
   end() { this.g.instanceCount = this.n; this.mesh.visible = this.n > 0; if (this.shadow) this.shadow.visible = this.n > 0; if (this.n) for (const b of this.a) { b.clearUpdateRanges(); b.addUpdateRange(0, this.n * 4); b.needsUpdate = true; } }
 }
 
-export function layout(t) { // where the houses of a town stand; the same for the living town and its ruin
-  const h0 = strHash(t.name) + t.x * 3 + t.y * 7, n = Math.min(30, 4 + Math.floor(t.peak / 17)), turn = hash(h0) * 1.57, out = [];
-  for (let i = 0; i < n; i++) {
-    const r = 1.02 * Math.sqrt(i + 1.6) * (0.92 + 0.2 * hash(h0 + i)), a = i * 2.39996 + hash(h0 + i * 3) * 0.5; const k = i === 3 ? 4 : i === 5 ? 3 : [0, 1, 2, 0, 1][(hash(h0 + i * 7) * 5) | 0];
-    out.push({ x: t.x + 0.5 + Math.cos(a) * r, z: t.y + 0.5 + Math.sin(a) * r, k, yaw: turn + Math.round(hash(h0 + i * 5) * 4) * 1.5708 + (hash(h0 + i * 11) - 0.5) * 0.24, s: 0.92 + 0.22 * hash(h0 + i * 13), seed: hash(h0 + i * 17), ruin: i % 3 });
-  }
-  return out;
-}
 const GOOD = [[0.80, 0.76, 0.70], [0.42, 0.20, 0.09], [0.075, 0.10, 0.26], [0.50, 0.21, 0.09]];
 
 export function makeThings(gl, U, sim, land) {
@@ -107,7 +99,7 @@ export function makeThings(gl, U, sim, land) {
   const herd = [f(S.camel(false), 1400, WALK, true), f(S.camel(true), 1400, WALK, true)], goats = f(S.goat(), 400, WALK, true), people = [0, 1, 2].map((k) => f(S.figure(k), 500, WALK, true)), tents = f(S.tent(true), 80, SOLID, true), pale = f(S.tent(false), 80, SOLID, true);
   const awnings = f(S.awning(), 200, SOLID, false), lines = f(S.line(), 120, SOLID, false), salts = f(S.salt(), 120, SOLID, false), kilns = f(S.kiln(), 60, SOLID, false), wells = f(S.well(), 120, SOLID, false), cairns = f(S.cairn(), 120, SOLID, true), inns = f(S.inn(), 24, SOLID, false), shafts = f(S.shaft(), 200, SOLID, true), bricks = f(S.brick(), 3000, SOLID, false), fires = f(S.fire(), 80, SOLID, true, false);
   const still = [...Object.values(styles).flat(), graves, ...ruins, awnings, lines, salts, kilns, wells, cairns, inns, shafts, bricks, pale], green = [...date, ...gold, bushA, bushB], lively = [...herd, goats, ...people, tents, fires];
-  let look = null, palmA, palmB, houses, camels, since = 9, growing = false, sunned = 9, layouts = new Map(), strings = new Map(), lastT = -1, hearths = [], smokes = [], cookSmoke = [];
+  let look = null, palmA, palmB, houses, camels, since = 9, growing = false, sunned = 9, layouts = new Map(), strings = new Map(), lastT = -1, hearths = [], smokes = [], cookSmoke = [], doors = new Map();
   const shapeOf = (t) => { const k = t.name + t.x + ':' + t.y + ':' + Math.floor(t.peak / 17); let l = layouts.get(k); if (!l) { if (layouts.size > 200) layouts.clear(); l = layout(t); layouts.set(k, l); } return l; };
 
   const walker = (k, x, z, yaw, seed, pace, now, cloth) => people[k].add(x, 0, z, 0.9 + 0.14 * hash(seed), yaw, now * 6.5 + seed * 1.7, pace, hash(seed + 0.3), ...cloth, 1);
@@ -133,15 +125,16 @@ export function makeThings(gl, U, sim, land) {
     for (let i = 0; i < k; i++) { const u = ((i % 6) - 2.5) * 0.36, v = (i / 6 | 0) * 0.3 + 0.1 * hash(i + a); graves.add(X + c * (d + v) - q * u, 0, Z + q * (d + v) + c * u, 1, a + 0.2 * (hash(i * 3 + a) - 0.5), i, 1, 0, 1, 1, 1, 1); }
   }
   function build(s, reach, night) {
-    for (const k of still) k.clear(); hearths = []; smokes = [];
+    for (const k of still) k.clear(); hearths = []; smokes = []; doors.clear();
     const lit = night > 0.02 ? 1 : 0;
     for (const t of s.towns) images(t.x, t.y, reach, (X, Z, ox, oz) => {
       const L = shapeOf(t), live = Math.min(1, t.pop / t.peak), y = t.floor, h0 = strHash(t.name);
-      L.forEach((h, i) => { const on = i / L.length < live + 0.12; if (i === 0) return; if (on) houses[h.k].add(h.x + ox, y, h.z + oz, h.s, h.yaw, h.seed, 1, lit * (0.25 + 0.45 * live)); else ruins[h.ruin].add(h.x + ox, y, h.z + oz, h.s, h.yaw, h.seed, 0.8, 0, ...look.ruin); });
+      const shut = (x, z) => land.height(x, z) - y > C.door, inUse = L.filter((h, i) => i && i / L.length < live + 0.12 && !shut(h.x, h.z)), dry = !shut(t.x + 0.5, t.y + 0.5); doors.set(t.id, inUse); // no lamp, fire or errand where the sand is over the door
+      L.forEach((h, i) => { const on = i / L.length < live + 0.12; if (i === 0) return; if (on) houses[h.k].add(h.x + ox, y, h.z + oz, h.s, h.yaw, h.seed, 1, inUse.includes(h) ? lit * (0.25 + 0.45 * live) : 0); else ruins[h.ruin].add(h.x + ox, y, h.z + oz, h.s, h.yaw, h.seed, 0.8, 0, ...look.ruin); });
       buried(t, L.length, X, Z); if (t.ill > 0) for (let i = 0; i < 3; i++) { const a = h0 + i * 2.1, q = 1.1 * Math.sqrt(L.length) + 0.6; smokes.push([X + Math.cos(a) * q, land.height(X + Math.cos(a) * q, Z + Math.sin(a) * q) + 0.1, Z + Math.sin(a) * q, 1.3]); }
-      wells.add(X + 0.5, y, Z + 0.5, 1, h0, 0, 1); hearths.push([X + 1.2, Z + 0.9, 0.9, t.floor]);
+      wells.add(X + 0.5, y, Z + 0.5, 1, h0, 0, 1); if (dry) hearths.push([X + 1.2, Z + 0.9, 0.9, t.floor]);
       const n = 2 + (t.pop / 90 | 0), R = 0.8; for (let i = 0; i < n && i < 6; i++) { const a = hash(h0 + i) * 6.28 + i, c = GOOD[(t.make + (i % 3 ? 0 : i)) % 4]; awnings.add(X + 0.5 + Math.cos(a) * (R + 0.35 * (i % 2)), y, Z + 0.5 + Math.sin(a) * (R + 0.35 * (i % 2)), 0.9, a, i, 1, 0, ...(i % 2 ? c : [0.7, 0.62, 0.5]), 1); }
-      const out = 1.02 * Math.sqrt(L.length + 1.6) + 0.9; for (let i = 0; i < Math.min(5, 1 + t.pop / 100); i++) { const a = hash(h0 + 40) * 6.28 + i * 0.42, px = X + 0.5 + Math.cos(a) * out, pz = Z + 0.5 + Math.sin(a) * out; if (t.make === 0) salts.add(px, y, pz, 1.1, a, i); if (t.make === 2) lines.add(px, y, pz, 1, a + 1.57, i); if (t.make === 3 && i < 2) { kilns.add(px, y, pz, 1, a, i, 1, lit); smokes.push([px, y + 0.35, pz, 0.55]); } }
+      const out = 1.02 * Math.sqrt(L.length + 1.6) + 0.9; for (let i = 0; i < Math.min(5, 1 + t.pop / 100); i++) { const a = hash(h0 + 40) * 6.28 + i * 0.42, px = X + 0.5 + Math.cos(a) * out, pz = Z + 0.5 + Math.sin(a) * out; if (t.make === 0) salts.add(px, y, pz, 1.1, a, i); if (t.make === 2) lines.add(px, y, pz, 1, a + 1.57, i); if (t.make === 3 && i < 2 && !shut(px, pz)) { kilns.add(px, y, pz, 1, a, i, 1, lit); smokes.push([px, y + 0.35, pz, 0.55]); } }
     });
     for (const r of s.ruins) images(r.x, r.y, reach, (X, Z, ox, oz) => {
       if (r.kind === 'town') { const L = shapeOf(r); buried(r, L.length, X, Z); if (r.load < 2.4) L.forEach((h, i) => { if (!i || hash(h.seed * 99) > 0.35 + r.whole) return; if (hash(h.seed * 41) < (r.whole - 0.8) * 5 && !(r.why === 'moved' && h.k !== 3)) houses[h.k].add(h.x + ox, r.floor, h.z + oz, h.s, h.yaw, h.seed, 1); else ruins[h.ruin].add(h.x + ox, r.floor, h.z + oz, h.s, h.yaw, h.seed, 0.45 + 0.75 * r.whole, 0, ...look.ruin); }); }
@@ -196,7 +189,7 @@ export function makeThings(gl, U, sim, land) {
       const k = (j + 0.5) / 12, u = (now * 0.09 + hash(j + c.id)) % 2, v = u < 1 ? u : 2 - u, x = c.x + c.dx * k, z = c.y + c.dy * k, X0 = x + (c.x + c.dx / 2 + c.ox - x) * v * 0.9, Z0 = z + (c.y + c.dy / 2 + c.oy - z) * v * 0.9;
       images(((X0 % N) + N) % N, ((Z0 % N) + N) % N, reach, (X, Z) => walker(u < 1 ? 2 : 0, X, Z, Math.atan2(c.dy / 2 + c.oy - c.dy * k, c.dx / 2 + c.ox - c.dx * k) + (u < 1 ? 0 : 3.14), j + c.id, 1, now, look.dress[j % 3])); }
     // townspeople about their errands
-    const e = U.uFocus.value; for (const t of s.towns) { if (Math.hypot(toward(e.x, t.x), toward(e.z, t.y)) > 40) continue; const L = shapeOf(t), n = Math.min(14, 3 + t.pop / 22 | 0) * (night > 0.6 ? 0.3 : 1) * (t.ill > 0 ? 0.25 : 1); for (let i = 0; i < n; i++) { const A = L[1 + (i * 5) % (L.length - 1)], sp = 0.045 + 0.02 * hash(i), u = (now * sp + hash(i + t.id)) % 2, v = u < 1 ? u : 2 - u, ax = t.x + 0.5 + Math.cos(i) * 0.7, az = t.y + 0.5 + Math.sin(i) * 0.7, dx = A.x - ax, dz = A.z - az, side = Math.sin(v * 3.14) * 0.4; images(t.x, t.y, 60, (X, Z, ox, oz) => walker(i % 4 === 1 ? 1 : 0, ax + dx * v - dz * side * 0.3 + ox, az + dz * v + dx * side * 0.3 + oz, Math.atan2(dz, dx) + (u < 1 ? 0 : 3.14), i + t.id, 1, now, look.dress[i % 3])); } }
+    const e = U.uFocus.value; for (const t of s.towns) { if (Math.hypot(toward(e.x, t.x), toward(e.z, t.y)) > 40) continue; const L = doors.get(t.id); if (!L?.length) continue; const n = Math.min(14, 3 + t.pop / 22 | 0) * (night > 0.6 ? 0.3 : 1) * (t.ill > 0 ? 0.25 : 1); for (let i = 0; i < n; i++) { const A = L[(i * 5) % L.length], sp = 0.045 + 0.02 * hash(i), u = (now * sp + hash(i + t.id)) % 2, v = u < 1 ? u : 2 - u, ax = t.x + 0.5 + Math.cos(i) * 0.7, az = t.y + 0.5 + Math.sin(i) * 0.7, dx = A.x - ax, dz = A.z - az, side = Math.sin(v * 3.14) * 0.4; images(t.x, t.y, 60, (X, Z, ox, oz) => walker(i % 4 === 1 ? 1 : 0, ax + dx * v - dz * side * 0.3 + ox, az + dz * v + dx * side * 0.3 + oz, Math.atan2(dz, dx) + (u < 1 ? 0 : 3.14), i + t.id, 1, now, look.dress[i % 3])); } }
     // fires
     const L = []; if (night > 0.08) { for (const c of cook) images(c[0], c[1], reach, (X, Z) => { fires.add(X, 0, Z, 1, 0, hash(c[0])); L.push([X, land.height(c[0], c[1]) + 0.25, Z, 2.2]); }); for (const h of hearths) { fires.add(h[0], 0, h[1], 0.8, 0, hash(h[0])); L.push([h[0], h[3] + 0.3, h[1], 2.8]); } }
     L.sort((a, b) => Math.hypot(a[0] - e.x, a[2] - e.z) - Math.hypot(b[0] - e.x, b[2] - e.z));

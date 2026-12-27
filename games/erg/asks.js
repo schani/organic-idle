@@ -25,7 +25,7 @@ export function makeAsks(s, rng, folk, say) {
   function find() {
     let best = null, top = 0;
     for (const t of s.towns) {
-      if (t.pop < 60 || t.load > 1) continue; const q = threat(t); if (!q || q.years > 26 || q.risk < 0.3) continue;
+      if (t.pop < 60 || t.under > 0.25) continue; const q = threat(t); if (!q || q.years > 26 || q.risk < 0.3) continue;
       const v = (t.pop ** 0.5) * Math.min(1, q.years / 4) / (4 + q.years) * Math.min(2, q.risk) * (0.6 + 0.8 * rng.next()); if (v > top) { top = v; best = { t, q }; }
     }
     const dry = !best || rng.chance(0.4) ? thirst() : null;
@@ -52,8 +52,8 @@ export function makeAsks(s, rng, folk, say) {
         return close(3 + rng.int(5));
       }
       const q = threat(t, a.wind); a.far = q?.far ?? 38; a.high = q?.high ?? a.high; a.years = q ? q.years : 99; a.load = t.load;
-      if (s.t < a.due && !(a.help && !q && t.load < 0.3 && s.t - a.since > 4 * YEAR)) return;
-      if (t.load > 0.9) { a.due += 4 * YEAR; return; }
+      if (s.t < a.due && !(a.help && !q && t.under < 0.1 && s.t - a.since > 4 * YEAR)) return;
+      if (t.under > 0.25) { a.due += 4 * YEAR; return; }
       if (a.help) thanks(t);
       else say('stands', `The dune has gone by ${t.name}. Its own baskets were enough.`, t.x, t.y);
       close(3 + rng.int(5));
