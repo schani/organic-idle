@@ -23,6 +23,11 @@ Needs Chrome, ffmpeg and a Mac (its video encoder).
     node video/film.mjs albedo --shot 3 --dpr 1                     # one shot, as a draft
     node video/film.mjs albedo && node video/listen.mjs albedo && node video/build.mjs
 
+The site takes a smaller copy from the `film` release:
+
+    ffmpeg -i video/out/vivarium.mp4 -map 0:v -map 0:a -vf scale=1920:-2 -c:v libx264 -preset slow -crf 27 -maxrate 6M -bufsize 12M -g 90 -pix_fmt yuv420p -c:a aac -b:a 128k -movflags +faststart film/vivarium.mp4
+    gh release upload film film/vivarium.mp4 --clobber && gh workflow run pages.yml
+
 ## A scene
 
 `scenes/albedo.js` is the model. A scene is `({ at, end, beats, duration }) => ({ … })`. `at('some words', d)` is when those words start in the narration, `end(…)` when they stop, in seconds of the chapter, plus `d`. Words that are not in the script throw.

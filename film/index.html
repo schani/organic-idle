@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vivarium, the film</title>
+<meta name="description" content="Ten small worlds, a minute each: what they are, what pushes, and what emerges.">
+<meta property="og:type" content="video.other">
+<meta property="og:url" content="https://schani.github.io/organic-idle/film/">
+<meta property="og:title" content="Vivarium, the film">
+<meta property="og:description" content="Ten small worlds, a minute each: what they are, what pushes, and what emerges.">
+<meta property="og:image" content="https://schani.github.io/organic-idle/hub/card.jpg">
+<meta property="og:image:width" content="1600">
+<meta property="og:image:height" content="840">
+<meta property="og:image:alt" content="Ten worlds as the slices of one small planet: a hive, a galaxy, a forest, a brain, a desert town, a carpet, living tissue, a flowering island, a river map and a pond at night.">
+<meta property="og:video" content="https://schani.github.io/organic-idle/film/vivarium.mp4">
+<meta property="og:video:type" content="video/mp4">
+<meta property="og:video:width" content="1920">
+<meta property="og:video:height" content="1080">
+<meta name="twitter:card" content="summary_large_image">
+<style>
+@font-face { font-family: Schibsted; src: url(../hub/fonts/schibsted-400.woff2) format('woff2'); font-weight: 400; }
+@font-face { font-family: Schibsted; src: url(../hub/fonts/schibsted-600.woff2) format('woff2'); font-weight: 600; }
+* { box-sizing: border-box; margin: 0; }
+body { background: #14130f; color: #f3eee2; font: 400 16px/1.45 Schibsted, sans-serif; min-height: 100dvh; display: grid; align-content: center; justify-items: center; gap: 20px; padding: 20px; }
+video { display: block; width: min(100%, calc((100dvh - 190px) * 16 / 9)); min-width: min(100%, 480px); aspect-ratio: 16 / 9; background: #000; }
+ol { list-style: none; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 6px; max-width: 1100px; }
+button { font: inherit; color: #f3eee2; background: none; border: 0; border-radius: 4px; padding: 8px 10px; cursor: pointer; }
+button:hover { background: #2b2921; }
+button.on { color: #e8a33d; font-weight: 600; }
+time { color: #a39c8a; font-weight: 400; }
+a { color: #a39c8a; text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid #e8a33d; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<video controls playsinline preload="metadata" poster="poster.jpg" src="vivarium.mp4">
+  <track kind="subtitles" srclang="en" label="English" src="vivarium.vtt">
+</video>
+<ol aria-label="Chapters">
+  <li><button data-t="0">Ten small worlds <time>0:00</time></button></li>
+  <li><button data-t="28.5">Oxbow <time>0:28</time></button></li>
+  <li><button data-t="85.9">Hanga <time>1:25</time></button></li>
+  <li><button data-t="144.6">Albedo <time>2:24</time></button></li>
+  <li><button data-t="203.8">Pinwheel <time>3:23</time></button></li>
+  <li><button data-t="263.4">Reverie <time>4:23</time></button></li>
+  <li><button data-t="319.2">Nocturne <time>5:18</time></button></li>
+  <li><button data-t="379.1">Propolis <time>6:18</time></button></li>
+  <li><button data-t="438.3">Selvedge <time>7:17</time></button></li>
+  <li><button data-t="498.1">Milieu <time>8:17</time></button></li>
+  <li><button data-t="557.5">Erg <time>9:17</time></button></li>
+  <li><button data-t="613.8">One recipe <time>10:13</time></button></li>
+</ol>
+<a href="../">Play the ten games</a>
+<script type="module">
+const film = document.querySelector('video'), chapters = [...document.querySelectorAll('button')];
+for (const b of chapters) b.onclick = () => { film.currentTime = b.dataset.t; film.play(); };
+film.ontimeupdate = () => { const now = chapters.findLast((b) => film.currentTime >= b.dataset.t); for (const b of chapters) b.classList.toggle('on', b === now); };
+</script>
+</body>
+</html>

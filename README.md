@@ -1,6 +1,10 @@
 # Vivarium
 
+[![Ten worlds side by side](film/poster.jpg)](https://schani.github.io/organic-idle/film/)
+
 Ten idle worlds. Each runs by itself; you nudge it.
+
+**[Play](https://schani.github.io/organic-idle/)** · **[Watch the film](https://schani.github.io/organic-idle/film/)**, a minute on each world
 
     npm start        # prints the address, nothing to install or build
 
@@ -16,3 +20,4 @@ Page parameters: `?seed= &warp=<seconds> &bot=greedy &speed= &world=<id> &fresh`
 - `CONTRACT.md`: what a game must provide
 - `docs/concepts.md`: the ideas, including the ones cut
 - `games/<id>/NOTES.md`: how each world holds together
+- `video/README.md`: how the film is made
