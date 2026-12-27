@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { patch, NOISE } from './light.js';
 
 const std = (o) => new THREE.MeshStandardMaterial(o);
+const made = {}, once = (make) => (...a) => (made[make.name + JSON.stringify(a)] ??= make(...a)); // the looms are set up again whenever the window changes
 
 export function plaster() {
   return patch(std({ color: 0xffffff, roughness: 0.95 }), {
@@ -36,7 +37,7 @@ const CARVE = /* glsl */`
     return vec2(d, k);
   }`;
 /** Old turned wood. axis: 'x' or 'y' is the way the grain runs. carve: [half width, repeat] of knife work on the front face. coat: paint, worn through at the edges. */
-export function wood(axis = 'y', tone = [0.36, 0.215, 0.12], seed = 0, { carve = null, coat = null } = {}) {
+export const wood = once(function wood(axis = 'y', tone = [0.36, 0.215, 0.12], seed = 0, { carve = null, coat = null } = {}) {
   const u = axis === 'y' ? 'vec2(q.x + q.z * .7, q.y)' : 'vec2(q.y + q.z * .7, q.x)';
   return patch(std({ color: 0xffffff, roughness: 0.62 }), {
     key: `wood${axis}${tone}${seed}${carve}${coat}`, vertHead: 'varying vec3 vOP; varying vec3 vON;', vert: 'vOP = position; vON = normal;',
@@ -56,7 +57,7 @@ export function wood(axis = 'y', tone = [0.36, 0.215, 0.12], seed = 0, { carve =
     normal: `{ float g = grain(vOP); vec3 e = vec3(.0015, 0., 0.); normal = normalize(normal + vec3(grain(vOP + e) - g, grain(vOP + e.yxz) - g, 0.) * -.55);
       ${carve ? `vec3 e2 = vec3(.0012, 0., 0.); float h0 = cu.x; vec2 P = vec2(${axis === 'y' ? 'vOP.x, vOP.y' : 'vOP.y, vOP.x'}); float hx = cut(P + e2.xy, ${carve[0].toFixed(4)}, ${carve[1].toFixed(4)}).x - h0, hy = cut(P + e2.yx, ${carve[0].toFixed(4)}, ${carve[1].toFixed(4)}).x - h0; normal = normalize(normal + vec3(${axis === 'y' ? 'hx, hy' : 'hy, hx'}, 0.) * 2.6 * step(.6, vON.z) * (1. - smoothstep(.0012, .004, fwidth(vOP.${axis === 'y' ? 'x' : 'y'})))); ` : ''} }`,
   });
-}
+});
 
 export function copper(dark = 0) {
   return patch(std({ color: 0xffffff, roughness: 0.38, metalness: 0.85 }), {
@@ -168,7 +169,7 @@ export function timber(w, h, d, wear = 0.012, seed = 1) {
 }
 
 /** Whitewash over mud brick. */
-export function limewash() {
+export const limewash = once(function limewash() {
   return patch(std({ color: 0xffffff, roughness: 0.97 }), {
     key: 'limewash', fragHead: 'float hgt(vec2 p) { return fbm(p * 2.3) * .7 + fbm(p * vec2(11., 9.) + 3.) * .22 + vn(p * 60.) * .02; }',
     colour: /* glsl */`
@@ -179,7 +180,7 @@ export function limewash() {
       diffuseColor.rgb *= mix(.82, 1., smoothstep(-.5, .4, p.y + .14 * b));`,
     normal: `{ vec2 p = vWP.xy; float e = .006, h = hgt(p); normal = normalize(normal + vec3(h - hgt(p + vec2(e, 0.)), h - hgt(p + vec2(0., e)), 0.) * 3.2); }`,
   });
-}
+});
 /** Upright boards, painted long ago. */
 export function boards(tone = [0.115, 0.175, 0.185]) {
   return patch(std({ color: 0xffffff, roughness: 0.7 }), {
@@ -210,7 +211,7 @@ export function glaze() {
       diffuseColor.rgb = c * (.92 + .12 * vn(vOP.xy * 90.));`,
   });
 }
-export const metal = (color, roughness = 0.35) => patch(std({ color, roughness, metalness: 0.9 }), { key: 'metal', rough: 'roughnessFactor *= .7 + .7 * fbm(vWP.xy * 16.);' });
+export const metal = once(function metal(color, roughness = 0.35) { return patch(std({ color, roughness, metalness: 0.9 }), { key: 'metal', rough: 'roughnessFactor *= .7 + .7 * fbm(vWP.xy * 16.);' }); });
 export const enamel = () => patch(std({ color: 0x15181a, roughness: 0.32 }), { key: 'metal', rough: 'roughnessFactor *= .7 + .7 * fbm(vWP.xy * 16.);' });
 
 /** A ball wound every which way. */

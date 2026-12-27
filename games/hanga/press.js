@@ -83,8 +83,9 @@ void main(){
 }`;
 
 const VS_INK = `#version 300 es
-in vec2 pos,uv; in vec4 a0,a1,a2,mi; uniform vec2 res; out vec2 q; out vec4 c0i,c1i,cap,misc; out vec2 px;
-void main(){ q=uv; px=pos; c0i=a0; c1i=a1; cap=a2; misc=mi*vec4(255.,1.,1.,1.); gl_Position=vec4(pos/res*vec2(2,-2)+vec2(-1,1),0,1); }`;
+in vec2 pos,uv,posN,uvN; in vec4 a0,a1,a2,mi,b0,b1,b2; uniform vec2 res; uniform float on; out vec2 q; out vec4 c0i,c1i,cap,misc; out vec2 px;
+// Every corner comes as it is and as it will be in a moment; \`on\` is how far that moment has gone.
+void main(){ q=mix(uv,uvN,on); px=mix(pos,posN,on); c0i=mix(a0,b0,on); c1i=mix(a1,b1,on); cap=mix(a2,b2,on); misc=mi*vec4(255.,1.,1.,1.); gl_Position=vec4(px/res*vec2(2,-2)+vec2(-1,1),0,1); }`;
 // kind 0 foliage, 1 beast, 2 limb, 3 ground, 4 mist, 5 disc
 const FS_INK = `#version 300 es
 precision highp float; in vec2 q; in vec4 c0i,c1i,cap,misc; in vec2 px; layout(location=0) out vec4 o0; layout(location=1) out vec4 o1;
@@ -130,6 +131,10 @@ void main(){
   c*=mix(light,vec3(1.),self);
   o0=vec4(c*a,a); o1=vec4(clamp(l,0.,1.)*a,grain*a,self*a,a);
 }`;
+
+const FS_COPY = `#version 300 es
+precision highp float; layout(location=0) out vec4 c0; layout(location=1) out vec4 c1; uniform sampler2D C0,C1;
+void main(){ ivec2 p=ivec2(gl_FragCoord.xy); c0=texelFetch(C0,p,0); c1=texelFetch(C1,p,0); }`;
 
 const FS_PRESS = `#version 300 es
 precision highp float; in vec2 uv; out vec4 o;
@@ -187,7 +192,7 @@ function program(gl, vs, fs) {
   return { p, u };
 }
 
-const QUADS = 36000;
+const QUADS = 36000, WORDS = 32; // 32-bit words to a quad
 export function createPress(canvas) {
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
   if (!gl) throw new Error('WebGL2 is needed');
@@ -202,27 +207,32 @@ export function createPress(canvas) {
     return { t, w: img.w, h: img.h, cols: img.cols, rows: img.rows };
   };
   const tex = { leaves: texture(carveFoliage()), beasts: texture(carveBeasts()), mount: texture(carveMountain()), cone: texture(carveCone()), wood: texture(carveWood(), true), gorge: texture(carveGorge(), true), stacks: texture(carveStacks(), true), range: texture(carveRange(), true), hills: texture(carveHills(), true), shore: texture(carveShore(), true) };
-  const P = { sky: program(gl, VS_FULL, FS_SKY), sheet: program(gl, VS_SHEET, FS_SHEET), water: program(gl, VS_SHEET, FS_WATER), ink: program(gl, VS_INK, FS_INK), press: program(gl, VS_FULL, FS_PRESS), bake: program(gl, VS_FULL, FS_BAKE) };
+  const P = { sky: program(gl, VS_FULL, FS_SKY), sheet: program(gl, VS_SHEET, FS_SHEET), water: program(gl, VS_SHEET, FS_WATER), ink: program(gl, VS_INK, FS_INK), press: program(gl, VS_FULL, FS_PRESS), copy: program(gl, VS_FULL, FS_COPY), bake: program(gl, VS_FULL, FS_BAKE) };
 
   const full = gl.createVertexArray(); gl.bindVertexArray(full);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-  for (const k of ['sky', 'sheet', 'water', 'press', 'bake']) { const l = gl.getAttribLocation(P[k].p, 'p'); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0); }
+  for (const k of ['sky', 'sheet', 'water', 'press', 'copy', 'bake']) { const l = gl.getAttribLocation(P[k].p, 'p'); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0); }
 
-  const buf = new ArrayBuffer(QUADS * 4 * 32), F = new Float32Array(buf), U = new Uint32Array(buf);
-  const inkVao = gl.createVertexArray(); gl.bindVertexArray(inkVao);
-  const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, buf.byteLength, gl.DYNAMIC_DRAW);
-  for (const [name, n, type, norm, at] of [['pos', 2, gl.FLOAT, false, 0], ['uv', 2, gl.FLOAT, false, 8], ['a0', 4, gl.UNSIGNED_BYTE, true, 16], ['a1', 4, gl.UNSIGNED_BYTE, true, 20], ['a2', 4, gl.UNSIGNED_BYTE, true, 24], ['mi', 4, gl.UNSIGNED_BYTE, true, 28]]) {
-    const l = gl.getAttribLocation(P.ink.p, name); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, type, norm, 32, at);
-  }
-  const idx = new Uint32Array(QUADS * 6);
+  // Two sets of quads side by side: as things are, and as they will be.
+  const NEXT = QUADS * WORDS, F = new Float32Array(NEXT * 2), U = new Uint32Array(F.buffer), corners = gl.createBuffer();
+  const block = (is, will) => {
+    const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    for (const [vbo, names] of [[is, ['pos', 'uv', 'a0', 'a1', 'a2', 'mi']], [will, ['posN', 'uvN', 'b0', 'b1', 'b2']]]) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      names.forEach((name, i) => { const l = gl.getAttribLocation(P.ink.p, name); gl.enableVertexAttribArray(l); if (i < 2) gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 32, i * 8); else gl.vertexAttribPointer(l, 4, gl.UNSIGNED_BYTE, true, 32, 8 + i * 4); });
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, corners); gl.bindVertexArray(null); return { is, will, vao };
+  };
+  const vbo = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, NEXT * 4, gl.DYNAMIC_DRAW);
+  const fresh = block(vbo, vbo), idx = new Uint32Array(QUADS * 6);
   for (let i = 0; i < QUADS; i++) idx.set([0, 1, 2, 2, 1, 3].map((k) => k + i * 4), i * 6);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
-  gl.bindVertexArray(null);
+  gl.bindVertexArray(fresh.vao); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW); gl.bindVertexArray(null);
 
+  // The colours, and beside them how much line and how much grain.
   const target = (w, h, n = 2, mip = false) => {
     const fb = gl.createFramebuffer(), ts = []; gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     for (let i = 0; i < n; i++) {
-      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, mip ? 1 + Math.floor(Math.log2(w)) : 1, gl.RGBA8, w, h);
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, mip ? 1 + Math.floor(Math.log2(w)) : 1, i ? gl.RG8 : gl.RGBA8, w, h);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       const wrap = mip ? gl.MIRRORED_REPEAT : gl.CLAMP_TO_EDGE; gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0); ts.push(t);
@@ -236,22 +246,31 @@ export function createPress(canvas) {
 
   const set = (prog, vals) => { for (const k in vals) { const l = prog.u[k], v = vals[k]; if (l === undefined) continue; if (typeof v === 'number') gl.uniform1f(l, v); else if (v.length === 2) gl.uniform2fv(l, v); else if (v.length === 3) gl.uniform3fv(l, v); else gl.uniform4fv(l, v); } };
   const bind = (unit, t, loc) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(loc, unit); };
-  let cur = null, n = 0;
+  let cur = null, n = 0, side = 0;
 
   const press = {
     gl, tex, F, U, target,
     begin(t) { cur = t; gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.viewport(0, 0, t.w, t.h); gl.disable(gl.BLEND); n = 0; },
+    // Starts from a picture already printed.
+    copy(t) { gl.useProgram(P.copy.p); bind(0, t.ts[0], P.copy.u.C0); bind(1, t.ts[1], P.copy.u.C1); gl.bindVertexArray(full); gl.disable(gl.BLEND); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); },
     sky(v) { gl.useProgram(P.sky.p); set(P.sky, v); gl.bindVertexArray(full); gl.disable(gl.BLEND); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); },
     sheet(t, v) { gl.useProgram(P.sheet.p); set(P.sheet, { ...v, res: [cur.w, cur.h] }); bind(0, t.t, P.sheet.u.tex); gl.bindVertexArray(full); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); },
     water(v) { gl.useProgram(P.water.p); set(P.water, { ...v, res: [cur.w, cur.h] }); gl.bindVertexArray(full); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); },
     get count() { return n; },
     // Reserves one quad; returns its offset in 32-bit words, or -1 when the block is full.
-    quad() { return n < QUADS ? n++ * 32 : -1; },
-    ink(v) {
-      if (!n) return;
+    quad() { return n < QUADS ? side + n++ * WORDS : -1; },
+    // Lays one thing down as it is and as it will be. If that takes a different number of quads it does not move.
+    twice(is, will) { const a = n; is(); const m = n; n = a; side = NEXT; will(); side = 0; if (n !== m) F.copyWithin(a * WORDS, NEXT + a * WORDS, NEXT + n * WORDS); },
+    block: () => block(gl.createBuffer(), gl.createBuffer()),
+    // Hands what was laid twice over to a block, to be printed until it is laid again.
+    keep(b) { for (const [to, at] of [[b.is, 0], [b.will, NEXT]]) { gl.bindBuffer(gl.ARRAY_BUFFER, to); gl.bufferData(gl.ARRAY_BUFFER, F.subarray(at, at + n * WORDS), gl.DYNAMIC_DRAW); } n = 0; },
+    // Prints runs of quads, back to front: which block (none: those just laid), the first, how many, how far on.
+    ink(v, runs = [[null, 0, n, 0]]) {
+      if (!runs.length) return;
       gl.useProgram(P.ink.p); set(P.ink, { ...v, res: [cur.w, cur.h] }); bind(0, tex.leaves.t, P.ink.u.leaves); bind(1, tex.beasts.t, P.ink.u.beasts);
-      gl.bindVertexArray(inkVao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, new Uint8Array(buf, 0, n * 128));
-      gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_INT, 0); n = 0;
+      if (n) { gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, F.subarray(0, n * WORDS)); }
+      for (const [b, from, count, on] of runs) if (count) { gl.bindVertexArray((b ?? fresh).vao); gl.uniform1f(P.ink.u.on, on); gl.drawElements(gl.TRIANGLES, count * 6, gl.UNSIGNED_INT, from * 24); }
+      n = 0;
     },
     pull(t, out, v) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, out ? out.fb : null); const w = out ? out.w : canvas.width, h = out ? out.h : canvas.height;
@@ -260,6 +279,17 @@ export function createPress(canvas) {
       gl.bindVertexArray(full); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     },
     read(out) { const d = new Uint8ClampedArray(out.w * out.h * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, out.fb); gl.readPixels(0, 0, out.w, out.h, gl.RGBA, gl.UNSIGNED_BYTE, d); return d; },
+    // The same without waiting for it.
+    readSoon(out, done) {
+      const b = gl.createBuffer(), d = new Uint8ClampedArray(out.w * out.h * 4); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b); gl.bufferData(gl.PIXEL_PACK_BUFFER, d.length, gl.STREAM_READ);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, out.fb); gl.readPixels(0, 0, out.w, out.h, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      const over = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
+      const look = () => {
+        if (gl.clientWaitSync(over, 0, 0) === gl.TIMEOUT_EXPIRED) { setTimeout(look, 8); return; }
+        gl.deleteSync(over); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, b); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, d); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.deleteBuffer(b); done(d);
+      };
+      setTimeout(look, 8);
+    },
   };
   return press;
 }

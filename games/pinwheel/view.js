@@ -95,7 +95,7 @@ export function createView(canvas) {
   // --- static scenery -------------------------------------------------------
   const noise = target(1024, 1024, { fmt: gl.RGBA8, wrap: gl.REPEAT, mips: true });
   into(noise); over(); use('noise'); quad(); mips(noise);
-  const polar = target(2048, 360, { wrap: gl.REPEAT, wrapT: gl.CLAMP_TO_EDGE, mips: true });
+  const polar = target(1024, 180, { wrap: gl.REPEAT, wrapT: gl.CLAMP_TO_EDGE, mips: true });
   const data = (w, h) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, w, h); for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST); return t; };
   let cellsA = data(CW, NR), cellsB = data(CW, NR);
   const cellBuf = new Float32Array(CW * NR * 4), ringTex = data(NR, 1), ringBuf = new Float32Array(NR * 4);
@@ -131,9 +131,22 @@ export function createView(canvas) {
   const knotStars = Array.from({ length: 997 }, () => [gauss(), gauss(), gauss(), 0.05 * Math.min(30, rnd() ** -0.95), rnd()]);
 
   // Foreground stars and distant galaxies differ from place to place.
+  // Only those near the view are sent to the GPU.
   let near, far;
+  const crowd = (n, vecs, all) => { const b = buffer(n, vecs, true); return { ...b, all, some: new Float32Array(n * b.F), n: 0 }; };
+  const aimed = { fwd: [0, 0, 0], wide: 0 };
+  function pickOut() {
+    const wide = Math.hypot(...tan); if (fwd[0] * aimed.fwd[0] + fwd[1] * aimed.fwd[1] + fwd[2] * aimed.fwd[2] > Math.cos(0.04) && Math.abs(wide / aimed.wide - 1) < 0.05) return;
+    aimed.fwd = [...fwd]; aimed.wide = wide; const least = Math.cos(Math.atan(1.26 * wide) + 0.05);
+    for (const b of [near, far]) {
+      const { all, some, F } = b; b.n = 0;
+      for (let o = 0; o < all.length; o += F) if (all[o] * fwd[0] + all[o + 1] * fwd[1] + all[o + 2] * fwd[2] > least) { for (let i = 0; i < F; i++) some[b.n * F + i] = all[o + i]; b.n++; }
+      gl.bindBuffer(gl.ARRAY_BUFFER, b.vbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, some, 0, b.n * F);
+    }
+  }
   function heavens(seed, look) {
   for (const b of [near, far]) if (b) { gl.deleteBuffer(b.vbo); gl.deleteVertexArray(b.vao); }
+  aimed.wide = 0;
   const rnd = makeRng(seed).next, onSphere = () => { const z = 2 * rnd() - 1, t = TAU * rnd(), q = Math.sqrt(1 - z * z); return [q * Math.cos(t), q * Math.sin(t), z]; };
   near = (() => {
     const n = 5200, a = new Float32Array(n * 8), tint = [[0.62, 0.76, 1], [0.86, 0.92, 1], [1, 0.95, 0.86], [1, 0.82, 0.6], [1, 0.66, 0.42]];
@@ -141,10 +154,10 @@ export function createView(canvas) {
       const f = Math.min(26, 0.045 * (1 - rnd()) ** -0.86), c = tint[(rnd() * 5) | 0];
       a.set([...onSphere(), f > 3 ? 40 + 26 * Math.log2(f) : 7 + 9 * Math.sqrt(f), ...c, f], i * 8);
     }
-    return buffer(n, 2, true, a);
+    return crowd(n, 2, a);
   })();
   far = (() => {
-    const crowd = look.crowd ? 420 : 0, n = 15000 + crowd, a = new Float32Array(n * 12), c0 = look.crowd && ray(W * 0.3, H * 0.32);
+    const kin = look.crowd ? 420 : 0, n = 15000 + kin, a = new Float32Array(n * 12), c0 = look.crowd && ray(W * 0.3, H * 0.32);
     for (let i = 0; i < n; i++) {
       const own = i >= 15000, size = own ? 3 * Math.min(16, (1 - rnd()) ** -0.55) : 1.5 * Math.min(13, (1 - rnd()) ** -0.62), old = own ? rnd() < 0.9 : rnd() < 0.45, b = own ? 0.16 + 0.22 * rnd() : 0.05 + 0.10 * rnd() ** 2, red = own ? 0.15 + 0.3 * rnd() : rnd();
       const c = old ? [1, 0.72 - 0.2 * red, 0.46 - 0.25 * red] : [0.72, 0.84, 1].map((v, j) => lerp(v, [1, 0.8, 0.62][j], red * 0.9));
@@ -152,7 +165,7 @@ export function createView(canvas) {
       if (own) { const q = 0.03 + 0.34 * rnd() ** 1.4, l = Math.hypot(...c0); d = d.map((v, j) => c0[j] / l + v * q); const m = Math.hypot(...d); d = d.map((v) => v / m); }
       a.set([...d, size, c[0] * b, c[1] * b, c[2] * b, !old && size > 4 ? 1 : 0, TAU * rnd(), old ? 0.6 + 0.4 * rnd() : 0.16 + 0.8 * rnd(), rnd() < 0.5 ? 1 : -1, rnd()], i * 12);
     }
-    return buffer(n, 3, true, a);
+    return crowd(n, 3, a);
   })();
   }
 
@@ -200,7 +213,7 @@ export function createView(canvas) {
   function follow(sim) {
     const s = sim.s, mate = s.dwarfs.find((d) => d.mate); beside = mate ? [mate.x / ROUT, mate.y / ROUT] : null;
     const jump = sim !== simRef || s.t < tick || s.t - tick > 40 || world !== s.world;
-    if (!jump && s.t === tick) return;
+    if (!jump && s.t === tick) return false;
     if (world !== s.world || sim !== simRef) settleIn(s);
     sheetTex.reverse(); sheets(s); if (jump) { sheetTex.reverse(); sheets(s); }
     [cellsA, cellsB] = [cellsB, cellsA];
@@ -226,7 +239,7 @@ export function createView(canvas) {
       for (const c of s.burn) if (s.t - s.born[c] === 5 && rnd() < 0.035) { const [k, a] = cellPos(c); flashes.push({ k, a, x: gauss() * 0.4, y: gauss() * 0.4, at: s.t + rnd(), life: 3.5, amp: 5 + 14 * rnd() ** 3, c: [0.8, 0.9, 1] }); }
     }
     fused = s.fuse ? s.t + 2 : fused; stars.flush(); hii.flush();
-    tick = s.t;
+    tick = s.t; return jump;
   }
 
   let fused = -1;
@@ -307,18 +320,16 @@ export function createView(canvas) {
   }
 
   // --- targets -----------------------------------------------------------------
-  let hdr, vol, map, bloom = [], quality = 1, slow = 0;
+  let hdr, map, dome, glow, discs = [], bloom = [], quality = 1;
   function resize() {
-    const dpr = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; px = dpr;
-    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-    build();
-  }
-  function build() {
-    for (const t of [hdr, vol, map, ...bloom]) drop(t);
-    const w = canvas.width, h = canvas.height, vs = Math.min(1, (px > 1.4 ? 0.62 : 1) * quality);
-    hdr = target(w, h); vol = target(Math.round(w * vs), Math.round(h * vs));
+    const dpr = Math.min(2, devicePixelRatio || 1); W = innerWidth; H = innerHeight; px = dpr * quality;
+    canvas.width = Math.round(W * px); canvas.height = Math.round(H * px);
+    for (const t of [hdr, map, dome, glow, ...bloom, ...discs.flatMap((d) => [d.disc, d.wind])]) drop(t);
+    const w = canvas.width, h = canvas.height, part = (k, o) => target(Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k)), o), vs = dpr > 1.4 ? 0.62 : 1;
+    hdr = target(w, h); dome = part(0.25); glow = part(vs / 4);
+    discs = [0, 1].map(() => ({ disc: part(vs), wind: part(vs * 0.75) })); shown = false;
     const m = Math.max(W, H) < 1000 ? 1024 : quality < 0.8 ? 1152 : 1536; map = target(m, m, { mips: true });
-    bloom = []; for (let i = 1; i <= 7; i++) bloom.push(target(Math.max(2, w >> i), Math.max(2, h >> i)));
+    bloom = []; for (let i = 1; i <= 7; i++) bloom.push(target(Math.max(2, w >> i), Math.max(2, h >> i), { fmt: gl.R11F_G11F_B10F }));
     if (world) skyDirs();
   }
   addEventListener('resize', resize);
@@ -329,11 +340,49 @@ export function createView(canvas) {
   // kind: 0 glow, 1 flash, 2 shell, 3 cloud. size > 0 in disc radii, < 0 in pixels.
   function sprite(p, size, col, kind, h = [0, 0]) { if (spriteN < NSPRITE) { spriteBuf.set([p[0], p[1], p[2], size, col[0], col[1], col[2], kind, h[0], h[1], h[2] ?? 0, h[3] ?? 0], spriteN * 12); spriteN++; } }
 
+  // The plate and the disc change slowly. They are drawn in turns, a part per frame, all parts at one moment and from one
+  // camera (`still`), and carried along in between (uLag). discs[0] is the one shown, discs[1] the one being drawn.
+  let still = null, turn = 0, shown = false, plate = null;
+  const EYE = ['uEye', 'uRight', 'uUp', 'uFwd', 'uTan', 'uThin', 'uFrame'], copy = (v) => (Array.isArray(v) ? v.slice() : v);
+  const strip = (t, i, n) => { into(t); gl.enable(gl.SCISSOR_TEST); const y = Math.round((t.h * i) / n); gl.scissor(0, y, t.w, Math.round((t.h * (i + 1)) / n) - y); quad(); gl.disable(gl.SCISSOR_TEST); };
+  const ground = (i, n) => () => { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ZERO); use('map', still); strip(map, i, n); };
+  const slab = (i, n) => () => { over(); use('volume', still); strip(discs[1].disc, i, n); };
+  const gust = (i, n) => () => { const on = still.uCore[0] > 0.003 || still.uBand[3] > 0.01; discs[1].blow = on ? 1 : 0; if (on) { over(); use('wind', still); strip(discs[1].wind, i, n); } };
+  const TURNS = [
+    () => {
+      still = Object.fromEntries(Object.entries(shared).map(([k, v]) => [k, copy(v)])); still.at = lastNow;
+      over(); into(polar); use('unwrap', { uA: cellsA, uB: cellsB }); quad(); mips(polar);
+      into(map); gl.clear(gl.COLOR_BUFFER_BIT); over(gl.ONE, gl.ONE); use('hii', still); gl.bindVertexArray(hii.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, NHII);
+    },
+    ground(0, 3), ground(1, 3),
+    () => { ground(2, 3)(); mips(map); plate = { at: still.at, win: still.uWin }; }, // the stars read only the smaller copies, which change here
+    gust(0, 2), gust(1, 2),
+    slab(0, 5), slab(1, 5), slab(2, 5), slab(3, 5),
+    () => { slab(4, 5)(); discs.reverse(); discs[0].still = still; shown = true; },
+  ];
+  const DISCS = 4; // the first turn that needs the camera
+  function next(n) { while (n--) { TURNS[turn](); turn = (turn + 1) % TURNS.length; } }
+  // How far the camera has moved since a disc was drawn, in halves of the screen.
+  function moved(a) {
+    const q = Math.hypot(...eye), o = [0, 1, 2].map((i) => eye[i] - a.uEye[i]), dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    return Math.max(Math.hypot(dot(o, right), dot(o, up)) / (q * tan[1]), Math.hypot(...fwd.map((v, i) => v - a.uFwd[i])), Math.hypot(...right.map((v, i) => v - a.uRight[i])), Math.abs(Math.log(tan[1] / a.uTan[1])));
+  }
+  function refresh(now, step, jump) {
+    const size = (w) => w[2] - w[0], slack = plate && 0.05 * size(plate.win);
+    if (jump || !shown || now < still.at || now - plate.at > 0.8 || size(plate.win) > 1.4 * size(win) || [0, 1].some((i) => win[i] < plate.win[i] - slack || win[i + 2] > plate.win[i + 2] + slack)) { turn = 0; next(TURNS.length); }
+    else if (moved(discs[0].still) > 0.02) {
+      if (turn && turn < DISCS) next(DISCS - turn);
+      for (const k of EYE) still[k] = copy(shared[k]);
+      turn = DISCS; next(TURNS.length - DISCS);
+    } else next(clamp(Math.ceil(step * 30), 1, TURNS.length)); // a round at least every 0.4 seconds of the galaxy, if the frames allow
+  }
+
   let lastAlpha = 0;
   function frame(h, { dt, alpha }) {
     lastAlpha = alpha;
     const sim = h.sim, s = sim.s;
-    follow(sim); place(dt); frameNo++;
+    if (h.quality !== quality) { quality = h.quality; resize(); }
+    const jump = follow(sim); place(dt); frameNo++;
     const elder = RAD.map(GROUNDS[world].elder), fine = clamp(Math.log2(cam.zoom / 2.2) / 2.2, 0, 1);
     const now = s.t - 1 + alpha, back = 1 - alpha, ph = s.phase.map((p, k) => p - (om(RAD[k]) / TAU) * back);
     for (let k = 0; k < NR; k++) ringBuf.set([ph[k] - Math.floor(ph[k]), NCELL[k], s.old[k] + elder[k] * 0.45, s.Z[k]], k * 4);
@@ -346,24 +395,22 @@ export function createView(canvas) {
     Object.assign(shared, {
       uNoise: noise, uRing: ringTex, uPolar: polar, uMap: map, uNow: ((now % WRAP) + WRAP) % WRAP, uWin: win, uBand: band, uTexel: (win[2] - win[0]) / map.w, uMapPx: map.w / (win[2] - win[0]),
       uEye: eye, uRight: right, uUp: up, uFwd: fwd, uTan: tan, uView: [canvas.width, canvas.height], uPx: px, uFrame: frameNo % 1024, uDust: 1.0, uThin: lerp(1, 0.16, clamp((Math.abs(fwd[2]) - 0.1) / 0.45, 0, 1)),
-      uGain: 1.9 * cam.zoom ** 0.45 * clamp(Math.min(W / 0.8, H) / 900, 0.3, 1.15) ** 1.2 * (0.72 + 0.28 * clamp(Math.abs(Math.cos(cam.tilt)) / 0.4, 0, 1)), uSteps: 26 * Math.sqrt(quality), uBar: [s.bar.a, TAU * (s.bar.ph - 0.0075 * back), 0, 0], uCore: [quasar, Math.max(0.15, reach), now % 5000, 0],
+      uGain: 1.9 * cam.zoom ** 0.45 * clamp(Math.min(W / 0.8, H) / 900, 0.3, 1.15) ** 1.2 * (0.72 + 0.28 * clamp(Math.abs(Math.cos(cam.tilt)) / 0.4, 0, 1)), uSteps: 26 * Math.sqrt(quality), uLag: 0, uBar: [s.bar.a, TAU * (s.bar.ph - 0.0075 * back), 0, 0], uCore: [quasar, Math.max(0.15, reach), now % 5000, 0],
       uSpin: spin, uLook: [look.bulge, look.dust, 0, 0], uFine: fine, uSkyA: look.sky[0], uSkyB: look.sky[1], uSheetA: sheetTex[0], uSheetB: sheetTex[1], uMix: alpha,
       uHalo: [0.25 + 0.42 * (s.halo.T - 1), 0.34, 1.15 - 0.12 * s.halo.T].map((v) => (v * s.halo.m) / 3000),
     });
 
-    over();
-    into(polar); use('unwrap', { uA: cellsA, uB: cellsB }); quad(); mips(polar);
-    into(map); use('map'); quad();
-    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
-    use('hii'); gl.bindVertexArray(hii.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, NHII);
-    mips(map);
+    const step = Math.max(0, now - lastNow); lastNow = now;
+    refresh(now, step, jump);
+    shared.uWin = plate.win; shared.uLag = now - plate.at; pickOut();
 
-    into(hdr); over(); use('sky'); quad();
-    over(gl.ONE, gl.ONE); use('far'); gl.bindVertexArray(far.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, far.count);
+    over(); into(dome); use('sky'); quad();
+    into(glow); gl.clear(gl.COLOR_BUFFER_BIT); over(gl.ONE, gl.ONE); drawSheets(s, true);
+    const { disc, wind, blow, still: seen } = discs[0];
+    over(); into(hdr); use('disc', { uTex: disc, uWind: wind, uGlow: glow, uSky: dome, uBlow: blow, uLag: now - seen.at, uEye0: seen.uEye, uRight0: seen.uRight, uUp0: seen.uUp, uFwd0: seen.uFwd, uTan0: seen.uTan }); quad();
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.DST_ALPHA, gl.ONE, gl.ZERO, gl.ONE); // behind the dust
+    use('far', { uView: [canvas.width / quality, canvas.height / quality] }); gl.bindVertexArray(far.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, far.n);
     for (const o of others) { const L = s.left[o.id], q = LOOKS[o.id]; use('smudge', { uDir: [...o.dir, o.size * px], uKind: [q.kind, 0.31 * q.kind + 0.17, 0, 0], uTone: [L ? (L.mood === 'red' || L.mood === 'quiet' ? 0.1 : 0.7) : q.young, L ? 0.30 : 0.17, 0, 0] }); gl.bindVertexArray(emptyVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
-    over(); into(vol); use('volume'); quad();
-    over(gl.ONE, gl.ONE); drawSheets(s, true);
-    into(hdr); over(gl.ONE, gl.SRC_ALPHA); use('copy', { uTex: vol }); quad();
 
     over(gl.ONE, gl.ONE);
     use('field'); gl.bindVertexArray(field.vao); gl.drawArrays(gl.POINTS, 0, field.count);
@@ -376,7 +423,7 @@ export function createView(canvas) {
       use('sprite'); gl.bindVertexArray(sprites.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, spriteN); spriteN = 0;
     }
     if (quasar > 0.01) for (const side of [1, -1]) { use('beam', { uBeam: [side * (0.10 + 1.35 * reach), quasar * clamp(s.core.big / 60, 0.5, 1.8) * 1.6 * (side * fwd[2] < 0 ? 1.15 : 0.55), now % 5000, 0] }); gl.bindVertexArray(emptyVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
-    use('near'); gl.bindVertexArray(near.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, near.count);
+    use('near'); gl.bindVertexArray(near.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, near.n);
 
     over();
     let src = hdr;
@@ -385,13 +432,12 @@ export function createView(canvas) {
     for (let i = bloom.length - 1; i > 0; i--) { into(bloom[i - 1]); use('up', { uTex: bloom[i], uPix: [1 / bloom[i].w, 1 / bloom[i].h], uGain: 0.85 }); quad(); }
     over(); into(null);
     use('develop', { uTex: hdr, uBloom: bloom[0], uFrame: Math.floor(performance.now() / 70) % 997, uExp: exposure, uVeil: clamp(veil, 0, 1) }); quad();
-    adapt(h);
   }
 
   const hub = [0, 0, 0];
   function drawSheets(s, soft) {
     const mate = s.dwarfs.find((d) => d.mate), k = GROUNDS[world].mates ? 2.6 : 0.8, one = (row, gain, young, center, step, fall, wave = [0, 0, 0, 0]) => {
-      use('sheet', { uWave: wave, uSheet: [row, gain, young, step / ROUT], uHub: center, uFall: fall, uSoft: soft ? Math.sqrt(cam.zoom) * (vol.w / canvas.width) * clamp(H / 900, 0.5, 1.2) : 0 });
+      use('sheet', { uWave: wave, uSheet: [row, gain, young, step / ROUT], uHub: center, uFall: fall, uSoft: soft ? Math.sqrt(cam.zoom) * (discs[0].disc.w / canvas.width) * clamp(H / 900, 0.5, 1.2) : 0 });
       gl.bindVertexArray(sheetStars.vao); gl.drawArrays(gl.POINTS, 0, soft ? NSHEET / 2 : NSHEET);
     };
     const [lo, hi] = GROUNDS[world].fringe;
@@ -457,7 +503,7 @@ export function createView(canvas) {
   }
 
   function things(sim, now, ph, dt) {
-    lastPh = ph; lastNow = now;
+    lastPh = ph;
     const s = sim.s, vis = band[0] + 0.4 * band[1] + 0.7 * band[3];
     for (let i = flashes.length - 1; i >= 0; i--) {
       const f = flashes[i], u = now - f.at; if (u > f.life) { flashes.splice(i, 1); continue; } if (u < 0) continue;
@@ -501,13 +547,6 @@ export function createView(canvas) {
   }
   let pours = [], sinks = [], gulp = 0, lastPh = null, lastNow = 0;
 
-  // Drop resolution if the machine cannot keep up.
-  function adapt(h) {
-    if (h.catchup || document.hidden || frameNo < 240) return;
-    slow = h.stats.fps < 45 ? slow + 1 : Math.max(0, slow - 2);
-    if (slow > 240 && quality > 0.55) { quality *= 0.8; slow = 0; build(); }
-  }
-
   resize();
   const touch = () => { idle = 0; kept = null; };
   const api = {
@@ -539,10 +578,10 @@ export function createView(canvas) {
     snap(h, at, w2, h2) {
       if (veil > 0.02) return null;
       const held = { ...cam }, sw = sway; Object.assign(cam, HOME, { zoom: HOME.zoom * 1.12 }, at ?? {}); if (!at) sway = 0;
-      frame(h, { dt: 0, alpha: lastAlpha });
+      shown = false; frame(h, { dt: 0, alpha: lastAlpha });
       const c = document.createElement('canvas'), k = Math.min(canvas.width / w2, canvas.height / h2) * (at ? 0.8 : 1), sw2 = w2 * k, sh2 = h2 * k; c.width = w2; c.height = h2;
       c.getContext('2d').drawImage(canvas, (canvas.width - sw2) / 2, (canvas.height - sh2) / 2, sw2, sh2, 0, 0, w2, h2);
-      Object.assign(cam, held); sway = sw; frame(h, { dt: 0, alpha: lastAlpha }); return c;
+      Object.assign(cam, held); sway = sw; shown = false; frame(h, { dt: 0, alpha: lastAlpha }); return c;
     },
     // Another galaxy near a point of the screen, if there is one.
     other(sx, sy, d = 34) { for (const o of others) { const p = skyAt(o.dir); if (p && Math.hypot(p[0] - sx, p[1] - sy) < d) return o.id; } return null; },

@@ -38,7 +38,7 @@ vec3 windAt(vec3 up){
 
 export const LIGHT = /* glsl */ `
 uniform highp sampler2DShadow uShadow; uniform mat4 uShadowM; uniform float uTexel; uniform float uHaze, uFar;
-uniform sampler2D uBack; uniform vec2 uPixel; uniform vec4 uPulse[${PULSES}], uPulseTint[${PULSES}];
+uniform sampler2D uBack; uniform vec2 uPixel; uniform vec4 uPulse[${PULSES}], uPulseTint[${PULSES}]; uniform float uPulsing;
 float sunShadow(vec3 p, vec3 n){
   vec4 s = uShadowM * vec4(p + n * .006, 1.); vec3 c = s.xyz * .5 + .5;
   if (c.x < 0. || c.y < 0. || c.x > 1. || c.y > 1. || c.z > 1.) return 1.;
@@ -74,10 +74,11 @@ vec3 lit(vec3 alb, vec3 n, vec3 up, vec3 p, float open, float thin){
 // Distance dissolves into the sky behind, most of all where the eye skims the edge of the globe.
 vec3 air(vec3 col, vec3 p){
   vec3 v = normalize(uEye - p), up = normalize(p);
-  for (int i = 0; i < ${PULSES}; i++) if (uPulseTint[i].a > 0.) { float d = (distance(up, uPulse[i].xyz) - uPulse[i].w) / .035; col += uPulseTint[i].rgb * uPulseTint[i].a * exp(-d * d); }
-  float d = length(uEye - p), c = clamp(dot(v, up), 0., 1.), far = 1. - uNear, e = height(up);
+  if (uPulsing > 0.) for (int i = 0; i < ${PULSES}; i++) if (uPulseTint[i].a > 0.) { float d = (distance(up, uPulse[i].xyz) - uPulse[i].w) / .035; col += uPulseTint[i].rgb * uPulseTint[i].a * exp(-d * d); }
+  float d = length(uEye - p), c = clamp(dot(v, up), 0., 1.), far = 1. - uNear;
   float edge = far * (.36 * pow(1. - c, 3.) + .20 * smoothstep(.3, .0, c));
-  vec3 back = texture(uBack, gl_FragCoord.xy * uPixel).rgb, haze = mix(skyTint(up), back, mix(.62, .3, smoothstep(-.2, .4, e)));
-  return mix(col, haze, clamp(edge + uNear * (1. - exp(-max(d - uFar, 0.) * .5)) + uHaze * .35, 0., .92));
+  float thick = clamp(edge + uNear * (1. - exp(-max(d - uFar, 0.) * .5)) + uHaze * .35, 0., .92); if (thick <= 0.) return col;
+  float e = height(up); vec3 back = texture(uBack, gl_FragCoord.xy * uPixel).rgb, haze = mix(skyTint(up), back, mix(.62, .3, smoothstep(-.2, .4, e)));
+  return mix(col, haze, thick);
 }
 `;

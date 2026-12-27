@@ -39,6 +39,7 @@ export function instrument(ctx, out) {
         if (now !== was) { heads.set(st.av, now); if (was < 0 || now % 4 === 0 || st.pts.length < 40) note(t, tone(st.y, st.own ? 2 : 1), st.own ? 0.11 : 0.025, 1.1, pan(st.x), { over: st.own ? 0.3 : 0 }); }
       }
       if (heads.size > 30) heads.clear();
+      if (told.size > 30) told.clear();
       let tune = 0;
       for (const i of s.imps) {
         const p = i && i.play;
@@ -75,9 +76,12 @@ export function createSound() {
     ctx = new AudioContext(); out = ctx.createGain(); out.gain.value = 0;
     const soft = ctx.createDynamicsCompressor(); out.connect(soft).connect(ctx.destination);
     play = instrument(ctx, out);
+    document.addEventListener('visibilitychange', rest);
   }
+  // it costs nothing while nobody can hear it
+  function rest() { if (api.on && !document.hidden) ctx.resume(); else ctx.suspend(); }
   const now = () => ctx.currentTime + 0.02, live = () => api.on && ctx;
-  api.toggle = () => { api.on = !api.on; if (api.on && !ctx) build(); if (ctx) { ctx.resume(); out.gain.setTargetAtTime(api.on ? 0.8 : 0, ctx.currentTime, 0.2); } };
+  api.toggle = () => { api.on = !api.on; if (api.on && !ctx) build(); if (!ctx) return; if (api.on) ctx.resume(); out.gain.setTargetAtTime(api.on ? 0.8 : 0, ctx.currentTime, 0.2); setTimeout(rest, 1200); };
   api.wake = () => { if (live()) ctx.resume(); };
   api.touch = (x, y) => { if (live()) play.touch(now(), x, y); };
   api.gift = () => { if (live()) play.chord(now(), [0, 7, 12, 19], 0.07, 0.13, 3); };

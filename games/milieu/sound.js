@@ -15,9 +15,13 @@ export function createSound() {
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + .012); g.gain.exponentialRampToValueAtTime(1e-4, t + long); o.connect(g).connect(out); o.start(t); o.stop(t + long + .05);
   }
   const ease = (p, v, s = 1.5) => p.setTargetAtTime(v, ac.currentTime, s);
+  // Asleep while muted, once the sound has died away, and while nobody is there.
+  let fading = 0;
+  function rest() { if (!ac) return; clearTimeout(fading); if (document.hidden) ac.suspend(); else if (on) ac.resume(); else fading = setTimeout(() => ac.suspend(), 2500); }
+  document.addEventListener('visibilitychange', rest);
   return {
     get on() { return on; },
-    toggle() { if (!ac) begin(); ac.resume(); on = !on; ease(out.gain, on ? .8 : 0, .4); return on; },
+    toggle() { if (!ac) begin(); on = !on; ease(out.gain, on ? .8 : 0, .4); rest(); return on; },
     frame(sim, now, speed) {
       if (!on) return; const S = sim.state, host = sim.world.host;
       if (last.host !== host) { last.host = host; for (const o of bass.voices) o.frequency.setTargetAtTime(SCALE[host][0] / 2 * o.k, ac.currentTime, 2); }

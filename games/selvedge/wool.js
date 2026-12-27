@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { DYESETS } from './motif.js';
 import { W, FORMS } from './cloth.js';
-import { patch, light, NOISE } from './light.js';
+import { patch, stillOf, light, NOISE } from './light.js';
 
 export const K = 0.01; // one knot, in room units
 export const TUBE = { n: FORMS.round.field, r: 1.06, k: (1.06 * 2 * Math.PI) / FORMS.round.field, row: 0.0222 };
@@ -203,7 +203,7 @@ const TUBE_POS = `float s = uFrom + aK.y * uSpan; vS = s; vK = vec2(uFront + (aK
 export class ClothMesh {
   constructor(cloth, segments = 260) {
     const cap = cloth.cells.length / W, tube = cloth.world === 'round', [glsl, fab] = FABRIC[cloth.world];
-    this.cloth = cloth;
+    this.cloth = cloth; this.segments = segments;
     this.tCells = new THREE.DataTexture(cloth.cells, W, cap, THREE.RedFormat);
     this.tTones = new THREE.DataTexture(cloth.tones, 8, cap, THREE.RedFormat);
     for (const t of [this.tCells, this.tTones]) { t.unpackAlignment = 1; t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; }
@@ -219,8 +219,9 @@ export class ClothMesh {
     g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 2) * 3), 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 2) * 3).fill(0).map((_, i) => (i % 3 === 2 ? 1 : 0)), 3));
     g.setIndex(idx);
-    const mat = patch(new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.FrontSide, transparent: !tube }), {
-      key: `cloth-${cloth.world}`, uniforms: u, vertHead: CLOTH_VERT,
+    const part = (own) => {
+      const mat = patch(new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.FrontSide, transparent: !tube }), {
+      key: `cloth-${cloth.world}`, uniforms: { ...u, ...own }, vertHead: CLOTH_VERT,
       vertNormal: tube
         ? `float ph = (aK.x - .5) * 6.28318, rr = ${TUBE.r} * girth(uTop - uFrom - aK.y * uSpan, uFrom + aK.y * uSpan); vec3 pp = vec3(sin(ph) * rr, uEdge - (uFrom + aK.y * uSpan) * ${TUBE.row}, cos(ph) * rr - ${TUBE.r}); objectNormal = vec3(sin(ph), 0., cos(ph));`
         : 'vec3 nn; vec3 pp = along(uFrom + aK.y * uSpan, nn); objectNormal = nn;',
@@ -232,13 +233,23 @@ export class ClothMesh {
         : 'normal = normalize(mix(normal, normalize(normal * wl.n.z + vec3(1., 0., 0.) * wl.n.x + normalize(cross(normal, vec3(1., 0., 0.))) * wl.n.y), wl.cover));',
       after: cloth.world === 'home' ? PILE_GLOW : cloth.world === 'ikat' ? SILK_GLOW : KNIT_GLOW,
     });
-    this.mesh = new THREE.Mesh(g, mat);
-    this.mesh.frustumCulled = false;
-    this.mesh.receiveShadow = true;
+      const o = new THREE.Mesh(Object.assign(new THREE.BufferGeometry(), { attributes: g.attributes, index: g.index }), mat); o.frustumCulled = false; o.receiveShadow = true; o.cut = own;
+      return o;
+    };
+    // mesh and tail are drawn as they are, near the working edge and round the beam; flat is all of it, for the bolt in still.js
+    this.mesh = part({ uFrom: { value: 0 }, uSpan: { value: 0 } });
+    if (!tube) { this.tail = part({ uFrom: { value: 0 }, uSpan: { value: 0 } }); this.flat = part({}); this.flat.material = stillOf(this.flat.material); this.flat.layers.set(2); }
+    this.all = tube ? [this.mesh] : [this.mesh, this.tail, this.flat];
     this.fab = fab;
   }
+  /** Cuts a part to the rows from a to b below the working edge. */
+  cut(o, a = -Infinity, b = Infinity) {
+    const { uFrom, uSpan } = this.u, from = Math.max(a, uFrom.value), rows = Math.min(b, uFrom.value + uSpan.value) - from, n = Math.min(this.segments, Math.ceil(rows)); // no thinner than a row, or each pixel is shaded many times
+    o.visible = uSpan.value > 1 && rows > 0; if (!o.visible) return;
+    o.cut.uFrom.value = from; o.cut.uSpan.value = (rows * this.segments) / n; o.geometry.setDrawRange(0, (o.geometry.index.count / this.segments) * n);
+  }
   touch() { this.tCells.needsUpdate = true; this.tTones.needsUpdate = true; }
-  dispose() { this.tCells.dispose(); this.tTones.dispose(); this.mesh.geometry.dispose(); this.mesh.material.dispose(); }
+  dispose() { this.tCells.dispose(); this.tTones.dispose(); for (const o of this.all) { o.removeFromParent(); o.geometry.dispose(); o.material.dispose(); } }
 }
 
 const BARE = /* glsl */`

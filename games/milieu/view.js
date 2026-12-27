@@ -38,39 +38,50 @@ function noiseTile(n) {
   return out;
 }
 
+// A set sorted by height, drawn a band at a time. `first`: where each height begins; `reach`: how far a molecule may lie from the height it is sorted by.
+function banded(set, first, reach) {
+  const at = (y) => first[Math.max(0, Math.min(H + 8, Math.floor(y) + 4))];
+  set.band = (y0, y1) => { const a = at(y0 - reach); set.range(a, at(y1 + reach + 1) - a); };
+  return set;
+}
+
 export function createView(canvas) {
   const G = makeGL(canvas), { gl } = G;
   const P = {
-    ground: G.program(SH.groundVS, SH.groundFS), mol: G.program(SH.molVS, SH.molFS), fill: G.program(SH.fillVS, SH.fillFS), ribbon: G.program(SH.ribbonVS, SH.beadFS),
-    line: G.program(SH.lineVS, SH.beadFS), lining: G.program(SH.lineVS, SH.liningFS), crit: G.program(SH.critVS, SH.critFS), post: G.program(SH.postVS, SH.postFS),
+    ground: G.program(SH.groundVS, SH.groundFS), mol: G.program(SH.molVS, SH.molFS), sap: G.program(SH.molVS, SH.sapFS), fill: G.program(SH.fillVS, SH.fillFS), mask: G.program(SH.maskVS, SH.maskFS), ribbon: G.program(SH.ribbonVS, SH.beadFS),
+    line: G.program(SH.lineVS, SH.beadFS), lining: G.program(SH.lineVS, SH.liningFS), crit: G.program(SH.critVS, SH.critFS), copy: G.program(SH.postVS, SH.copyFS), post: G.program(SH.postVS, SH.postFS),
   };
   const atlas = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D_ARRAY, atlas);
   gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, SIZE, SIZE, LAYERS, 0, gl.RGBA, gl.UNSIGNED_BYTE, paintAtlas());
   gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
   gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-  const noise = G.texture(512, 512, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, noiseTile(512), { wrap: true, mips: true });
+  const noise = G.texture(512, 512, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, noiseTile(512), { wrap: true, mips: 9 });
   const fa = new Float32Array(W * H * 4), fb = new Float32Array(W * H * 4);
   const texA = G.texture(W, H, gl.RGBA16F, gl.RGBA, gl.FLOAT, fa), texB = G.texture(W, H, gl.RGBA16F, gl.RGBA, gl.FLOAT, fb);
   const empty = gl.createVertexArray();
 
-  // Scene target
-  let target = null;
+  // The tissue is painted on a sheet of its own, which lasts longer than a frame. The scene is that sheet and all that moves over it.
+  let tissue = null, target = null;
+  const sheet = (w, h, mips, z) => {
+    const t = G.texture(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null, { mips }), f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.t, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z);
+    return { t, f, z, w, h };
+  };
   function resize(w, h) {
     canvas.width = w; canvas.height = h;
-    if (target) { gl.deleteTexture(target.t.t); gl.deleteFramebuffer(target.f); gl.deleteRenderbuffer(target.z); }
-    const t = G.texture(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, null, { mips: true }), f = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.t, 0);
-    const z = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, z); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z);
-    target = { t, f, z, w, h };
+    if (target) { for (const s of [tissue, target]) { gl.deleteTexture(s.t.t); gl.deleteFramebuffer(s.f); } gl.deleteRenderbuffer(target.z); }
+    const z = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, z); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+    tissue = sheet(w, h, 0, z); target = sheet(w, h, 4, z); wet.dry = false;
   }
 
-  let A = null, world = null, seenT = -1, tickAt = 0;
+  let A = null, world = null, seenT = -1, tickAt = 0, own = [];
   let PALET, host, tone, plastids = [], sea = [], nudge = null, nc, ROWS, BASEW, rad, state, texR, texS, setGround, setCells, setNuclei, setOrg, setField, setLining, setRot, setRope, mats, reds, strips;
   const plast = G.instances(8, 2600), foam = G.instances(8, 700);
-  const crit = G.instances(12, 4200), bodyMols = G.instances(8, 24000), nucMols = G.instances(8, 6000);
+  const crit = G.instances(12, 4200), arms = G.instances(8, 9 * MAXW), bodyMols = G.instances(8, 24000), nucMols = G.instances(8, 6000);
   let shown;            // per cell: smoothed size, health, infection
-  let bodies = new Map(), bugs = new Map(), ghosts = [], freeRows = [];
+  let bodies = new Map(), crowd = [], born = true, bugs = new Map(), ghosts = [], freeRows = [];
   const rng = makeRng(4242);
 
   const spr = (name, r = rng) => SPRITE[name].at + r.int(SPRITE[name].n);
@@ -84,6 +95,7 @@ export function createView(canvas) {
   const pickOf = (list, r) => { let k = r.next() * list.reduce((s, q) => s + q[1], 0); for (const q of list) if ((k -= q[1]) <= 0) return q; return list[0]; };
 
   function build(sim) {
+    G.drop(own); G.hold(own = []);
     world = sim.world; A = anatomy(world); nc = world.nc; host = world.host; PALET = palOf(host); tone = MOOD[host]; nudge = new Float32Array(nc * 2);
     const leaf = !!world.P.cells, water = !!world.P.water;
     const r = makeRng(world.seed ^ 0x9a11);
@@ -164,8 +176,15 @@ export function createView(canvas) {
       if (v > 0 && k > .2 && r.chance(.55)) field.push(px + .1, py - .2, .25, r.next() * TAU, spr('why', r), FAM.teal, .1 + r.next(), -5);
       if (k < -.15 && k > -1.6) field.push(px, py, .34, r.next() * TAU, SPRITE.rope.at, FAM.celery, .03 + r.next() * .8, -6);
     }
-    const load = (arr) => { const s = G.instances(8, arr.length / 8); s.data.set(arr); s.n = arr.length / 8; s.upload(); return s; };
-    setGround = load(ground); setCells = load(cells); setNuclei = load(nuclei); setOrg = load(org); setField = load(field); setLining = load(lining); setRot = load(rot); setRope = load(ropes);
+    const load = (arr, reach, yOf = (o) => arr[o + 1]) => {
+      const n = arr.length / 8, s = G.instances(8, n), bin = Uint8Array.from({ length: n }, (_, i) => Math.max(0, Math.min(H + 7, Math.floor(yOf(i * 8)) + 4))), first = new Uint32Array(H + 9);
+      for (const b of bin) first[b + 1]++; for (let b = 0; b < H + 8; b++) first[b + 1] += first[b];
+      const next = first.slice(); for (let i = 0; i < n; i++) { const o = next[bin[i]]++ * 8; for (let k = 0; k < 8; k++) s.data[o + k] = arr[i * 8 + k]; }
+      s.n = n; s.upload(); s.data = null;
+      return banded(s, first, reach);
+    };
+    const cellY = (list) => (o) => A.cells[list[o + 7]].y, load2 = (list) => load(list, 4, cellY(list));
+    setGround = load(ground, 1); setCells = load2(cells); setNuclei = load2(nuclei); setOrg = load2(org); setField = load(field, 1); setLining = load(lining, 1); setRot = load2(rot); setRope = load(ropes, 99, () => 0); // ropes cross in the order they were laid
 
     // ---- mats of friends: fixed seats, changing occupants ----
     mats = [];
@@ -184,7 +203,7 @@ export function createView(canvas) {
 
     // ---- wall strips ----
     strips = A.lines.map((L) => {
-      const n = L.pts.length, buf = gl.createBuffer(), vao = gl.createVertexArray(), d = new Float32Array(n * 2 * 8), crypt = L.kind === 'crypt';
+      const n = L.pts.length, buf = G.make('Buffer'), vao = G.make('VertexArray'), d = new Float32Array(n * 2 * 8), crypt = L.kind === 'crypt';
       let s = 0;
       for (let i = 0; i < n; i++) {
         const p = L.pts[i], a = L.pts[Math.max(0, i - 1)], b = L.pts[Math.min(n - 1, i + 1)], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1;
@@ -197,8 +216,8 @@ export function createView(canvas) {
       gl.bindVertexArray(null);
       return { vao, n: n * 2, crypt };
     });
-    caps.clear();
-    bodies = new Map(); bugs = new Map(); ghosts = []; freeRows = Array.from({ length: MAXW }, (_, i) => MAXW - 1 - i); seenT = -1;
+    G.hold(null); sweepCaps([]); wet.dry = false;
+    bodies = new Map(); born = true; bugs = new Map(); ghosts = []; freeRows = Array.from({ length: MAXW }, (_, i) => MAXW - 1 - i); seenT = -1;
   }
   const setRays = (row, r) => { let s = 0; const o = row * RAYS * 2; for (let k = 0; k < RAYS; k++) { rad[o + k * 2] = r[k]; const q = r[(k + 1) & 63]; rad[o + k * 2 + 1] = s; s += Math.sqrt(r[k] * r[k] + q * q - 2 * r[k] * q * .99518); } for (let k = 0; k < RAYS; k++) rad[o + k * 2 + 1] /= s; rad.per ??= []; rad.per[row] = s; };
   const perimeter = (row) => rad.per[row];
@@ -208,6 +227,10 @@ export function createView(canvas) {
     state[o + 4] = fam; state[o + 5] = tone; state[o + 6] = health; state[o + 7] = alpha;
     state[o + 8] = vir; state[o + 9] = per; state[o + 10] = hue; state[o + 11] = hw;
   }
+
+  // The sines that outlines are made of, once for every ray.
+  const S1 = [], C1 = [], S2 = [], C2 = [], S3 = [], C3 = [], S5 = [], C5 = [], S8 = [], C8 = [];
+  for (let k = 0; k < RAYS; k++) [[S1, C1, 1], [S2, C2, 2], [S3, C3, 3], [S5, C5, 5], [S8, C8, 8]].forEach(([s, c, m]) => { s[k] = Math.sin(m * k / RAYS * TAU); c[k] = Math.cos(m * k / RAYS * TAU); });
 
   // ---- once per sim tick ----
   function observe(sim, now) {
@@ -230,14 +253,16 @@ export function createView(canvas) {
         continue;
       }
       let b = bodies.get(m.id[i]);
-      if (!b) { if (!freeRows.length) continue; b = makeBody(m.id[i], m.type[i], m.x[i], m.y[i], first ? now - 10 : now); bodies.set(m.id[i], b); }
+      if (!b) { if (!freeRows.length) continue; b = makeBody(m.id[i], m.type[i], m.x[i], m.y[i], first ? now - 10 : now); bodies.set(m.id[i], b); born = true; }
       b.x0 = b.x; b.y0 = b.y; b.x = m.x[i]; b.y = m.y[i]; b.vx = m.vx[i]; b.vy = m.vy[i]; b.seen = seen; b.busy = m.busy[i]; b.sx = m.sx[i]; b.sy = m.sy[i]; b.load = m.load[i]; b.prey = b.load > 0 ? S.strains[m.ls[i]] : null;
       if (m.fed[i] > b.fed) ate.push(b);
       b.fed = m.fed[i];
     }
-    S.lumps.forEach((g, j) => { for (let q = 0; q < 9; q++) { const id = `g${g.t}_${q}`; let b = bodies.get(id); if (!b) { if (!freeRows.length) break; b = makeBody(id, MACRO, g.x, g.y, now); b.guard = q; bodies.set(id, b); } const a = q / 9 * TAU + g.t, R = 1.02 + .1 * Math.sqrt(g.held); b.x0 = b.x = g.x + Math.cos(a) * R; b.y0 = b.y = g.y + Math.sin(a) * R; b.vx = -Math.sin(a) * .1; b.vy = Math.cos(a) * .1; b.k = .3 + .32 * g.wall; b.seen = seen; b.fed = 0; b.busy = 0; } });
-    S.nodes.forEach((g) => { const n = Math.round(4 + 15 * g.grow); for (let q = 0; q < n; q++) { const id = `n${g.t}_${q}`; let b = bodies.get(id); if (!b) { if (!freeRows.length) break; b = makeBody(id, BCELL, g.x, g.y, now); bodies.set(id, b); } const a = q * 2.39996, R = .78 * Math.sqrt(q + .4); b.x0 = b.x = g.x + Math.cos(a) * R; b.y0 = b.y = g.y + Math.sin(a) * R; b.vx = Math.cos(a) * .02; b.vy = Math.sin(a) * .02; b.k = .82; b.seen = seen; b.fed = 0; b.busy = 0; } });
-    for (const [id, b] of bodies) if (b.seen !== seen) { if (!b.gone) b.gone = now; if (first || now - b.gone > 1.6) { freeRows.push(b.row); bodies.delete(id); } }
+    S.lumps.forEach((g, j) => { for (let q = 0; q < 9; q++) { const id = `g${g.t}_${q}`; let b = bodies.get(id); if (!b) { if (!freeRows.length) break; b = makeBody(id, MACRO, g.x, g.y, now); b.guard = q; bodies.set(id, b); born = true; } const a = q / 9 * TAU + g.t, R = 1.02 + .1 * Math.sqrt(g.held); b.x0 = b.x = g.x + Math.cos(a) * R; b.y0 = b.y = g.y + Math.sin(a) * R; b.vx = -Math.sin(a) * .1; b.vy = Math.cos(a) * .1; b.k = .3 + .32 * g.wall; b.seen = seen; b.fed = 0; b.busy = 0; } });
+    S.nodes.forEach((g) => { const n = Math.round(4 + 15 * g.grow); for (let q = 0; q < n; q++) { const id = `n${g.t}_${q}`; let b = bodies.get(id); if (!b) { if (!freeRows.length) break; b = makeBody(id, BCELL, g.x, g.y, now); bodies.set(id, b); born = true; } const a = q * 2.39996, R = .78 * Math.sqrt(q + .4); b.x0 = b.x = g.x + Math.cos(a) * R; b.y0 = b.y = g.y + Math.sin(a) * R; b.vx = Math.cos(a) * .02; b.vy = Math.sin(a) * .02; b.k = .82; b.seen = seen; b.fed = 0; b.busy = 0; } });
+    for (const [id, b] of bodies) if (b.seen !== seen) { if (!b.gone) b.gone = now; if (first || now - b.gone > 1.6) { freeRows.push(b.row); bodies.delete(id); born = true; } }
+    if (born) crew();
+    sweepCaps(S.caps);
 
     for (let i = 0; i < S.pn; i++) {
       let q = bugs.get(p.id[i]);
@@ -255,19 +280,24 @@ export function createView(canvas) {
   }
   const h1 = (n) => { const s = Math.sin(n * 12.9898) * 43758.5453; return s - Math.floor(s); };
 
+  // What white cells are filled with hangs from their outlines, so it only changes when one comes or goes.
+  function crew() {
+    born = false; crowd = [...bodies.values()];
+    for (const [set, key] of [[bodyMols, 'dots'], [nucMols, 'chrom']]) { set.n = 0; for (const b of crowd) { const n = Math.min(b[key].length / 8, set.max - set.n); set.data.set(b[key].subarray(0, n * 8), set.n * 8); set.n += n; } set.upload(); }
+  }
   function makeBody(id, type, x, y, born) {
     const row = freeRows.pop(), n = typeof id === 'number' ? id : [...id].reduce((s, c) => s * 31 + c.charCodeAt(0) | 0, 7) >>> 0, r = makeRng(n), T = BODY[type];
-    const dots = [], chrom = [], gap = .2, plasma = type === BCELL;
+    const dots = [], chrom = [], gap = .2, plasma = type === BCELL, tag = -600 - row;
     const fam = FAM[T.fam], core = FAM[T.core];
     for (let y = -1, q = 0; y < 1; y += gap * .866 / T.r, q++) for (let x = -1 + (q & 1) * gap / 2 / T.r; x < 1; x += gap / T.r) {
-      const u = x + r.range(-.05, .05) / T.r, w = y + r.range(-.05, .05) / T.r, f = Math.hypot(u, w), a = Math.atan2(w, u), t = [Math.cos(a), Math.sin(a), (((a / TAU) + 1) % 1) * RAYS];
+      const u = x + r.range(-.05, .05) / T.r, w = y + r.range(-.05, .05) / T.r, f = Math.hypot(u, w), a = Math.atan2(w, u), t = (((a / TAU) + 1) % 1) * RAYS;
       if (f < .92) {
         const kind = type === NEUTRO ? pickOf([['seed', 4, .1], ['lump', 2, .11], ['pair', 2, .1]], r) : plasma ? pickOf([['ribosome', 3, .13], ['why', .8, .17], ['knob', 2, .1]], r) : pickOf(PACK.cell, r);
-        dots.push([...t, f, kind[2] * 1.22 * r.range(.85, 1.15), r.next() * TAU, spr(kind[0], r), kind[0] === 'why' ? FAM.teal : type === NEUTRO && kind[0] === 'seed' && r.chance(.3) ? FAM.honey : r.chance(.05) ? FAM.treg : fam, r.next()]);
+        dots.push(t, f, kind[2] * 1.22 * r.range(.85, 1.15), r.next() * TAU, spr(kind[0], r), kind[0] === 'why' ? FAM.teal : type === NEUTRO && kind[0] === 'seed' && r.chance(.3) ? FAM.honey : r.chance(.05) ? FAM.treg : fam, r.next(), tag);
       }
-      if (f < .9 && T.nuc * T.r * .99 > f * T.r * .001) { const g = f / T.nuc; if (g < .9) chrom.push([...t, g, .13 * r.range(.85, 1.15), r.next() * TAU, spr(r.chance(.45) ? 'nucleosome' : 'knob', r), core, r.next()]); }
+      if (f < .9 && T.nuc * T.r * .99 > f * T.r * .001) { const g = f / T.nuc; if (g < .9) chrom.push(t, g, .13 * r.range(.85, 1.15), r.next() * TAU, spr(r.chance(.45) ? 'nucleosome' : 'knob', r), core, r.next(), tag); }
     }
-    return { id, type, row, x0: x, y0: y, x, y, vx: 0, vy: 0, dots, chrom, born, gone: 0, fed: 0, busy: 0, k: 1, meals: [], bites: 0, load: 0, ph: r.next() * TAU, ph2: r.next() * TAU, size: r.range(.9, 1.12), dir: r.next() * TAU, arms: type === SENTRY ? 5 + r.int(3) : 0, seen: 0, sx: -1, sy: -1, rays: new Float32Array(RAYS), nuc: new Float32Array(RAYS), tone: r.next() };
+    return { id, type, row, x0: x, y0: y, x, y, vx: 0, vy: 0, dots: new Float32Array(dots), chrom: new Float32Array(chrom), born, gone: 0, fed: 0, busy: 0, k: 1, meals: [], bites: 0, load: 0, ph: r.next() * TAU, ph2: r.next() * TAU, size: r.range(.9, 1.12), dir: r.next() * TAU, arms: type === SENTRY ? 5 + r.int(3) : 0, seen: 0, sx: -1, sy: -1, rays: new Float32Array(RAYS), nuc: new Float32Array(RAYS), tone: r.next() };
   }
 
   const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -276,20 +306,21 @@ export function createView(canvas) {
     if (sp > .02) b.dir += wrapA(Math.atan2(b.vy, b.vx) - b.dir) * Math.min(1, dt * 1.5);
     const bite = b.meals.length ? b.meals[b.meals.length - 1] : null, cup = bite && now - bite.at < 1.3 ? Math.sin(Math.PI * Math.min(1, (now - bite.at + .15) / 1.45)) : 0, to = cup ? Math.atan2(bite.dy, bite.dx) : 0;
     const R = T.r * b.size * b.k * (1 + .035 * Math.min(5, b.load)), lean = Math.min(1, sp / .35), t = now;
-    const r = b.rays, n = b.nuc;
+    const r = b.rays, n = b.nuc, nr = T.r * b.size * b.k * T.nuc, sd = Math.sin(b.dir), cd = Math.cos(b.dir), sp1 = Math.sin(b.ph), cp1 = Math.cos(b.ph);
+    const u3 = b.ph + t * .31, u5 = b.ph2 - t * .43, u8 = b.ph + t * .37, s3 = Math.sin(u3), c3 = Math.cos(u3), s5 = Math.sin(u5), c5 = Math.cos(u5), s8 = Math.sin(u8), c8 = Math.cos(u8);
     for (let k = 0; k < RAYS; k++) {
       const a = k / RAYS * TAU;
       let q;
-      if (b.guard !== undefined) { const d = Math.cos(a - b.dir); q = R * (.62 + .62 * d * d) * (1 + .05 * Math.sin(3 * a + b.ph)); }
+      if (b.guard !== undefined) { const d = C1[k] * cd + S1[k] * sd; q = R * (.62 + .62 * d * d) * (1 + .05 * (S3[k] * cp1 + C3[k] * sp1)); }
       else if (b.type === SENTRY) { const w = Math.cos((a - b.ph - .12 * Math.sin(t * .35 + b.ph2)) * b.arms / 2), arm = Math.pow(w * w, 5); q = R * (.36 + (.62 + .22 * Math.sin(b.ph2 + Math.floor((a - b.ph + 7) * b.arms / TAU) * 2.4 + t * .3)) * arm + .03 * Math.sin(5 * a + t)); }
       else {
-        const front = Math.cos(a - b.dir), amp = b.type === MACRO ? 1 : b.type === NEUTRO ? .8 : .3;
-        q = R * (1 + amp * (.10 * Math.sin(3 * a + b.ph + t * .31) + .075 * Math.sin(5 * a - t * .43 + b.ph2) + .05 * Math.sin(8 * a + t * .37 + b.ph)) + lean * amp * (.30 * Math.pow(Math.max(0, front), 3) - .10 * Math.max(0, -front)));
+        const front = C1[k] * cd + S1[k] * sd, amp = b.type === MACRO ? 1 : b.type === NEUTRO ? .8 : .3;
+        q = R * (1 + amp * (.10 * (S3[k] * c3 + C3[k] * s3) + .075 * (S5[k] * c5 + C5[k] * s5) + .05 * (S8[k] * c8 + C8[k] * s8)) + lean * amp * (.30 * (front > 0 ? front * front * front : 0) - .10 * Math.max(0, -front)));
         if (cup) { const d = Math.abs(wrapA(a - to)); q += R * cup * (.5 * Math.exp(-(((d - .52) / .21) ** 2)) - .16 * Math.exp(-((d / .26) ** 2))); } // two arms close round a meal
       }
       r[k] = q;
-      const nr = T.r * b.size * b.k * T.nuc;
-      n[k] = b.type === NEUTRO ? nr * (.72 + .36 * Math.cos(3 * a + b.ph)) : b.type === MACRO ? nr * (1 - .28 * Math.cos(a - b.dir) + .08 * Math.cos(2 * a + b.ph)) : nr * (1 + .05 * Math.cos(2 * a + b.ph));
+      const c2 = C2[k] * cp1 - S2[k] * sp1;
+      n[k] = b.type === NEUTRO ? nr * (.72 + .36 * (C3[k] * cp1 - S3[k] * sp1)) : b.type === MACRO ? nr * (1 - .28 * (C1[k] * cd + S1[k] * sd) + .08 * c2) : nr * (1 + .05 * c2);
     }
     const s = age * age * (3 - 2 * age) * (.25 + .75 * bye), row = BASEW + b.row, off = b.type === MACRO || b.type === NEUTRO ? -.2 * R * lean : 0;
     setRays(row, r); setRays(row + MAXW, n);
@@ -297,7 +328,8 @@ export function createView(canvas) {
     const f = FAM[T.fam];
     put(row, x, y, s, 0, f, b.tone, 1, bye, 0, rad.per[row], b.tone, T.hw / .1);
     put(row + MAXW, x + Math.cos(b.dir) * off, y + Math.sin(b.dir) * off, s, 0, FAM[T.core], b.tone, 1, bye, 0, rad.per[row + MAXW], b.tone, .55);
-    b.off = off;
+    const o = row * 16 + 12, o2 = o + MAXW * 16; // what the filling hangs from: its size, and a place kept free for the nucleus
+    state[o] = state[o2] = Math.min(1, b.k * 1.15); state[o + 1] = cd * off; state[o + 2] = sd * off; state[o + 3] = nr * .8;
   }
   const rayAt = (r, a) => { const f = (((a / TAU) % 1) + 1) % 1 * RAYS, k = f | 0; return lerp(r[k], r[(k + 1) & 63], f - k); };
 
@@ -312,14 +344,17 @@ export function createView(canvas) {
 
   // ---- drawing ----
   const cam = { x: W / 2, y: H / 2, s: 30, jig: 1 };
+  let beatNo = 0; // frames drawn; what all draws of a frame share is set once for each program
   function common(prog, dpr, now) {
     gl.useProgram(prog.p);
     const u = prog.u;
+    if (u.uBodies) gl.uniform1f(u.uBodies, layered);
+    if (prog.at === beatNo) return u;
+    prog.at = beatNo;
     if (u.uC) gl.uniform2f(u.uC, cam.x, cam.y);
     if (u.uS) gl.uniform1f(u.uS, cam.s * dpr);
     if (u.uR) gl.uniform2f(u.uR, canvas.width, canvas.height);
     if (u.uT) gl.uniform1f(u.uT, now % 4000);
-    if (u.uBodies) gl.uniform1f(u.uBodies, layered);
     if (u.uPal) gl.uniform3fv(u.uPal, PALET);
     if (u.uHot) { gl.uniform4fv(u.uHot, tone.hot); gl.uniform3fv(u.uShade, tone.shade); gl.uniform3fv(u.uDim, tone.dim); }
     if (u.uFa) { G.bind(0, texA); gl.uniform1i(u.uFa, 0); }
@@ -332,16 +367,20 @@ export function createView(canvas) {
   }
 
   let layered = 0;
+  const wet = { x: 0, y: 0, s: 0, part: 0, dry: false }; // where the eye was in the last frame, the part of the tissue painted then, and whether its sheet is whole
   function draw(sim, { alpha, now, dpr, edge = 0, rest = 0, dt }) {
     if (!world || sim.world !== world) build(sim);
     const S = sim.state;
     if (S.t !== seenT) observe(sim, now);
-    
+    beatNo++;
+    // Tissue only trembles. Unless the eye is close or moves, it is painted on its sheet, a part a frame, in turn; else straight into the scene.
+    const parts = cam.s * dpr < 130 ? 3 : cam.s * dpr < 300 ? 2 : 1, straight = parts === 1 || cam.x !== wet.x || cam.y !== wet.y || cam.s !== wet.s, whole = straight || !wet.dry;
+    wet.x = cam.x; wet.y = cam.y; wet.s = cam.s; wet.part = whole ? 0 : (wet.part + 1) % parts; wet.dry = !straight;
     // tissue: it breathes, and gives way to whoever pushes through
     const settle = 1 - Math.exp(-dt * 3.2);
     for (let i = 0; i < nc; i++) {
       const c = A.cells[i]; let ax = Math.sin(now * .31 + c.hue * 40) * .035, ay = Math.cos(now * .27 + c.tone * 40) * .035;
-      for (const b of bodies.values()) if (b.px !== undefined && !b.gone) { const dx = c.x - b.px, dy = c.y - b.py, dd = dx * dx + dy * dy, R = c.mean + BODY[b.type].r * .95; if (dd < R * R && dd > 1e-4) { const d = Math.sqrt(dd), w = .42 * (1 - d / R) / d; ax += dx * w; ay += dy * w; } }
+      for (const b of crowd) if (b.px !== undefined && !b.gone) { const dx = c.x - b.px, dy = c.y - b.py, dd = dx * dx + dy * dy, R = c.mean + BODY[b.type].r * .95; if (dd < R * R && dd > 1e-4) { const d = Math.sqrt(dd), w = .42 * (1 - d / R) / d; ax += dx * w; ay += dy * w; } }
       const L = Math.hypot(ax, ay), m = L > .3 ? .3 / L : 1;
       nudge[i * 2] += (ax * m - nudge[i * 2]) * settle; nudge[i * 2 + 1] += (ay * m - nudge[i * 2 + 1]) * settle;
     }
@@ -358,11 +397,12 @@ export function createView(canvas) {
     }
     // white cells
     let used = 0;
-    bodyMols.n = 0; nucMols.n = 0; crit.n = 0; plast.n = 0; foam.n = 0;
+    arms.n = 0; crit.n = 0; foam.n = 0;
     const sprite = (set, x, y, size, rot, sp, fam, rnd, row) => { if (set.n >= set.max) return; const o = set.n++ * 8, d = set.data; d[o] = x; d[o + 1] = y; d[o + 2] = size; d[o + 3] = rot; d[o + 4] = sp; d[o + 5] = fam; d[o + 6] = rnd; d[o + 7] = row; };
-    const critter = (x, y, size, a, kind, fam, seed, fade, coat, asleep, sx, sy) => { if (crit.n >= crit.max) return; crit.data.set([x, y, size, a, kind, fam, seed, fade, coat, asleep, sx, sy], crit.n++ * 12); };
+    const critter = (x, y, size, a, kind, fam, seed, fade, coat, asleep, sx, sy) => { if (crit.n >= crit.max) return; const o = crit.n++ * 12, d = crit.data; d[o] = x; d[o + 1] = y; d[o + 2] = size; d[o + 3] = a; d[o + 4] = kind; d[o + 5] = fam; d[o + 6] = seed; d[o + 7] = fade; d[o + 8] = coat; d[o + 9] = asleep; d[o + 10] = sx; d[o + 11] = sy; };
     for (let r2 = 0; r2 < 2 * MAXW; r2++) state[(BASEW + r2) * 16 + 2] = 0;
-    for (const q of plastids) if (shown[q.i].s > .2) { // sap carries the green bodies slowly round each cell
+    if (!wet.part) plast.n = 0;
+    if (!wet.part) for (const q of plastids) if (shown[q.i].s > .2) { // sap carries the green bodies slowly round each cell
       const a = (((q.a + now * .0026 * q.v) % 1) + 1) % 1 * TAU, r = A.cells[q.i].r, R = rayAt(r, a) - .27, e = .12, R2 = rayAt(r, a + e) - .27;
       sprite(plast, Math.cos(a) * R, Math.sin(a) * R, q.z, Math.atan2(Math.sin(a + e) * R2 - Math.sin(a) * R, Math.cos(a + e) * R2 - Math.cos(a) * R), q.sp, FAM.mito, q.rnd, q.i);
     }
@@ -374,19 +414,14 @@ export function createView(canvas) {
       q.x += u * drift; q.y += v * drift; if (sp > .02) q.a += wrapA(Math.atan2(v, u) - q.a) * Math.min(1, dt * 3);
       sprite(foam, q.x, q.y, (q.seed < .93 ? q.z : .16) * (.45 + .75 * Math.min(1, sp * S.tide * 1.4)) * Math.min(1, q.life * 1.5, (q.full - q.life) * 2), q.a, q.seed < .93 ? SPRITE.stroke.at : SPRITE.star.at, FAM.honey, q.seed, -1);
     }
-    for (const b of bodies.values()) {
+    for (const b of crowd) {
       const [x, y] = glide(b, lerp(b.x0, b.x, alpha), lerp(b.y0, b.y, alpha), dt);
       pose(b, x, y, now, dt); used = Math.max(used, b.row + 1);
-      const tag = -100 - b.row, nx = Math.cos(b.dir) * b.off, ny = Math.sin(b.dir) * b.off, core = BODY[b.type].r * b.size * b.k * BODY[b.type].nuc * .8, zz = b.s * Math.min(1, b.k * 1.15);
-      const ringAt = (rays, f) => { const k = f | 0; return lerp(rays[k], rays[(k + 1) & 63], f - k); };
-      for (const [ca, sa, ra, f, z, rot, sp, fam, rnd] of b.dots) { const R = ringAt(b.rays, ra) * f * b.s, dx = ca * R, dy = sa * R; if ((dx - nx) ** 2 + (dy - ny) ** 2 > core * core) sprite(bodyMols, x + dx, y + dy, z * zz, rot, sp, fam, rnd, tag); }
-      for (const [ca, sa, ra, f, z, rot, sp, fam, rnd] of b.chrom) { const R = ringAt(b.nuc, ra) * f * b.s; sprite(nucMols, x + nx + ca * R, y + ny + sa * R, z * zz, rot, sp, fam, rnd, tag); }
-      if (b.type === BCELL && b.guard === undefined) for (let k = 0; k < 9; k++) { const a = b.ph + k * .698 + .1 * Math.sin(now * .4 + k), R = rayAt(b.rays, a) * b.s + .13; sprite(bodyMols, x + Math.cos(a) * R, y + Math.sin(a) * R, .19 * b.s, a + Math.PI / 2, SPRITE.why.at + k % 3, FAM.teal, h1(k + b.ph), tag); }
+      if (b.type === BCELL && b.guard === undefined) for (let k = 0; k < 9; k++) { const a = b.ph + k * .698 + .1 * Math.sin(now * .4 + k), R = rayAt(b.rays, a) * b.s + .13; sprite(arms, x + Math.cos(a) * R, y + Math.sin(a) * R, .19 * b.s, a + Math.PI / 2, SPRITE.why.at + k % 3, FAM.teal, h1(k + b.ph), -100 - b.row); }
     }
     // friends
     for (const s of mats) {
-      const f = [S.f0[s.i], S.f1[s.i], S.f2[s.i]], sum = f[0] + f[1] + f[2]; let q = s.r * Math.max(.74, sum), want = -1;
-      for (let k = 0; k < 3; k++) { if (q < f[k]) { want = k; break; } q -= f[k]; }
+      const a = S.f0[s.i], b = S.f1[s.i], c = S.f2[s.i], q = s.r * Math.max(.74, a + b + c), want = q < a ? 0 : q - a < b ? 1 : q - a - b < c ? 2 : -1;
       if (want !== s.kind) { s.g -= dt * 1.4; if (s.g <= 0) { s.kind = want; s.g = 0; } } else if (want >= 0) s.g = Math.min(1, s.g + dt * .8);
       if (s.kind >= 0 && s.g > 0) { const w = now * .5 + s.seed * 60; critter(s.x + Math.sin(w) * .05, s.y + Math.cos(w * 1.2) * .05, [.41, .34, .43][s.kind] * (.9 + .2 * s.seed), s.a + Math.sin(w * .7) * .12, 1 + s.kind, [FAM.sage, FAM.mustard, FAM.celery][s.kind], s.seed, s.g, 0, 0, .5, .5); }
     }
@@ -438,7 +473,7 @@ export function createView(canvas) {
     for (const g of S.lumps) for (let k = 0; k < g.held; k++) { const a = k * 2.4, R = .23 * Math.sqrt(k + .3) * 1.15; critter(g.x + Math.cos(a) * R, g.y + Math.sin(a) * R, .27, a * 3, 5, FAM.aubergine, h1(k + g.t), 1, 0, 0, g.sx, g.sy); }
 
     // meals: pulled in between two arms, then a bubble that shrinks as it is digested
-    for (const b of bodies.values()) {
+    for (const b of crowd) {
       const R = BODY[b.type].r * b.size * b.k, full = b.type === MACRO ? 9 : 5;
       if (b.meals.length && now - b.meals[0].at > full) b.meals.shift();
       for (const f of b.meals) {
@@ -454,44 +489,67 @@ export function createView(canvas) {
       }
     }
 
-    gl.bindTexture(gl.TEXTURE_2D, texR.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, BASEW, RAYS, 2 * MAXW, gl.RG, gl.FLOAT, rad, BASEW * RAYS * 2);
-    gl.bindTexture(gl.TEXTURE_2D, texS.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, ROWS, gl.RGBA, gl.FLOAT, state);
-    bodyMols.upload(); nucMols.upload(); crit.upload(); after.upload(); plast.upload(); foam.upload();
+    const guts = BASEW + MAXW;
+    gl.bindTexture(gl.TEXTURE_2D, texR.t); if (used) for (const row of [BASEW, guts]) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, row, RAYS, used, gl.RG, gl.FLOAT, rad, row * RAYS * 2);
+    gl.bindTexture(gl.TEXTURE_2D, texS.t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, BASEW + used, gl.RGBA, gl.FLOAT, state); if (used) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, guts, 4, used, gl.RGBA, gl.FLOAT, state, guts * 16);
+    crit.upload(); after.upload(); arms.upload(); foam.upload(); if (!wet.part) plast.upload();
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, target.f); gl.viewport(0, 0, target.w, target.h);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    gl.disable(gl.BLEND); gl.bindVertexArray(empty);
-    let u = common(P.ground, dpr, now);
-    G.bind(6, A.tex); gl.uniform1i(u.uWalls, 6); gl.uniform4f(u.uBox, A.X0, A.Y0, W + 8, H + 8);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    const mol = (set, f, jig = 1, rot = 0) => { u = common(P.mol, dpr, now); gl.uniform1f(u.uRot, rot); gl.uniform1f(u.uFlush, f); gl.uniform1f(u.uJig, jig * cam.jig); set.draw(4); };
-    const fill = (base, n, f) => { u = common(P.fill, dpr, now); gl.uniform1i(u.uBase, base); gl.uniform1f(u.uFlush, f); gl.bindVertexArray(empty); gl.drawArraysInstanced(gl.TRIANGLES, 0, 192, n); };
+    let u, top = -9, low = H + 9; // the band of the sheet that is being painted
+    const mol = (set, f, jig = 1, rot = 0, base = 0, prog = P.mol) => { u = common(prog, dpr, now); gl.uniform1i(u.uBase, base); if (u.uTissue) gl.uniform1i(u.uTissue, 7); gl.uniform1f(u.uRot, rot); gl.uniform1f(u.uFlush, f); gl.uniform1f(u.uJig, jig * cam.jig); set.band ? set.band(top, low) : set.draw(4); };
+    const fill = (base, n, f, prog = P.fill) => { u = common(prog, dpr, now); gl.uniform1i(u.uBase, base); if (u.uFlush) gl.uniform1f(u.uFlush, f); gl.bindVertexArray(empty); gl.drawArraysInstanced(gl.TRIANGLES, 0, 192, n); };
     const skin = (base, n, hw, f) => { u = common(P.ribbon, dpr, now); gl.uniform1i(u.uBase, base); gl.uniform1f(u.uHw, hw); gl.uniform1f(u.uFlush, f); gl.bindVertexArray(empty); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 130, n); };
-    const red = crit; const drawCrit = (from, n) => { u = common(P.crit, dpr, now); red.range(from, n); };
-    mol(setGround, 1); mol(foam, .3, .4); mol(setRope, 1, .3); mol(setRot, .8, .6, 1);
-    fill(0, nc, 1); mol(setCells, 1); if (!world.P.cells) mol(setOrg, 1, .6);
+    const drawCrit = (from, n) => { common(P.crit, dpr, now); crit.range(from, n); };
+
+    // ---- tissue ----
+    gl.bindFramebuffer(gl.FRAMEBUFFER, (straight ? target : tissue).f); gl.viewport(0, 0, tissue.w, tissue.h);
+    const h = tissue.h, y0 = whole ? 0 : Math.round(h * wet.part / parts), y1 = whole ? h : Math.round(h * (wet.part + 1) / parts);
+    gl.clear(whole ? gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT : gl.DEPTH_BUFFER_BIT);
+    if (!whole) { gl.enable(gl.SCISSOR_TEST); gl.scissor(0, h - y1, tissue.w, y1 - y0); }
+    top = cam.y + (y0 - h / 2) / (cam.s * dpr); low = cam.y + (y1 - h / 2) / (cam.s * dpr);
+    gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.ONE, gl.ZERO, gl.ZERO, gl.ZERO);
+    gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); fill(0, nc, 1); // cells first: nothing is painted beneath them
+    gl.disable(gl.BLEND); gl.depthFunc(gl.LESS); gl.depthMask(false);
+    u = common(P.ground, dpr, now); G.bind(6, A.tex); gl.uniform1i(u.uWalls, 6); gl.uniform4f(u.uBox, A.X0, A.Y0, W + 8, H + 8);
+    gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    mol(setGround, 1); if (straight) mol(foam, .3, .4); mol(setRope, 1, .3); mol(setRot, .8, .6, 1);
+    gl.disable(gl.DEPTH_TEST); gl.depthMask(true);
+    gl.blendFuncSeparate(gl.ONE, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE_MINUS_SRC_ALPHA); // from here on, alpha keeps what still shows of the depth
+    mol(setCells, 1); if (!world.P.cells) mol(setOrg, 1, .6);
     fill(nc, nc, .7); if (world.P.cells) { mol(plast, .8, .5); mol(setOrg, 1, .6); } mol(setNuclei, .7); skin(nc, nc, .055, .7); skin(0, nc, .1, 1);
     mol(setField, .3, 1.4);
     for (const s of strips) { u = common(P.lining, dpr, now); gl.uniform1f(u.uHw, 1); gl.uniform1f(u.uFlush, .8); gl.bindVertexArray(s.vao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, s.n); }
     mol(setLining, .8, .5);
     drawCaps(S, dpr, now);
+
+    // ---- what moves over it ----
+    if (!straight) {
+      gl.disable(gl.SCISSOR_TEST); gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.f); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.disable(gl.BLEND);
+      u = common(P.copy, dpr, now); G.bind(7, tissue.t); gl.uniform1i(u.uTissue, 7); gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      mol(foam, .3, .4, 0, 0, P.sap);
+    } else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    if (used) { // each white cell hides what lies behind it
+      layered = 1; gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.colorMask(false, false, false, false); fill(BASEW, used, 0, P.mask);
+      layered = 0; gl.colorMask(true, true, true, true); gl.depthMask(false);
+    }
     drawCrit(0, firstBug);
     drawCrit(firstBug, held - firstBug);
-    if (used) { // each white cell hides what lies behind it
-      layered = 1; gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true);
+    if (used) {
+      layered = 1; gl.depthMask(true);
       fill(BASEW, used, .25);
       gl.depthMask(false);
-      mol(bodyMols, .2); fill(BASEW + MAXW, used, .1); mol(nucMols, .1); skin(BASEW + MAXW, used, .1, .1); skin(BASEW, used, .1, .2);
+      mol(bodyMols, .2, 1, 0, BASEW); mol(arms, .2); fill(guts, used, .1); mol(nucMols, .1, 1, 0, guts); skin(guts, used, .1, .1); skin(BASEW, used, .1, .2);
       gl.depthMask(true); gl.disable(gl.DEPTH_TEST); layered = 0;
     }
     if (crit.n > held) drawCrit(held, crit.n - held);
     mol(after, 0);
 
-    gl.disable(gl.BLEND);
-    gl.bindTexture(gl.TEXTURE_2D, target.t.t); gl.generateMipmap(gl.TEXTURE_2D);
+    gl.disable(gl.BLEND); gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
+    G.bind(7, target.t); gl.generateMipmap(gl.TEXTURE_2D);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
-    u = common(P.post, dpr, now); G.bind(0, target.t); gl.uniform1i(u.uScene, 0);
+    u = common(P.post, dpr, now); gl.uniform1i(u.uScene, 7);
     gl.uniform1f(u.uD, dpr); gl.uniform1f(u.uEdge, edge); gl.uniform1f(u.uRest, rest);
     gl.bindVertexArray(empty); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
@@ -509,9 +567,10 @@ export function createView(canvas) {
     for (let i = 0; i < n; i++) { const [x, y, a] = at(i / (n - 1)); if (i) s += Math.hypot(x - px, y - py); px = x; py = y; const z = girth(i / (n - 1), L); for (let e = 0; e < 2; e++) d.set([x, y, -Math.sin(a) * z, Math.cos(a) * z, s, e * 2 - 1, 1, FAM.wall], (i * 2 + e) * 8); }
     gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, d, gl.STATIC_DRAW);
     for (let k = 0; k < 2; k++) { gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, 4, gl.FLOAT, false, 32, k * 16); }
-    caps.set(q.t, c = { at, len: s, vao, n: n * 2, girth: (t) => girth(t, L) });
+    caps.set(q.t, c = { at, len: s, vao, buf, n: n * 2, girth: (t) => girth(t, L) });
     return c;
   }
+  function sweepCaps(live) { for (const [t, c] of caps) if (!live.some((q) => q.t === t)) { gl.deleteVertexArray(c.vao); gl.deleteBuffer(c.buf); caps.delete(t); } }
   function drawCaps(S, dpr, now) {
     for (const q of S.caps) { const c = capAt(q), u = common(P.tube, dpr, now); gl.uniform1f(u.uHw, .62 * Math.min(1, .35 + q.flow)); gl.uniform1f(u.uFlush, .5); gl.bindVertexArray(c.vao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, c.n); }
   }

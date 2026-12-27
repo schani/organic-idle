@@ -8,7 +8,7 @@ export function makeWater(gl) {
   const sim = () => target(gl, NX, NZ, { format: gl.RG32F, linear: false });
   let a = sim(), b = sim();
   const push = target(gl, NX, NZ);                 // forces added this step
-  const grad = target(gl, NX, NZ, { mips: true }); // slope x, slope z, height, curvature
+  const grad = target(gl, NX, NZ, { mips: 5 }); // slope x, slope z, height, curvature
   const bedData = new Uint8Array(NX * NZ * 4);
   const bed = target(gl, NX, NZ, { format: gl.RGBA8, data: bedData, fbo: false });
 
@@ -45,17 +45,27 @@ void main() { v = q; a = i.w; vec2 p = (i.xy + q * i.z * 2.5 - vec2(${POOL.x.toF
 in vec2 v; in float a; out vec4 o;
 void main() { float r = dot(v, v) * 6.25; o = vec4(a * (1.0 - r * 0.5) * exp(-r * 0.5), 0.0, 0.0, 0.0); }`);
   const drops = mesh(gl, [[0, 2, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1])]], [[1, 4]], DROPS);
-  let owed = 0;
+  let owed = 0, banks = null;
 
   return {
     grad, bed, spec: { NX, NZ },
     // reeds: [{x, y, r, g}]; shore(x, z): metres from the bank
     setBed(reeds, shore) {
-      for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
-        const x = POOL.x + (i + 0.5) * dx, z = POOL.z + (j + 0.5) * dx, d = shore(x, z), o = (j * NX + i) * 4;
-        let g = d < 0.35 ? 0.1 : 0;
-        for (const r of reeds) { const q = ((x - r.x) ** 2 + (z - r.y) ** 2) / (r.r * r.r); if (q < 1) g += 0.22 * r.g * (1 - q); }
-        bedData[o] = d > 0 ? 255 : 0; bedData[o + 1] = Math.min(255, g * 255); bedData[o + 2] = Math.max(0, Math.min(255, 128 + d * 60)); bedData[o + 3] = 255;
+      if (shore !== banks) {
+        banks = shore;
+        for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) {
+          const d = shore(POOL.x + (i + 0.5) * dx, POOL.z + (j + 0.5) * dx), o = (j * NX + i) * 4;
+          bedData[o] = d > 0 ? 255 : 0; bedData[o + 2] = Math.max(0, Math.min(255, 128 + d * 60)); bedData[o + 3] = 255;
+        }
+      }
+      for (let j = 0; j < NZ; j++) {
+        const z = POOL.z + (j + 0.5) * dx, near = reeds.filter((r) => Math.abs(z - r.y) < r.r);
+        for (let i = 0; i < NX; i++) {
+          const x = POOL.x + (i + 0.5) * dx, o = (j * NX + i) * 4;
+          let g = bedData[o + 2] < 149 ? 0.1 : 0;                  // nearer the bank than 0.35 m
+          for (const r of near) { const q = ((x - r.x) ** 2 + (z - r.y) ** 2) / (r.r * r.r); if (q < 1) g += 0.22 * r.g * (1 - q); }
+          bedData[o + 1] = Math.min(255, g * 255);
+        }
       }
       gl.bindTexture(gl.TEXTURE_2D, bed.tex);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NZ, gl.RGBA, gl.UNSIGNED_BYTE, bedData);

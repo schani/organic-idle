@@ -5,6 +5,8 @@ import { warpMesh } from './wool.js';
 
 const DARK = [0.175, 0.098, 0.056], MID = [0.25, 0.15, 0.085], PALE = [0.40, 0.28, 0.17];
 export const mesh = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; return o; };
+/** Takes everything off a stand that is about to be set up again. */
+export const empty = (o) => { o.traverse((m) => { m.geometry?.dispose(); if (m.isInstancedMesh) m.dispose(); }); o.clear(); };
 export const uniforms = (d) => ({ d, open: false, level: 0.8, stir: { value: 0 }, bath: { value: new THREE.Color() }, wool: { value: new THREE.Color() } });
 
 /** Vats that hold their dye, with a stick that goes round, and where they show on the screen. */
@@ -25,7 +27,7 @@ export function vats(kit, potGeo, mats, trim) {
     return o;
   });
   return {
-    group, dyes,
+    group, dyes, alive: dyes.flatMap((o) => (o.vat ? [o.pool, o.stick] : [])),
     stir(d) { dyes[d].stir.value = 1; },
     stores: (onScreen) => dyes.filter((o) => o.vat && o.open).map((o) => { const [x, y] = onScreen(o.vat.localToWorld(v.set(0, 0.12, 0))), [e] = onScreen(o.vat.localToWorld(v.set(0, 0.12, 0)).add({ x: 0.18 * o.vat.scale.x, y: 0, z: 0 })); return [o.d, x, y, e - x]; }),
     hankAt(x, y) { const o = dyes.find((q) => q.hank.visible && Math.abs(x - q.hank.position.x) < 0.062 && y < q.hank.position.y + 0.03 && y > q.hank.position.y - 0.46); return o ? o.d : -1; },
@@ -38,7 +40,7 @@ export function vats(kit, potGeo, mats, trim) {
           const a = now * 0.25 + o.d * 2 + o.stir.value * Math.sin(now * 5) * 0.8;
           o.stick.position.set(Math.cos(a) * 0.075, 0.2, Math.sin(a) * 0.05); o.stick.rotation.set(0.42 * Math.sin(a), 0, -0.55 * Math.cos(a));
         }
-        o.hank.visible = o.open && !tall;
+        o.hank.visible = o.open && !tall; kit.wake(o.hank, o.pouring);
         const w = 0.44 + 0.40 * Math.min(1, D); o.hank.scale.set(w, 0.9 + 0.1 * Math.min(1, D), w);
       }
     },
@@ -56,7 +58,7 @@ export function homeRoom(kit) {
   group.add(wall, floor, loom, bench, dye.group);
 
   const room = {
-    group, dyes: dye.dyes, stir: dye.stir, stores: dye.stores, hankAt: dye.hankAt,
+    group, get alive() { return [...dye.alive, parts.batten, parts.slate, warp.mesh]; }, dyes: dye.dyes, stir: dye.stir, stores: dye.stores, hankAt: dye.hankAt,
     layout(a) {
       const t = L.tall, h = t ? Math.max(2.74 / a, 2.4) : Math.max(2.40, 4.05 / a);
       Object.assign(L, { h, beamR: t ? 0.115 : 0.072, tan: 0, floor: t ? -h * 0.30 - 0.3 : -0.40, bottom: t ? -h * 0.30 : -0.25, reach: HALF * 0.95 });
@@ -65,7 +67,7 @@ export function homeRoom(kit) {
       floor.position.set(0, L.floor, 2);
     },
     build() {
-      loom.clear(); bench.clear();
+      empty(loom); empty(bench);
       const R = L.beamR, top = L.bottom + L.h + 0.3, w2 = wood('x', MID, 2), w3 = wood('x', PALE, 3), post = 0.185, turn = (r, l, m, x, y, z, n = 28) => { const o = mesh(new THREE.CylinderGeometry(r, r, l, n).rotateZ(Math.PI / 2), m, x, y, z); loom.add(o); return o; };
       plaster.loom.value.set(-HALF - 0.15, HALF + 0.15, L.floor, top);
       for (const s of [-1, 1]) {
@@ -76,7 +78,7 @@ export function homeRoom(kit) {
         }
       }
       turn(R, 2 * HALF + 0.05, w2, 0, L.beam, -R + 0.016, 36);
-      const slate = mesh(new THREE.PlaneGeometry(2 * HALF, 1.8 * R, 1, 16), chalk.mat, 0, L.beam, -R + 0.016);
+      const slate = parts.slate = mesh(new THREE.PlaneGeometry(2 * HALF, 1.8 * R, 1, 16), chalk.mat, 0, L.beam, -R + 0.016);
       { const a = slate.geometry.attributes.position; for (let i = 0; i < a.count; i++) a.setZ(i, Math.sqrt(R * R - a.getY(i) ** 2) + 0.0012); slate.geometry.computeVertexNormals(); }
       slate.castShadow = false; loom.add(slate);
       for (const s of [-1, 1]) for (const [x, r] of [[0.012, 0.010], [0.034, 0.005], [0.052, 0.008]]) turn(R + r, 0.013, w3, s * (HALF - x), L.beam, -R + 0.016);

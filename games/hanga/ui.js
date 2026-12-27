@@ -14,6 +14,7 @@ const DRAGS = { sow: 1, graft: 1 }, TREES = { sow: 1, graft: 1, rope: 1, print: 
 const HINT = { sow: 'Drag from a tree to bare, bright ground.', graft: 'Drag from one tree to another.', rope: 'Tap a tree to rope it.', print: 'Tap a tree to draw it.', axe: 'Tap a tree to fell it.', lantern: 'Tap the ground to set a lantern.', burn: 'Tap dry ground to light it.', shrine: 'Tap the ground to raise a shrine.', crane: 'Tap to call a crane there.', wolf: 'Tap where the wolves should come down.', rain: 'Tap the sky.' };
 const FAIL = { sow: 'No seed took. It wants light, and distance from its own kind.', rope: 'That tree is roped, or too young.', print: 'Nothing to draw there.', axe: 'The rope spares it.', graft: 'No room between them, or no light.', burn: 'Too damp to burn.', crane: 'Three cranes already live here.', wolf: 'The hills have no more wolves to send.', rain: 'It is raining already.' };
 const n1 = (v) => (v < 10 ? v.toFixed(1) : Math.round(v));
+const put = (e, text) => { if (e.textContent !== `${text}`) e.textContent = text; };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const shape = { weeping: 'Weeping', 'many-stemmed': 'Many stems from one root', columnar: 'Columnar', spire: 'A spire', umbrella: 'Umbrella crown', 'round-crowned': 'Round crown' };
 
@@ -200,7 +201,7 @@ export function createUi(h, view, sound) {
     const s = h.sim.state, rec = rare ? Object.values(s.series).find((a) => a.n === n) : s.album.find((a) => a.n === n); if (!rec) return; const now = performance.now();
     const c = book.titled(rec); tell(rare ? `A sheet for the Series: ${c.en}.` : `A print is pulled: ${c.en}, ${nameOf(rec.form, rec.mod).en}.`, rare ? 5 : 3, rare ? 14 : 8);
     if ((!rare && now - shownAt < 9000) || book.isOpen() || bare) return; shownAt = now;
-    fresh.classList.remove('up'); fresh.replaceChildren(book.mount(rec, 336)); sound.clack(2);
+    fresh.classList.remove('up'); fresh.replaceChildren(book.mount(rec, 336, true)); sound.clack(2);
     requestAnimationFrame(() => fresh.classList.add('up')); clearTimeout(showFresh.t); showFresh.t = setTimeout(() => fresh.classList.remove('up'), rare ? 14000 : 7500); fresh.onclick = () => { fresh.classList.remove('up'); book.enlarge(rec); };
   }
   const SAYS = {
@@ -233,20 +234,20 @@ export function createUi(h, view, sound) {
     // left alone, the picture walks
     else if (now - wake > 25000 && !asked && !tool && !book.isOpen() && !ranks.isOpen() && !journey.isOpen() && h.speed) view.cam = wrap(view.cam + 0.32 * dt * Math.min(1, (now - wake - 25000) / 6000));
     if (asked) { if (now - lastCard > 500) { lastCard = now; fill(); } place(); }
-    sound.frame(s, !h.speed);
     if (now - lastHud < 160) return; lastHud = now;
+    sound.frame(s, !h.speed);
     const ph = (s.t % YEAR) / YEAR, hr = (s.t % DAY) / DAY, se = seasonOf(ph), ho = hourName(hr), key = se.ji + ho.ji, yr = Math.floor(s.t / YEAR) + 1;
     if (scene.textContent !== key) { scene.textContent = key; scene.style.setProperty('--hue', HUES[se.name]); }
     const t = `${cap1(se.name)}, ${ho.name}${s.falling === 1 ? ', rain' : s.falling === 2 ? ', snow' : ''}. Year ${yr}, ${ERAS[s.era].en}`; if (en.textContent !== t) { en.textContent = t; strip.textContent = LANDS[s.world].strip; }
     if (ho.name === 'dusk' && bellFor !== Math.floor(s.t / DAY)) { bellFor = Math.floor(s.t / DAY); if (h.speed === 1) sound.bell(); }
     buildSeals(); const acts = h.sim.actions(), next = acts.find((a) => a.id.startsWith('carve:'));
-    stone.children[1].textContent = Math.floor(s.ink); stone.firstChild.style.setProperty('--full', Math.min(1, s.ink / (next?.cost ?? 100)));
+    put(stone.children[1], Math.floor(s.ink)); stone.firstChild.style.setProperty('--full', Math.min(1, s.ink / (next?.cost ?? 100)));
     for (const a of acts) {
       const b = seals.get(a.id), blank = a.id.startsWith('carve:'); if (!b) continue;
-      b.classList.toggle('ready', blank && a.ready); b.classList.toggle('poor', !blank && !a.ready); const c = b.children[2]; if (c.textContent !== `${a.cost}`) c.textContent = a.cost;
+      b.classList.toggle('ready', blank && a.ready); b.classList.toggle('poor', !blank && !a.ready); put(b.children[2], a.cost);
       if (!blank) b.children[1].style.setProperty('--wet', Math.min(1, (s.wear[a.id] ?? 0) / 6));
     }
-    if (book.isOpen()) unseen = 0; news.textContent = unseen || '';
+    if (book.isOpen()) unseen = 0; put(news, unseen || '');
     if (now > until) { rank = 0; idle(s, acts, next); }
   }
   let tips = 0;

@@ -103,7 +103,7 @@ const fract = (x) => x - Math.floor(x);
 const poisson = (rng, m) => { let n = 0, l = Math.exp(-m), p = rng.next(); while (p > l && n < 50) { n++; p *= rng.next(); } return n; };
 
 const FLOATS = ['g', 'w', 'y', 'm'];
-const enc = (a) => { const b = new Uint8Array(a.buffer); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
+const enc = (a) => { const b = new Uint8Array(a.buffer); if (b.toBase64) return b.toBase64(); let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
 const dec = (str, T) => { const s = atob(str), b = new Uint8Array(s.length); for (let i = 0; i < b.length; i++) b[i] = s.charCodeAt(i); return new T(b.buffer); };
 
 const PACKED = [...FLOATS, 'fringe'];

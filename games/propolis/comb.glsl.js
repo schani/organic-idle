@@ -1,4 +1,6 @@
 // The comb: every pixel is traced into its hexagonal cell. Light comes from behind.
+// It is drawn without the bees' shadows, and beside it (oS) what they take: rgb the share of light a shadow robs,
+// a how many cells away toward the window whoever throws it stands; 0 for right above. LAY_FS puts the two together.
 export const NOISE_FS = `
 in vec2 uv;out vec4 o;
 float h(vec2 p,float w){p=mod(p,w);vec3 q=fract(vec3(p.xyx)*.1031+.07);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
@@ -7,11 +9,8 @@ float fbm(vec2 p,float w){float s=0.,a=.5;for(int i=0;i<5;i++){s+=a*n(p,w);p=p*2
 float cellular(vec2 p,float w){vec2 i=floor(p),f=fract(p);float d=1.;for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 g=vec2(x,y);vec2 q=g+vec2(h(i+g,w),h(i+g+31.7,w))-f;d=min(d,dot(q,q));}return sqrt(d);}
 void main(){vec2 p=uv;o=vec4(fbm(p*8.,8.),fbm(p*32.+3.,32.),cellular(p*48.,48.),h(floor(p*512.),512.));}`;
 
-export const COMB_FS = `
-in vec2 uv;out vec4 o;
-uniform vec2 uRes;uniform vec4 uCam;uniform vec2 uGrid;uniform vec2 uSpan;
-uniform sampler2D uD0,uD1,uD2,uShadow,uNoise;
-uniform vec3 uLight,uFront,uSeasonA,uSeasonB,uSeasonC;uniform vec3 uSkyT,uSkyH,uSunC,uBloom;uniform float uTime,uLens,uSnow,uBloomN,uLand;uniform vec2 uSun;
+const CELLS = `
+uniform vec2 uRes;uniform vec4 uCam;uniform vec2 uGrid;uniform sampler2D uD0,uD1,uD2;
 const float HY=.8660254,D=1.75;
 ivec2 cellOf(vec2 p,out vec2 c){
   vec2 s=vec2(1.,HY*2.);p.y-=.57735;p.x-=1.;
@@ -24,10 +23,17 @@ ivec2 cellOf(vec2 p,out vec2 c){
 vec4 D0(ivec2 c){return texelFetch(uD0,clamp(c,ivec2(0),ivec2(uGrid)-1),0);}
 vec4 D1(ivec2 c){return texelFetch(uD1,clamp(c,ivec2(0),ivec2(uGrid)-1),0);}
 vec4 D2(ivec2 c){return texelFetch(uD2,clamp(c,ivec2(0),ivec2(uGrid)-1),0);}
-float hx(vec2 q){q=abs(q);return max(q.x,dot(q,vec2(.5,HY)));}
+`;
+const LIGHT = `
+uniform vec2 uSpan,uSun;uniform sampler2D uNoise;uniform vec3 uFront,uSeasonA,uSeasonB,uSeasonC,uLight,uSkyT,uSkyH;uniform float uTime,uLand;
 float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
-vec3 toLin(vec3 c){return c*c;}
+// light behind the comb: strongest where the sun stands, dappled by the garden
+float beamAt(vec2 p){vec2 gp=(p/uSpan-uSun)*vec2(1.,.62);return .48+.80*exp(-dot(gp,gp)*4.2)+1.1*(texture(uNoise,p*.0085+vec2(uTime*.0006,0.)).x-.5)+.5*(texture(uNoise,p*.021+.4).x-.5);}
+`;
 
+/** What lies behind the comb, all of it out of focus. */
+export const FAR_FS = LIGHT + `
+in vec2 uv;out vec4 o;uniform vec2 uRes;uniform vec4 uCam;uniform vec3 uSunC,uBloom;uniform float uSnow,uBloomN;
 // the garden outside the back pane, far out of focus
 vec3 garden(vec2 p){
   vec2 g=p/uSpan;float hz=.40+.05*sin(g.x*4.+1.)+.03*sin(g.x*9.4);
@@ -60,6 +66,16 @@ vec3 valley(vec2 p){
     c=mix(c,mix(h,uSkyH,.16),m);}
   return c;
 }
+void main(){
+  vec2 p=uCam.xy+(uv-.5)*uRes*vec2(1.,-1.)/uCam.z,v=(p-uCam.xy)/uCam.w;float beam=beamAt(p);
+  o=vec4(uLand>.5?valley(p+v*6.)*(.62+.08*clamp(beam,0.,1.4)):garden(p+v*9.)*(.47+.10*clamp(beam,0.,1.4)),1.);
+}`;
+
+export const COMB_FS = LIGHT + CELLS + `
+in vec2 uv;layout(location=0) out vec4 o;layout(location=1) out vec4 oS;uniform sampler2D uFar;
+float hx(vec2 q){q=abs(q);return max(q.x,dot(q,vec2(.5,HY)));}
+vec3 toLin(vec3 c){return c*c;}
+
 // the overhang the comb hangs from
 float ledge(vec2 p){float x=p.x*.02;return .75+3.4*pow(abs(p.x/uSpan.x-.5)*2.,3.2)+2.2*(texture(uNoise,vec2(x*.8,.31)).x-.42)+.7*(texture(uNoise,vec2(x*3.,.6)).x-.5)-p.y;}
 vec3 rock(vec2 p,float in_){
@@ -70,18 +86,14 @@ vec3 rock(vec2 p,float in_){
 }
 // what shines through wax of a given thickness and age
 vec3 wax(float t,float old){return exp(-t*(vec3(.17,.74,2.35)+old*vec3(1.1,1.9,2.6)));}
-vec3 heat(float t){t=clamp(t,0.,1.);return mix(mix(vec3(.02,.03,.16),vec3(.42,.05,.36),smoothstep(0.,.45,t)),mix(vec3(.95,.32,.06),vec3(1.,.95,.62),smoothstep(.72,1.,t)),smoothstep(.4,.78,t));}
 
 void main(){
   vec2 sp=(uv-.5)*uRes*vec2(1.,-1.);
   vec2 p=uCam.xy+sp/uCam.z;vec2 v=(p-uCam.xy)/uCam.w; // sideways drift of the sight line per unit of depth
   float px=1./uCam.z;
-  // light behind the comb: strongest where the sun stands, dappled by the garden
-  vec2 gp=(p/uSpan-uSun)*vec2(1.,.62);vec4 dap=texture(uNoise,p*.0085+vec2(uTime*.0006,0.));
-  float beam=.48+.80*exp(-dot(gp,gp)*4.2)+1.1*(dap.x-.5)+.5*(texture(uNoise,p*.021+.4).x-.5);
+  float beam=beamAt(p);
   vec3 Lb=uLight*max(beam,.22)*mix(vec3(1.05,.86,.66),vec3(1.),clamp(beam,0.,1.));
   vec2 c;ivec2 id=cellOf(p,c);vec4 d0=D0(id);
-  vec3 bg=uLand>.5?valley(p+v*6.)*(.62+.08*clamp(beam,0.,1.4)):garden(p+v*9.)*(.47+.10*clamp(beam,0.,1.4));
   float w0=d0.g;vec2 pp=p;float z0=0.;
   // unfinished walls stand lower: walk the sight line down to them
   if(w0<.985){float z=(1.-w0)*D*.86;vec2 p2=p+v*z;vec2 c2;ivec2 i2=cellOf(p2,c2);vec4 e=D0(i2);if(e.g>.02){pp=p2;z0=(1.-e.g)*D*.86;id=i2;c=c2;d0=e;w0=e.g;}else{id=i2;c=c2;d0=e;w0=0.;pp=p2;}}
@@ -89,7 +101,7 @@ void main(){
   if(w0<.02){
     // open space: the outer faces of neighbouring walls still show at a slant
     vec2 pb=p+v*D;vec2 cb;ivec2 ib=cellOf(pb,cb);float nb=D0(ib).g;
-    vec3 col=bg;float sh=texture(uShadow,uv).r;
+    vec3 col=texture(uFar,uv).rgb;
     if(nb>.5&&D0(cellOf(p,cb)).g<.02){vec3 w=wax(1.5,D1(ib).a);col=w*Lb*.75;}
     // the wall next door is as thick on this side as on the other
     vec2 q0=p-c;float m=0.;vec3 rc=vec3(0);
@@ -99,7 +111,7 @@ void main(){
       if(mm>m){m=mm;vec2 dn=normalize(q0-n*.5-t*along+1e-5);float lam=max(0.,dot(normalize(vec3(dn*pow(d/rw,2.)*1.1,1.)),normalize(vec3(-.55,-.83,.95))));
         rc=wax(.95,D1(in_).a)*Lb*(1.05-.35*d/rw)+uFront*mix(vec3(1.,.84,.55),vec3(.55,.36,.20),D1(in_).a)*(.10+.36*lam);if(w<.985)rc=mix(rc,vec3(1.,.90,.68)*(Lb*.62+uFront*.35),.5*(1.-w));}}
     col=mix(col*(1.-.0*m),rc,m);
-    o=vec4(col*(1.-.72*sh),1.);
+    o=vec4(col,1.);oS=vec4(vec3(.72),0.);
   }else{
   vec4 d1=D1(id),d2=D2(id);
   int kind=int(d0.r*255.+.5);float amt=d0.b,prog=d0.a,old=d1.a,capT=d2.a;
@@ -117,13 +129,10 @@ void main(){
   bool honey=kind==4||kind==5,pollen=kind==6;
   float zc=depth;if(honey)zc=mix(depth,.10,pow(amt,.8));if(pollen)zc=mix(depth*.95,.42,amt);
   vec3 front=uFront;
-  vec3 col;vec3 L=Lb;
+  vec3 col,lost=vec3(0);vec3 L=Lb;
   // light inside this neighbourhood: cooler rim, bright heart
   float dep=min(tw,zc);vec2 hp=q+v2*dep;
   vec2 lit=normalize(vec2(-.55,-.83)); // window light, from upper left
-  float sh0=texture(uShadow,uv).r;
-  vec2 shOff=(lit*-(.35+dep*.35))*uCam.z/uRes*vec2(1.,-1.);
-  float sh=max(texture(uShadow,uv+shOff*-1.).r,sh0*.55);
   // floor: three rhombs, and the shadow of the cells on the far side
   float an=atan(q.y+v2.y*depth,q.x+v2.x*depth);vec2 fq=q+v2*depth;
   float sector=floor((an+1.5708)/2.0944);float facet=.86+.16*fract(sector*.61+.2);
@@ -171,7 +180,7 @@ void main(){
       vec2 wp=s-lit*.19+nn*.34+vec2(hash(vec2(id)+5.)-.5,seed-.5)*.09+v*.35+wob*.12;wp.x+=wp.y*.18;
       float win=smoothstep(.105,.060,abs(wp.x+.02))*smoothstep(.080,.040,abs(wp.y))*(1.-.6*smoothstep(.016,.004,abs(wp.x+.02)))*(.25+.75*smoothstep(.40,.62,texture(uNoise,p*.028+.2).x))*(.6+.4*seed);
       float cres=pow(max(0.,dot(gd,lit)),5.)*smoothstep(.10,.03,eh)*smoothstep(-.005,.02,eh);
-      spec=win*.42+cres*1.1;spec*=(1.-.8*sh)*(.55+.45*amt);
+      spec=win*.42+cres*1.1;spec*=.55+.45*amt;
     }
   }
   if(pollen&&!onWall){
@@ -179,8 +188,8 @@ void main(){
     float lay=.8+.35*g2.x;vec3 pc=toLin(mix(d1.rgb,d1.gbr,.10*g2.y));
     pc*=mix(vec3(1.),vec3(.72,.62,.9),step(.62,g2.y)*.35);
     float bump=smoothstep(.75,.1,g.z);float nd=.62+.5*bump+.6*dot(s,lit);
-    col=pc*(front*1.15*nd*lay*(1.-.6*sh)+L*.50*(1.-.4*smoothstep(.2,.45,hx(s))));
-    col*=.55+.45*smoothstep(.0,.10,a-hx(s));
+    float brink=.55+.45*smoothstep(.0,.10,a-hx(s));lost=pc*front*.69*nd*lay*brink;
+    col=pc*(front*1.15*nd*lay+L*.50*(1.-.4*smoothstep(.2,.45,hx(s))))*brink;
   }
   if(kind==1){ // an egg, stood on the floor of the cell
     float z=depth-.18;vec2 s=q+v2*z;float t=(seed-.5)*1.6;vec2 ax=vec2(cos(t),sin(t));float u=clamp(dot(s,ax),-.075,.075);float r=length(s-ax*u)-.034;
@@ -198,11 +207,10 @@ void main(){
     vec2 of2=transpose(M)*of/max(wd2,.001);float nzv=sqrt(max(0.,1.-dot(of2,of2)));
     vec3 base=vec3(.90,.875,.80);
     float dif=.52+.42*dot(of2,lit)+.30*nzv;float trans=.55+.45*(1.-nzv);
-    vec3 lc=base*(front*.95*dif*(1.-.65*sh)+L*vec3(1.,.80,.52)*.36*trans);
-    lc*=1.-.17*ring*g*(.4+.6*nzv);
-    lc+=front*.55*pow(max(0.,dot(normalize(vec3(of2,nzv+.001)),normalize(vec3(lit*.75,.66)))),34.)*(1.-sh);
+    float fold=1.-.17*ring*g*(.4+.6*nzv);vec3 shine=front*.55*pow(max(0.,dot(normalize(vec3(of2,nzv+.001)),normalize(vec3(lit*.75,.66)))),34.);
+    vec3 lc=base*(front*.95*dif+L*vec3(1.,.80,.52)*.36*trans)*fold+shine;
     vec3 jelly=mix(col,vec3(.93,.90,.80)*(front*.5+L*.42),.55*smoothstep(.40,.12,hx(s))*(1.-g*.4));
-    if(tw>z||g>.6){col=mix(jelly*(1.-.42*smoothstep(.10,.0,r-wd2)),lc,m);}
+    if(tw>z||g>.6){col=mix(jelly*(1.-.42*smoothstep(.10,.0,r-wd2)),lc,m);lost=(base*front*.6175*dif*fold+shine)*m;}
   }
   // cappings
   float dome=0.;
@@ -216,13 +224,13 @@ void main(){
     vec4 fA=texture(uNoise,p*.33+seed*.7),fB=texture(uNoise,p*.9+seed);
     vec2 ng=vec2(texture(uNoise,p*.33+seed*.7+vec2(.008,0.)).y-fA.y,texture(uNoise,p*.33+seed*.7+vec2(0.,.008)).y-fA.y)*2.2;
     float ed=smoothstep(.0,.13,.5-hxq);
-    vec3 cc2;
+    vec3 cc2,ccl;
     if(br){
       float hgt=big>.5?1.45:.95;vec2 n=q*2.05*hgt*(.6+.8*smoothstep(.1,.45,hxq))+ng*1.5;float nd=.60+.62*dot(n,lit);
       float pore=smoothstep(.34,.10,fB.z)*.5+.5*smoothstep(.62,.40,fA.x);
       vec3 cw=mix(vec3(.84,.54,.25),vec3(.55,.31,.13),clamp(old*.9+.35*fA.x-.1,0.,1.));
       cw*=1.-.24*pore;
-      cc2=cw*(front*nd*(1.-.72*sh)*1.02+L*vec3(1.,.62,.28)*(.20+.42*(1.-ed))*(1.-.5*old));
+      ccl=cw*front*nd*.7344;cc2=cw*(front*nd*1.02+L*vec3(1.,.62,.28)*(.20+.42*(1.-ed))*(1.-.5*old));
       cc2+=front*.05*pow(max(0.,nd-.5),2.);
     }else{
       vec3 hc=toLin(d1.rgb);vec2 dap2=vec2(texture(uNoise,p*.12+.1).x,texture(uNoise,p*.12+.6).x);
@@ -230,36 +238,44 @@ void main(){
       float wet=smoothstep(.50,.66,fA.x+.32*(seed-.5));
       vec3 cw=mix(vec3(1.,.77,.47),vec3(.84,.50,.19),.55*fA.x+.35*old);
       vec3 thr=pow(max(hc,vec3(.003)),vec3(.62))*L*mix(.26,.60,wet)*(1.-.35*fB.x);
-      cc2=cw*(front*nd*(1.-.74*sh)*mix(1.,.55,wet)+L*vec3(.30,.20,.085)*(1.-.5*wet)*(.7+.6*fA.y))+thr*.85;cc2*=mix(vec3(1.),vec3(.66,.50,.34),smoothstep(.40,.49,hxq+.05*(nf.x-.5)));
-      cc2*=1.-.05*smoothstep(.6,.25,fB.z);
+      ccl=cw*front*nd*.74*mix(1.,.55,wet);cc2=cw*(front*nd*mix(1.,.55,wet)+L*vec3(.30,.20,.085)*(1.-.5*wet)*(.7+.6*fA.y))+thr*.85;
+      vec3 rand=mix(vec3(1.),vec3(.66,.50,.34),smoothstep(.40,.49,hxq+.05*(nf.x-.5)))*(1.-.05*smoothstep(.6,.25,fB.z));cc2*=rand;ccl*=rand;
     }
-    col=mix(col*(1.-.3*cv),cc2,cv);spec*=1.-cv;dome=cv;
+    col=mix(col*(1.-.3*cv),cc2,cv);lost=mix(lost,ccl,cv);spec*=1.-cv;dome=cv;
   }
   // the rim: a bead of wax that glows from inside and takes the window light on its shoulder
   vec2 en=q/max(length(q),1e-4);
   {vec2 aq=abs(q);if(aq.x>dot(aq,vec2(.5,HY)))en=vec2(sign(q.x),0.);else en=vec2(.5*sign(q.x),HY*sign(q.y));}
   float bead=clamp(er/rimW,0.,1.);vec3 bn=normalize(vec3(-en*(bead*bead)*1.1,1.));
   float lam=max(0.,dot(bn,normalize(vec3(lit,.95))));
-  float rs=texture(uShadow,uv-lit*vec2(1.,-1.)*-.16*uCam.z/uRes).r;rs=max(rs,sh0*.7);
-  vec3 rc=wax(.80+.4*nf.x,old*.85)*L*(.86+.30*bead)+front*mix(vec3(1.,.86,.58),vec3(.55,.36,.20),old)*(.10+.36*lam)*(1.-.75*rs);
-  rc+=front*.35*pow(lam,22.)*(1.-rs);
-  if(w0<.985)rc=mix(rc,vec3(1.,.93,.74)*(L*.62+front*.35),.55*(1.-w0));
+  vec3 matt=front*mix(vec3(1.,.86,.58),vec3(.55,.36,.20),old)*(.10+.36*lam),shiny=front*.35*pow(lam,22.);
+  vec3 rc=wax(.80+.4*nf.x,old*.85)*L*(.86+.30*bead)+matt+shiny,rcl=matt*.75+shiny;
+  if(w0<.985){float raw=.55*(1.-w0);rc=mix(rc,vec3(1.,.93,.74)*(L*.62+front*.35),raw);rcl*=1.-raw;}
   float rk=rim*(1.-dome*.62);
-  col=mix(col,rc,rk);
+  col=mix(col,rc,rk);lost=mix(lost,rcl,rk);
   spec*=1.-rim;
-  // contact shade where bees stand
-  col*=1.-.42*sh0;
-  col+=spec*front*1.35;
-  if(kind!=0&&d2.b>0.&&d2.b<.4&&kind==3){} 
-  o=vec4(col,1.);
+  spec*=1.35;col+=spec*front;lost+=.8*spec*front;
+  o=vec4(col,1.);oS=vec4(lost/max(col,1e-3),rk>.5?.16:.35+dep*.35);
   }
-  if(uLand>.5){float in_=ledge(p);float m=smoothstep(-px,px,in_);o.rgb*=mix(1.,.45,smoothstep(-1.6,0.,in_));if(m>0.)o.rgb=mix(o.rgb,rock(p,max(in_,0.))*(1.-.6*texture(uShadow,uv).r),m);}
-  // the edge of comb throws a little shade on what is behind
-  if(uLens>.01){
-    vec2 cl;ivec2 il=cellOf(p,cl);vec2 fr=p-cl;
-    vec4 t=D2(il);float val=t.r;
-    vec4 t1=D2(il+ivec2(fr.x>0.?1:-1,0));val=mix(val,t1.r,min(.5,abs(fr.x)));
-    vec3 hv=heat(val);float lum=dot(o.rgb,vec3(.3,.55,.15));
-    o.rgb=mix(o.rgb,hv*(.35+.9*lum),uLens*.86);
+  if(uLand>.5){float in_=ledge(p);float m=smoothstep(-px,px,in_);o.rgb*=mix(1.,.45,smoothstep(-1.6,0.,in_));if(m>0.)o.rgb=mix(o.rgb,rock(p,max(in_,0.)),m);if(m>.5)oS=vec4(vec3(.6),0.);}
+}`;
+
+/** The layer above with the shadows bees throw on it now, and the glass that shows a tension. uWide: how far apart it looks, in pixels, when drawn small. */
+export const LAY_FS = CELLS + `
+in vec2 uv;out vec4 o;uniform sampler2D uComb,uRobs,uShadow;uniform float uLens,uLand;uniform vec2 uWide;
+vec3 heat(float t){t=clamp(t,0.,1.);return mix(mix(vec3(.02,.03,.16),vec3(.42,.05,.36),smoothstep(0.,.45,t)),mix(vec3(.95,.32,.06),vec3(1.,.95,.62),smoothstep(.72,1.,t)),smoothstep(.4,.78,t));}
+
+vec3 lay(vec4 c,vec4 r){
+  float s=texture(uShadow,uv).r;if(r.a<.1)return c.rgb*(1.-r.rgb*s);
+  float t=max(texture(uShadow,uv+normalize(vec2(-.55,.83))*r.a*uCam.z/uRes).r,s*(r.a<.25?.7:.55));return c.rgb*(1.-r.rgb*t)*(1.-.42*s);
+}
+void main(){
+  vec4 r;
+  if(uWide.x>0.){vec4 c=vec4(0);r=vec4(0);for(int i=0;i<4;i++){vec2 u=uv+uWide*(vec2(i&1,i>>1)*2.-1.);c+=texture(uComb,u)*.25;r+=texture(uRobs,u)*.25;}o=vec4(lay(c,r),1.);}
+  else{ivec2 i=ivec2(gl_FragCoord.xy);r=texelFetch(uRobs,i,0);o=vec4(lay(texelFetch(uComb,i,0),r),1.);}
+  if(uLens>.01&&(uLand<2.||r.r>.3)){
+    vec2 p=uCam.xy+(uv-.5)*uRes*vec2(1.,-1.)/uCam.z,cl;ivec2 il=cellOf(p,cl);vec2 fr=p-cl;float val=D2(il).r,lum=dot(o.rgb,vec3(.3,.55,.15));
+    if(uLand<2.)val=mix(val,D2(il+ivec2(fr.x>0.?1:-1,0)).r,min(.5,abs(fr.x)));
+    o.rgb=mix(o.rgb,heat(val)*(uLand<2.?.35+.9*lum:.30+1.5*lum),uLens*(uLand<2.?.86:.84));
   }
 }`;

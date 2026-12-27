@@ -16,7 +16,7 @@ const mix = (a, b, t) => a + (b - a) * t;
 const ease = (t) => t * t * (3 - 2 * t);
 
 export function createView(canvas, h) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.toneMapping = THREE.NoToneMapping; renderer.autoClear = false;
   const g = grid(), N = g.n;
   const camera = new THREE.PerspectiveCamera(26, 1, 0.05, 30);
@@ -33,18 +33,19 @@ export function createView(canvas, h) {
     uNoise: { value: dice },
     uSun: { value: new THREE.Vector3(0, 0, 1) }, uEye: { value: new THREE.Vector3() }, uTime: { value: 0 }, uNear: { value: 0 }, uFar: { value: 1 }, uHaze: { value: 0 }, uLitter: { value: new THREE.Vector4() },
     uCellA: { value: cellA }, uCellB: { value: cellB }, uCellC: { value: cellC }, uLin: { value: linT }, uSea: { value: 1 }, uBack: { value: null }, uPixel: { value: new THREE.Vector2(1, 1) },
-    uPulse: { value: Array.from({ length: PULSES }, () => new THREE.Vector4()) }, uPulseTint: { value: Array.from({ length: PULSES }, () => new THREE.Vector4()) },
+    uPulsing: { value: 0 }, uPulse: { value: Array.from({ length: PULSES }, () => new THREE.Vector4()) }, uPulseTint: { value: Array.from({ length: PULSES }, () => new THREE.Vector4()) },
     uShadow: { value: shadow.depthTexture }, uShadowM: { value: new THREE.Matrix4() }, uTexel: { value: 1 / SH },
   };
   const post = makePost(renderer);
 
   let world = null; // everything built from one sim
   function build(sim) {
-    if (world) { for (const s of [world.scene, world.shadowScene]) s.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); }); world.sky.dispose(); }
-    const defines = { WORLD: KIND[sim.state.world] ?? 0 }, scene = new THREE.Scene(), shadowScene = new THREE.Scene(), sky = makeSky(uniforms, defines); scene.add(sky.mesh);
+    if (world) { for (const s of [world.scene, world.shadowScene]) s.traverse((o) => { o.geometry?.dispose(); for (const m of [o.material ?? []].flat()) m.dispose(); }); world.sky.dispose(); }
+    const defines = { WORLD: KIND[sim.state.world] ?? 0 }, scene = new THREE.Scene(), shadowScene = new THREE.Scene(); scene.matrixWorldAutoUpdate = shadowScene.matrixWorldAutoUpdate = false; // the shaders place everything
+    const sky = makeSky(uniforms, defines); scene.add(sky.mesh);
     const ground = makeGround(sim), ctx = { ground, scene, shadowScene, uniforms, defines, sim: () => h.sim }, beasts = makeBeasts(ctx);
     world = { of: sim.world, scene, shadowScene, sky, ground, planet: makePlanet(ctx), flora: makeFlora(ctx), clouds: makeClouds(ctx), beasts, steeples: makeSteeples(ctx, beasts), heat: new Float32Array(9), uid: new Int32Array(SLOTS).fill(-1), shown: new Int16Array(N).fill(-2), turf: ground.turf };
-    sync(10);
+    sync(10); cellC.needsUpdate = true;
     let best = -1;
     for (let i = 0; i < 36; i++) {
       const lon = (i / 36) * 2 * Math.PI, x = Math.sin(lon), z = Math.cos(lon), y = 0.25; let v = 0;
@@ -76,7 +77,7 @@ export function createView(canvas, h) {
       b[o] += (W.T[c] - b[o]) * slow; b[o + 1] += (W.W[c] - b[o + 1]) * slow;
       b[o + 2] += ((W.fire[c] ? 1 : 0) - b[o + 2]) * k; b[o + 3] += (Math.max(0, W.rot[c]) - b[o + 3]) * k;
     }
-    cellA.needsUpdate = cellB.needsUpdate = cellC.needsUpdate = true;
+    cellA.needsUpdate = cellB.needsUpdate = true; if (W.raft) cellC.needsUpdate = true;
   }
   function stain(s, v, k) { // the colour of the commonest dark flower, on the ice
     v.w += (s.litter - v.w) * k; if (s.litter < 0.01) return;
@@ -96,7 +97,7 @@ export function createView(canvas, h) {
   let width = 1, height = 1, portrait = false;
   function resize() {
     width = canvas.clientWidth; height = canvas.clientHeight; portrait = height > width;
-    const dpr = Math.min(2, devicePixelRatio) * scale;
+    scale = h.quality; const dpr = Math.min(2, devicePixelRatio) * scale;
     renderer.setPixelRatio(1); renderer.setSize(Math.round(width * dpr), Math.round(height * dpr), false);
     post.size(Math.round(width * dpr), Math.round(height * dpr), dpr > 1.6); uniforms.uPixel.value.set(1 / Math.round(width * dpr), 1 / Math.round(height * dpr));
     camera.aspect = width / height; camera.updateProjectionMatrix();
@@ -140,45 +141,38 @@ export function createView(canvas, h) {
     sunCam.left = sunCam.bottom = -half; sunCam.right = sunCam.top = half; sunCam.updateProjectionMatrix();
     sunCam.position.copy(tmp).addScaledVector(sun, 3); sunCam.up.set(0, 1, 0); if (Math.abs(sun.y) > 0.95) sunCam.up.set(1, 0, 0); sunCam.lookAt(tmp); sunCam.updateMatrixWorld();
     uniforms.uShadowM.value.multiplyMatrices(sunCam.projectionMatrix, sunCam.matrixWorldInverse);
+    world.planet.shade(sunCam, sun);
     renderer.setRenderTarget(shadow); renderer.clear(); renderer.render(world.shadowScene, sunCam);
   }
 
-  // A slower machine gets fewer pixels rather than fewer frames.
-  let late = 0;
-  function pace(dt) {
-    if (!h.ready || h.catchup || document.hidden) return;
-    late = clamp(late + (h.stats.fps < 46 ? dt : -dt * 0.5), 0, 5);
-    if (late >= 5 && scale > 0.6) { late = 0; scale = Math.max(0.6, scale - 0.15); resize(); }
-  }
-
-  let time = 0, odd = 0;
+  let time = 0, sinceCells = 0, sinceShadow = 1;
   const vents = [];
   function frame(dt, alpha = 1) {
-    if (!world || world.of !== h.sim.world) { build(h.sim); resize(); }
-    time += dt * (h.speed > 0 ? 1 : 0); pace(dt);
+    if (!world || world.of !== h.sim.world) { build(h.sim); resize(); } else if (h.quality !== scale) resize();
+    time += dt * (h.speed > 0 ? 1 : 0);
     const w = world, s = h.sim.state;
     uniforms.uTime.value = time; post.u.uTime.value = time;
     uniforms.uSea.value += (w.ground.seaRadius() - uniforms.uSea.value) * Math.min(1, dt * 2);
     uniforms.uHaze.value += (s.haze * 2 - uniforms.uHaze.value) * Math.min(1, dt);
     stain(s, uniforms.uLitter.value, Math.min(1, dt));
-    sync(dt);
-    moveCamera(dt);
+    if ((sinceCells += dt) > 0.03) { sync(sinceCells); sinceCells = 0; }
+    moveCamera(dt); w.planet.see(camera, cellA.image.data);
     w.ground.seaR.value = uniforms.uSea.value;
     s.sites.forEach((v, i) => { // a vent under Driftmead only smokes while it speaks
       w.heat[i] += ((v.on > 0 ? 1 : 0) - w.heat[i]) * Math.min(1, dt * 1.2); const d = (w.dirs ??= s.sites.map(({ c }) => [g.pos[c * 3], g.pos[c * 3 + 1], g.pos[c * 3 + 2]]))[i];
       if (!w.ground.raft) w.planet.sites[i].set(d[0], d[1], d[2], w.heat[i]);
       vents[i] = { dir: d, hot: w.heat[i] < 0.03 ? 0 : w.heat[i], r: w.ground.raft ? 1.02 : 1.03 + w.ground.amp[i], idle: !w.ground.raft && w.ground.amp[i] > 0.02 };
     });
-    const rose = w.ground.updateCones(dt); if (rose.length) { w.planet.refresh(); for (const i of rose) w.flora.lift(w.ground.siteDir[i]); }
+    const rose = w.ground.updateCones(dt); if (rose.length) { w.planet.refresh(rose); for (const i of rose) w.flora.lift(i); }
     w.clouds.update(dt, uniforms.uNear.value, vents);
     w.beasts.update(dt * (h.speed > 0 ? 1 : 0), time, alpha, w.heat);
     w.steeples.update(dt * (h.speed > 0 ? 1 : 0), time, !!h.catchup);
-    w.flora.update(camera, uniforms.uSun.value, uniforms.uNear.value, cellA.image.data, w.turf, uniforms.uSea.value);
+    w.flora.update(dt, camera, uniforms.uSun.value, uniforms.uNear.value, cellA.image.data, w.turf, uniforms.uSea.value);
     tmp.copy(uniforms.uSun.value).transformDirection(camera.matrixWorldInverse); w.sky.u.uStar.value.copy(tmp);
     w.sky.u.uAspect.value.copy(post.u.uAspect.value); w.sky.u.uTurn.value = cam.lon; w.sky.u.uPitch.value = cam.lat * (1 - uniforms.uNear.value);
     w.sky.u.uWarm.value += (clamp((s.stat.temperature ?? 14) / 24, 0, 1) - w.sky.u.uWarm.value) * dt * 0.2;
-    w.sky.paint(renderer, width / height);
-    if (odd++ % 2 === 0) castShadows(); // the lamp hardly moves in one frame
+    const cast = (sinceShadow += dt) > 0.03; if (cast) { sinceShadow = 0; castShadows(); } // the lamp hardly moves in one frame
+    w.sky.paint(renderer, width / height, cast);
     renderer.setRenderTarget(post.main); renderer.clear(); renderer.render(w.scene, camera);
     post.run();
   }
@@ -239,6 +233,5 @@ export function createView(canvas, h) {
     // How light the sky is toward one side, on a world where that differs.
     skyLight(side) { const u = world?.sky.u.uStar.value; return h.sim.state.star && u ? 0.42 + (side * 0.7 * u.x + 0.35 * u.y) * 0.85 + u.z * 0.25 : 1; },
     parts: () => ({ world, renderer, post }),
-    setScale(s) { scale = s; resize(); },
   };
 }

@@ -62,7 +62,7 @@ h1, h2, h3, h4, p, figure { margin: 0; font-weight: 400; }
 button.tool:hover .lab { text-decoration: underline; text-decoration-thickness: .7px; text-underline-offset: 3px; }
 .tool.on { background: repeating-linear-gradient(115deg, color-mix(in srgb, var(--red) 20%, transparent) 0 2px, transparent 2px 4px); } .tool.on .lab { color: var(--red); }
 #ui .tool.next { grid-column: 1 / -1; grid-template-columns: 34px 1fr auto; height: 25px; } .tool.next .sym { grid-row: 1; opacity: .45; } .tool.next .lab { font-style: italic; opacity: .8; } .tool.next .lab, .tool.next .cost { align-self: center; }
-.tool.next .fill { position: absolute; left: 0; bottom: 0; height: 2px; background: var(--red); transition: width .3s; }
+.tool.next .fill { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: var(--red); transform: scaleX(0); transform-origin: 0 0; transition: transform .3s; }
 .tool.next::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; border-bottom: .7px dashed var(--ink); }
 .tool.next.ready .lab, .tool.next.ready .cost { opacity: 1; color: #a53a24; } .tool.next.ready .sym { opacity: 1; animation: nod 1.4s ease-in-out infinite; }
 @keyframes nod { 50% { transform: translateY(-2px); } }
@@ -71,7 +71,7 @@ button.tool:hover .lab { text-decoration: underline; text-decoration-thickness: 
 #ui .beam { flex: 1; text-align: center; font-size: 12px; font-style: italic; line-height: 13px; }
 .beam span { display: block; } .beam:hover span { text-decoration: underline; text-decoration-thickness: .7px; }
 .beam i { display: block; position: relative; height: 7px; background: linear-gradient(var(--ink), var(--ink)) 0 100% / 100% .8px no-repeat, repeating-linear-gradient(90deg, var(--ink) 0 .8px, transparent .8px 25%) 0 100% / 100% 4px no-repeat; border-right: .8px solid var(--ink); }
-.beam u { position: absolute; bottom: 0; margin-left: -4px; border: 4px solid transparent; border-bottom: 8px solid var(--red); border-top: 0; transition: left .5s; }
+.beam u { position: absolute; inset: 0; transition: transform .5s; } .beam u::before { content: ""; position: absolute; left: -4px; bottom: 0; border: 4px solid transparent; border-bottom: 8px solid var(--red); border-top: 0; }
 
 #ui .adjoin { position: fixed; top: 50%; z-index: 2; padding: 4px 9px; font: 11px/12px "Ox Gothic"; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; color: var(--red); background: var(--paper); }
 #ui .adjoin:hover { background: var(--red); color: var(--paper); }

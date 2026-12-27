@@ -30,8 +30,17 @@ export class Shape {
     for (let i = 0; i + 1 < profile.length; i++) { const [r0, y0] = profile[i], [r1, y1] = profile[i + 1], c = Array.isArray(col[0]) ? col[i % col.length] : col; for (let k = 0; k < m; k++) { const A = at(r0, y0, k), B = at(r0, y0, k + 1), C = at(r1, y1, k + 1), D = at(r1, y1, k), a = no(r1 - r0, y1 - y0, k), b = no(r1 - r0, y1 - y0, k + 1); this.tri(A, C, B, c, 0, a, b, b); this.tri(A, D, C, c, 0, a, a, b); } }
   }
   build() {
-    const g = new THREE.InstancedBufferGeometry(); const f = (a, k) => new THREE.BufferAttribute(new Float32Array(a), k);
-    g.setAttribute('position', f(this.p, 3)); g.setAttribute('normal', f(this.n, 3)); g.setAttribute('tint', f(this.c, 4)); g.setAttribute('tag', f(this.x, 2));
+    const g = new THREE.InstancedBufferGeometry(), n = this.p.length / 3, W = 12, all = new Float32Array(n * W), bits = new Uint32Array(all.buffer), index = [];
+    for (let i = 0; i < n; i++) { all.set(this.p.slice(i * 3, i * 3 + 3), i * W); all.set(this.n.slice(i * 3, i * 3 + 3), i * W + 3); all.set(this.c.slice(i * 4, i * 4 + 4), i * W + 6); all.set(this.x.slice(i * 2, i * 2 + 2), i * W + 10); }
+    for (let i = 0; i < all.length; i++) all[i] += 0; // no minus nought
+    // corners that agree in everything are one
+    const size = 2 * n + 1, slots = new Int32Array(size).fill(-1), same = (a, b) => { for (let k = 0; k < W; k++) if (all[a * W + k] !== all[b * W + k]) return false; return true; }; let m = 0;
+    for (let i = 0; i < n; i++) {
+      let q = 0; for (let k = 0; k < W; k++) { q = Math.imul(q ^ bits[i * W + k], 16777619); q ^= q >>> 13; } q = (q >>> 0) % size; while (slots[q] >= 0 && !same(slots[q], i)) q = (q + 1) % size;
+      if (slots[q] < 0) { slots[q] = m; all.copyWithin(m * W, i * W, i * W + W); m++; } index.push(slots[q]);
+    }
+    const both = new THREE.InterleavedBuffer(all.slice(0, m * W), W); [['position', 3, 0], ['normal', 3, 3], ['tint', 4, 6], ['tag', 2, 10]].forEach(([k, w, at]) => g.setAttribute(k, new THREE.InterleavedBufferAttribute(both, w, at)));
+    g.setIndex(index);
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6); return g;
   }
 }

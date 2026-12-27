@@ -3,7 +3,7 @@ import { W } from './river.js';
 import { MX, MY, fbm, noise } from './valley.js';
 
 // Course strip: x, y, nx, ny, side, arc, bend, width
-export const COURSE = [4, 4];
+export const COURSE = [4, 4], CHANNEL = [4, 4, 4, 4]; // a channel: the same twice, for the start and the end of a year
 const SUB = 3, REACH = 2.3;
 let work = new Float32Array(1 << 17);
 const px = new Float64Array(20000), py = new Float64Array(20000), sm = new Float64Array(20000);

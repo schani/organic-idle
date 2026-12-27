@@ -3,14 +3,14 @@ import * as sim from './sim.js';
 import { createView } from './view.js';
 import { createUI } from './ui.js';
 
-let view, ui, n = 0;
+let view, ui, since = 0;
 startHost({
   module: sim,
   frame(h, { dt, alpha }) {
-    if (ui && h.catchup && n++ % 4) return; // years go by faster when few of them are drawn
     const canvas = document.getElementById('world');
     view ??= createView(canvas, h);
-    view.frame(dt, alpha);
+    since += dt;
+    if (!ui?.reading() || since > 0.06) { view.frame(since, alpha); since = 0; } // behind the open herbarium the world is a slow blur
     ui ??= createUI(h, view, canvas);
     ui.frame(dt);
     window.__view = view;

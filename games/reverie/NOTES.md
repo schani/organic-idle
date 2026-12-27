@@ -36,3 +36,4 @@
 ## View
 - Strokes go once into a relief buffer and are lit per pixel; each cell has a plot, so one can be redrawn alone.
 - Old seams thin out; a running memory is drawn from where the firing went (`bent`), beside its seam.
+- Plots are drawn together where they lie close; the gap between two must be empty (`wipe`).

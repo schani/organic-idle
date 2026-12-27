@@ -32,4 +32,5 @@ Tap warp or needle: pluck (on a border, the neighbours marry). Tap cloth, beam, 
 - A piece is its event log (`cloth.js`), about 1 kB; `Cloth.load` weaves it again. Change a gene range or an event and old saves break.
 - Borders are planned 6 rows ahead so guard stripes can be mitred along their curve.
 - `view.js` is camera, light and time; `room-*.js` is the furniture of one loom; `wool.js` has a shader per fabric (pile, silk, knit).
+- `still.js` paints what stands still once and only relights it. A thing of a room that moves belongs in its `alive` list, or calls `kit.touch(o)` after it has changed; else it stays as it was for up to four seconds.
 - Fonts: SIL OFL, `fonts/OFL.txt`.

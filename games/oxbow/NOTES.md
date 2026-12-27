@@ -24,6 +24,11 @@ A river, its abandoned courses, and the towns, woods and fields that live on wha
 `sim` atlas, purse, travel · `sheet` one ground, its people, office and tools · `bends` home water · `threads`, `strands`, `forks`, `mouths` many-threaded water · `river` centreline · `route`, `field`, `valley`, `grounds` · `subjects`, `inspect`, `names`, `unlocks`, `bots`
 `print` shaders, `gl`, `geometry`, `glyphs`, `palettes`, `labels`, `view` · `ui`, `sound`
 
+## Drawing
+
+- Three plates: the still sheet (ground, old courses, wood), the wet one over it, the print. `stale` in `view.js` asks for the still one again, `all` for the whole wet one; otherwise only the water, boats and party are printed again, and only once they have moved half a pixel. What changes on the sheet must set one of the two.
+- The river is uploaded once a year, as it starts and as it ends; the shader goes between. Letters are placed two a frame.
+
 ## Tuning
 
 - `RATE`, `STIFF`, `LAG` in `river.js` shape the bends. More `RATE` without more smoothing kinks.

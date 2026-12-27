@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { COMMON, LIGHT, NOISE } from './glsl.js';
-import { grid, icosphere, noise3 } from '../globe.js';
+import { grid, noise3 } from '../globe.js';
 
 const PETALS = 9;
 
@@ -32,22 +32,31 @@ function tuftGeometry() {
   return { v: new Float32Array(v), idx };
 }
 
+const PLACE = /* glsl */ `
+#ifdef DEPTH
+uniform mat4 uShadowM;
+vec4 place(vec3 p){ return uShadowM * vec4(p, 1.); }
+#define SPAN vec2(2.)
+#else
+vec4 place(vec3 p){ return projectionMatrix * viewMatrix * vec4(p, 1.); }
+#define SPAN vec2(projectionMatrix[0][0], projectionMatrix[1][1])
+#endif
+// Rooted so far beside the picture that not even a tree leans into it.
+bool beside(vec3 root){ vec4 q = place(root); return any(greaterThan(abs(q.xy), q.w + .13 * SPAN)); }`;
+
 const FLOWER_VS = /* glsl */ `
 in vec4 aPart; in vec3 iDir; in vec2 iPlace; in vec4 iRand; in float aRank;
 out vec3 vPos, vN, vUp, vCol; out vec4 vMix; // along, open, thin, across
-${COMMON}
-#ifdef DEPTH
-uniform mat4 uShadowM;
-#endif
+${COMMON}${PLACE}
 uniform float uSea, uScale, uDense;
 const float TAU = 6.2831853;
 void main(){
+  vec3 up = iDir; float rim = rimAt(up); if (rim < .01 || beside(up * iPlace.y)) { gl_Position = vec4(2., 2., 2., 1.); return; }
   vec4 A = cellA(iPlace.x), B = cellB(iPlace.x);
   float cover = A.x, slot = A.y;
   vec4 f1 = linTex(slot, 4), f2 = linTex(slot, 5);
   float on = smoothstep(iRand.x, iRand.x + .12, cover) * step(uSea + .0012, iPlace.y) * (1. - smoothstep(.08, .22, A.z)) * (1. - smoothstep(uDense - .05, uDense, aRank));
-  vec3 up = iDir; float rim = rimAt(up);
-  if (on < .02 || rim < .01) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  if (on < .02 || (aPart.w < .5 && aPart.x >= f1.x)) { gl_Position = vec4(2., 2., 2., 1.); return; }
   vec3 e = normalize(cross(abs(up.y) > .97 ? vec3(1., 0., 0.) : vec3(0., 1., 0.), up)), n = cross(up, e);
   float ph = iRand.y * TAU;
   vec3 t1 = e * cos(ph) + n * sin(ph), t2 = cross(up, t1);
@@ -65,7 +74,6 @@ void main(){
   float count = f1.x;
   if (aPart.w < .5) {
     float k = aPart.x;
-    if (k >= count) { gl_Position = vec4(2., 2., 2., 1.); return; }
     float inner = f2.x > .5 ? step(count * .55, k) : 0., nOut = f2.x > .5 ? ceil(count * .55) : count;
     float ringN = mix(nOut, count - nOut, inner), a = TAU * (inner > .5 ? (k - nOut + .5) : k) / ringN + iRand.w * 1.2;
     float cup = mix(f1.z, 1.25, .75 * (1. - day)) + inner * .42 + (1. - on) * .8;
@@ -97,28 +105,21 @@ void main(){
   vCol = mix(vCol, vec3(.40, .33, .22) * (.7 + .6 * iRand.z), wither * .8);
   vCol = mix(vCol, vec3(.9, .94, 1.), smoothstep(.02, .09, A.z) * .6 * step(aPart.w, 1.5));
   vPos = p; vN = N; vUp = up; vMix = vec4(aPart.w < .5 ? along : -1., open, thin, aPart.y);
-#ifdef DEPTH
-  gl_Position = uShadowM * vec4(p, 1.);
-#else
-  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
-#endif
+  gl_Position = place(p);
 }`;
 
 const TUFT_VS = /* glsl */ `
 in vec4 aPart; in vec3 iDir; in vec2 iPlace; in vec4 iRand; in float aRank;
 out vec3 vPos, vN, vUp, vCol; out vec4 vMix;
-${COMMON}
-#ifdef DEPTH
-uniform mat4 uShadowM;
-#endif
+${COMMON}${PLACE}
 uniform float uSea, uScale, uDense;
 void main(){
+  vec3 up = iDir; float rim = rimAt(up); if (rim < .01 || beside(up * iPlace.y)) { gl_Position = vec4(2., 2., 2., 1.); return; }
   vec4 A = cellA(iPlace.x), B = cellB(iPlace.x);
   float wet = B.y, live = clamp(.25 + A.x * .6 + wet * .7, 0., 1.) * smoothstep(-16., 2., B.x);
   float on = step(iRand.x, live) * step(aRank, uDense) * step(uSea + .003, iPlace.y) * (1. - smoothstep(.1, .3, A.z)) * (1. - .8 * clamp(B.z, 0., 1.));
-  float rim = rimAt(iDir);
-  if (on < .02 || rim < .01) { gl_Position = vec4(2., 2., 2., 1.); return; }
-  vec3 up = iDir, e = normalize(cross(abs(up.y) > .97 ? vec3(1., 0., 0.) : vec3(0., 1., 0.), up)), n = cross(up, e);
+  if (on < .02) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  vec3 e = normalize(cross(abs(up.y) > .97 ? vec3(1., 0., 0.) : vec3(0., 1., 0.), up)), n = cross(up, e);
   float a = (aPart.x + iRand.y * 7.) * 2.399, h = uScale * low(up, rim) * (.7 + 1.1 * iRand.z) * mix(.7, 1.15, wet);
   vec3 r = e * cos(a) + n * sin(a), s = cross(up, r);
   float splay = .35 + .5 * fract(aPart.x * .618 + iRand.w);
@@ -128,11 +129,7 @@ void main(){
   vec3 c = mix(dry, lush, smoothstep(.04, .20, wet)); c = mix(cold, c, smoothstep(-6., 8., B.x));
   vCol = c * mix(mix(.95, .55, uNear), 1.45, aPart.z); vCol = mix(vCol, vec3(.85, .9, .97), smoothstep(.02, .1, A.z) * aPart.z * .8);
   vPos = p; vN = normalize(up + r * .35 + s * aPart.y * .3); vUp = up; vMix = vec4(-1., mix(mix(.75, .3, uNear), 1., aPart.z), .5, 0.);
-#ifdef DEPTH
-  gl_Position = uShadowM * vec4(p, 1.);
-#else
-  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
-#endif
+  gl_Position = place(p);
 }`;
 
 // A trunk and a crown of leaves laid on puffs (warm lands) or on a cone (cold ones).
@@ -154,17 +151,14 @@ function treeGeometry(leaves) {
 const TREE_VS = /* glsl */ `
 in vec4 aPart, aLeaf; in vec3 iDir; in vec2 iPlace; in vec4 iRand;
 out vec3 vPos, vN, vUp, vCol; out vec4 vMix;
-${COMMON}
-#ifdef DEPTH
-uniform mat4 uShadowM;
-#endif
+${COMMON}${PLACE}
 uniform float uSea, uScale;
 void main(){
+  vec3 up = iDir; float rim = rimAt(up); if (rim < .01 || beside(up * iPlace.y)) { gl_Position = vec4(2., 2., 2., 1.); return; }
   vec4 A = cellA(iPlace.x), B = cellB(iPlace.x);
   float on = smoothstep(iRand.x * .62 + .06, iRand.x * .62 + .26, A.w) * step(uSea + .004, iPlace.y);
-  float rim = rimAt(iDir);
-  if (on < .03 || rim < .01) { gl_Position = vec4(2., 2., 2., 1.); return; }
-  vec3 up = iDir, e = normalize(cross(abs(up.y) > .97 ? vec3(1., 0., 0.) : vec3(0., 1., 0.), up)), n = cross(up, e);
+  if (on < .03) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  vec3 e = normalize(cross(abs(up.y) > .97 ? vec3(1., 0., 0.) : vec3(0., 1., 0.), up)), n = cross(up, e);
   float ph = iRand.y * 6.283, H = uScale * low(up, rim) * mix(.86, 1., uNear) * (.62 + .75 * iRand.z) * (.25 + .75 * on); vec3 t1 = e * cos(ph) + n * sin(ph), t2 = cross(up, t1);
   float lat = abs(up.y), cone = step(.62, lat + (iRand.w - .5) * .25);
   vec3 sway = windAt(up) * .10, root = up * (iPlace.y - .002), p, N; float open = 1., thin = 0.;
@@ -188,11 +182,7 @@ void main(){
     open = mix(.45, 1.05, smoothstep(.4, 1.3, q.y)); thin = .45;
   }
   vPos = p; vN = N; vUp = up; vMix = vec4(-1., open, thin, 0.);
-#ifdef DEPTH
-  gl_Position = uShadowM * vec4(p, 1.);
-#else
-  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
-#endif
+  gl_Position = place(p);
 }`;
 
 const FS = /* glsl */ ` precision highp float; precision highp int;
@@ -214,8 +204,7 @@ const STRIDE = 10; // floats per plant: direction, cell, radius, four dice, rank
 
 export function makeFlora({ ground, scene, shadowScene, uniforms, defines, count = 124000 }) {
   // Regions are the unit of culling, and of the list of plants that are up.
-  const ico = icosphere(1), regions = [];
-  for (let f = 0; f < ico.faces.length; f += 3) { const v = [0, 1, 2].map((k) => ico.faces[f + k] * 3), d = [0, 1, 2].map((q) => v.reduce((s, i) => s + ico.pos[i + q], 0)), l = Math.hypot(...d); regions.push({ dir: new THREE.Vector3(d[0] / l, d[1] / l, d[2] / l), flower: [], tuft: [], tree: [] }); }
+  const regions = ground.pieces.map(({ dir }) => ({ dir: new THREE.Vector3(...dir), flower: [], tuft: [], tree: [] }));
   const regionOf = (x, y, z) => { let b = 0, bd = -2; for (let i = 0; i < regions.length; i++) { const d = regions[i].dir, e = d.x * x + d.y * y + d.z * z; if (e > bd) { bd = e; b = i; } } return regions[b]; };
 
   const g = grid(), raft = ground.raft, thin = noise3(41);
@@ -253,17 +242,20 @@ export function makeFlora({ ground, scene, shadowScene, uniforms, defines, count
     flower: [flowerGeometry([[0.4, 2], [0.74, 2], [0.94, 2], [1, 1]]), flowerGeometry([[0.16, 3], [0.36, 5], [0.56, 5], [0.75, 5], [0.88, 5], [0.955, 5], [0.99, 3], [1, 1]])],
     tuft: [tuftGeometry(), tuftGeometry()], tree: [treeGeometry(11), treeGeometry(50)],
   };
+  for (const kind in geo) geo[kind] = geo[kind].map(({ v, w, idx }) => ({ aPart: new THREE.BufferAttribute(v, 4), aLeaf: w && new THREE.BufferAttribute(w, 4), index: new THREE.BufferAttribute(Uint16Array.from(idx), 1) }));
   for (const r of regions) {
     r.sets = [];
     for (const kind of ['flower', 'tuft', 'tree']) {
       const items = r[kind]; if (!items.length) continue;
       const buf = new THREE.InstancedInterleavedBuffer(new Float32Array(items.length * STRIDE), STRIDE); buf.setUsage(THREE.DynamicDrawUsage);
       const meshes = geo[kind].map((form) => {
-        const b = new THREE.InstancedBufferGeometry(); b.setAttribute('aPart', new THREE.BufferAttribute(form.v, 4)); b.setIndex(form.idx); if (form.w) b.setAttribute('aLeaf', new THREE.BufferAttribute(form.w, 4));
+        const b = new THREE.InstancedBufferGeometry(); b.setAttribute('aPart', form.aPart); b.setIndex(form.index); if (form.aLeaf) b.setAttribute('aLeaf', form.aLeaf);
         [['iDir', 3, 0], ['iPlace', 2, 3], ['iRand', 4, 5], ['aRank', 1, 9]].forEach(([k, n, o]) => b.setAttribute(k, new THREE.InterleavedBufferAttribute(buf, n, o))); b.instanceCount = 0; return b;
       });
       const mesh = (geom, m, s) => { const o = new THREE.Mesh(geom, m); o.frustumCulled = false; o.matrixAutoUpdate = false; o.visible = false; s.add(o); return o; };
-      r.sets.push({ kind, items, buf, far: mesh(meshes[0], mats[kind][0], scene), near: mesh(meshes[1], mats[kind][0], scene), shade: mesh(meshes[0], mats[kind][1], shadowScene) });
+      const p = new Float32Array(items.length * STRIDE), at = raft && new Float32Array(items.length * 6); items.forEach((item, i) => { p.set(item.p, i * STRIDE); if (at) at.set(item.at, i * 6); });
+      r.sets.push({ kind, p, at, buf, up: new Int32Array(items.length).fill(-1), far: mesh(meshes[0], mats[kind][0], scene), near: mesh(meshes[1], mats[kind][0], scene), shade: mesh(meshes[0], mats[kind][1], shadowScene) });
+      r[kind] = null;
     }
   }
 
@@ -271,25 +263,28 @@ export function makeFlora({ ground, scene, shadowScene, uniforms, defines, count
   let A = null, C = null, sea = 1;
   function muster(r) {
     for (const s of r.sets) {
-      const out = s.buf.array, far = dense.value; let n = 0;
-      for (const { p, at } of s.items) {
-        const c = p[3] * 4;
-        if (s.kind === 'flower' ? A[c] + 0.12 < p[5] || p[9] > far : s.kind === 'tree' ? A[c + 3] < 0.05 + 0.6 * p[5] - 0.03 : p[9] > far || A[c + 2] > 0.32) continue;
-        let h = p[4];
-        if (at) { const m = C[at[0] * 4] * at[3] + C[at[1] * 4] * at[4] + C[at[2] * 4] * at[5]; if (m < 0.57) continue; h = ground.turfAt(m); }
+      const { kind, p, at, up } = s, out = s.buf.array, far = dense.value; let n = 0, from = -1, to = 0;
+      for (let i = 0, o = 0; o < p.length; i++, o += STRIDE) {
+        const c = p[o + 3] * 4;
+        if (kind === 'flower' ? A[c] + 0.12 < p[o + 5] || p[o + 9] > far : kind === 'tree' ? A[c + 3] < 0.05 + 0.6 * p[o + 5] - 0.03 : p[o + 9] > far || A[c + 2] > 0.32) continue;
+        let h = p[o + 4];
+        if (at) { const q = i * 6, m = C[at[q] * 4] * at[q + 3] + C[at[q + 1] * 4] * at[q + 4] + C[at[q + 2] * 4] * at[q + 5]; if (m < 0.57) continue; h = ground.turfAt(m); }
         if (h < sea + 0.001) continue;
-        out.set(p, n * STRIDE); out[n * STRIDE + 4] = h; n++;
+        const k = n * STRIDE; // only what differs from last time is sent
+        if (up[n] !== i || Math.abs(out[k + 4] - h) > 1e-4) { up[n] = i; for (let q = 0; q < STRIDE; q++) out[k + q] = p[o + q]; out[k + 4] = h; if (from < 0) from = n; to = n + 1; }
+        n++;
       }
-      s.buf.clearUpdateRanges(); s.buf.addUpdateRange(0, n * STRIDE); s.buf.needsUpdate = n > 0;
+      if (to) { s.buf.addUpdateRange(from * STRIDE, (to - from) * STRIDE); s.buf.needsUpdate = true; }
       s.n = s.far.geometry.instanceCount = s.near.geometry.instanceCount = n;
     }
   }
 
-  const frustum = new THREE.Frustum(), m4 = new THREE.Matrix4(), ball = new THREE.Sphere(new THREE.Vector3(), 0.42); let turn = 0, first = true;
+  const frustum = new THREE.Frustum(), m4 = new THREE.Matrix4(), ball = new THREE.Sphere(new THREE.Vector3(), 0.42); let turn = 0, due = 0, first = true;
+  const slopes = [], amp0 = Float32Array.from(ground.amp);
   return {
-    update(camera, sun, near, cells, turf, seaR) {
+    update(dt, camera, sun, near, cells, turf, seaR) {
       A = cells; C = turf; sea = seaR;
-      const want = FAR + (1 - FAR) * Math.min(1, Math.max(0, (near - 0.12) / 0.5)); dense.value = want;
+      const want = FAR + (1 - FAR) * Math.min(1, Math.max(0, (near - 0.12) / 0.5)); const coming = Math.abs(want - dense.value) > 1e-4; dense.value = want;
       frustum.setFromProjectionMatrix(m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       const dist = camera.position.length(), cd = camera.position.clone().normalize(), horizon = Math.acos(Math.min(1, 1 / dist)) + 0.42 + 0.3;
       const live = [];
@@ -301,15 +296,18 @@ export function makeFlora({ ground, scene, shadowScene, uniforms, defines, count
         for (const s of r.sets) { const up = r.seen && s.n > 0, close = s.kind === 'tree' ? near > 0.2 && d < 2.4 : near > 0.4 && d < 1.5; s.near.visible = up && close; s.far.visible = up && !close; s.shade.visible = up && r.dir.dot(sun) > -0.45; }
       }
       first = false;
-      for (let k = 0; k < 4 && live.length; k++) muster(live[turn++ % live.length]);
+      due = coming ? 4 : Math.min(4, due + live.length * dt * 5); // each five times a second, or as fast as may be while plants come in
+      for (; due >= 1 && live.length; due--) muster(live[turn++ % live.length]);
     },
     // A cone rose or wore down: lift what grows on it.
-    lift([x, y, z]) {
-      for (const r of regions) {
-        if (r.dir.x * x + r.dir.y * y + r.dir.z * z < 0.75) continue;
-        for (const s of r.sets) for (const { p } of s.items) if (p[0] * x + p[1] * y + p[2] * z > 0.97) p[4] = ground.heightAt(p[0], p[1], p[2], ground.nearest(p[0], p[1], p[2], p[3]));
-        muster(r);
-      }
+    lift(site) {
+      const [x, y, z] = ground.siteDir[site];
+      slopes[site] ??= regions.filter((r) => r.dir.x * x + r.dir.y * y + r.dir.z * z > 0.75).map((r) => ({ r, stands: r.sets.flatMap(({ p }) => {
+        const out = [];
+        for (let o = 0; o < p.length; o += STRIDE) if (p[o] * x + p[o + 1] * y + p[o + 2] * z > 0.97) { const shape = ground.coneShape(site, p[o], p[o + 1], p[o + 2]); if (shape > 0) out.push({ p, o, shape, foot: p[o + 4] - amp0[site] * shape }); }
+        return out;
+      }) })).filter((q) => q.stands.length);
+      for (const { r, stands } of slopes[site]) { for (const s of stands) s.p[s.o + 4] = s.foot + ground.amp[site] * s.shape; if (r.seen) muster(r); }
     },
   };
 }

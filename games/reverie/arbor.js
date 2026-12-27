@@ -230,7 +230,7 @@ export function wire(c, cells, sim) {
     key.push(e.i);
     if (ends.length > REACH[c.tier] + 5) break;
   }
-  return { key: key.sort((a, b) => a - b), strands: ends.length ? axon(c.i, c.kind, c.tier, c.x, c.y, c.lean, ends, c.somaR, makeRng(c.i * 31 + 5)) : [] };
+  return { key: key.sort((a, b) => a - b), strands: () => (ends.length ? axon(c.i, c.kind, c.tier, c.x, c.y, c.lean, ends, c.somaR, makeRng(c.i * 31 + 5)) : []) };
 }
 
 // trees that belong to no cell: far ink behind everything

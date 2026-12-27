@@ -17,6 +17,7 @@ export function createTrees(brush) {
   const { stamp, beast, mist, limb, sx, sy, sr, quadXY } = brush;
   const X = new Float32Array(200), Y = new Float32Array(200), A = new Float32Array(200), main = new Int16Array(200), order = [];
   const stem = [];              // node indices from root to leader
+  let lead = 0, upper = [];     // the leader, and the upper half of the stem
 
   function spine(p) {
     for (let i = 0; i < p.n; i++) main[i] = -1;
@@ -60,10 +61,9 @@ export function createTrees(brush) {
       if (warm) { const w = sc.lampAt(x, y, r); if (w > 0.02) { c0 = rgba(sc.dye(ld, r, w)); c1 = rgba(sc.dye(mix(ld, ll, 0.5 + 0.5 * t), r, w), 0.6); } }
       stamp(0, cell, x, y, hx, hy, rot, c0, c1, cap, raw(0, line * (back ? 0.55 : 1), 0, 0));
     };
-    order.length = 0;
     const deep = kind === 'willow' || far ? 2 : 3;
-    if (!p.dead) for (let i = 0; i < n; i++) if (p.up[i] <= deep && (LEAFY[p.up[i]] || (p.ord[i] > 0 && p.py[i] > p.top * 0.45) || p.top < 10)) order.push(i);
-    order.sort((a, b) => Y[b] - Y[a]);
+    // as it will be, a tree has the order and the leader of a moment before, so that every tuft meets itself
+    if (!sc.ahead) { order.length = 0; if (!p.dead) for (let i = 0; i < n; i++) if (p.up[i] <= deep && (LEAFY[p.up[i]] || (p.ord[i] > 0 && p.py[i] > p.top * 0.45) || p.top < 10)) order.push(i); order.sort((a, b) => Y[b] - Y[a]); }
     const crown = (back) => {
       for (const i of order) {
         const hh = hash(id * 131 + i * 17), inner = !LEAFY[p.up[i]]; if ((inner || hh < 0.42) !== back) continue;
@@ -92,11 +92,9 @@ export function createTrees(brush) {
       }
     };
     // the tiers follow the leader as it is drawn, which lags behind the wood while it grows in
-    let lead = 0;
     if (cone && !p.dead) {
-      for (let i = 1; i < n; i++) if (Y[i] < Y[lead]) lead = i;
-      stem.length = 0; for (let j = lead; j >= 0; j = p.par[j]) stem.unshift(j);
-      if (!far && !fall) { let m = 0; for (const j of stem) if (y0 - Y[j] > (y0 - Y[lead]) * 0.5) { sx[m] = X[j]; sy[m] = Y[j]; sr[m++] = Math.max(0.6 * L.dpr, S * (0.09 + 0.16 * (Y[j] - Y[lead]) / (y0 - Y[lead]))); } if (m > 1) limb(m, 2, bark0, bark1, cap, barkM, S); }
+      if (!sc.ahead) { lead = 0; for (let i = 1; i < n; i++) if (Y[i] < Y[lead]) lead = i; stem.length = 0; for (let j = lead; j >= 0; j = p.par[j]) stem.unshift(j); upper = stem.filter((j) => y0 - Y[j] > (y0 - Y[lead]) * 0.5); }
+      if (!far && !fall) { let m = 0; for (const j of upper) { sx[m] = X[j]; sy[m] = Y[j]; sr[m++] = Math.max(0.6 * L.dpr, S * (0.09 + 0.16 * (Y[j] - Y[lead]) / (y0 - Y[lead]))); } if (m > 1) limb(m, 2, bark0, bark1, cap, barkM, S); }
     }
     skirt(true); crown(true);
     const cut = p.dead ? top * (1 - 0.4 * smooth(20, 100, since) * hash(id * 3)) : 1e9;
@@ -112,12 +110,12 @@ export function createTrees(brush) {
     if (p.rope) beast('rope', 0, x0 + (X[0] - x0) * 1.2, y0 - S * 1.05, Math.max(S * 1.7, p.rad[0] * S * 2.7 * stout), 0, rgba(sc.dye([150, 116, 62], r, lamp)), rgba(sc.dye([232, 208, 146], r, lamp)), rgba(sc.dye([252, 250, 244], r, lamp, 0.6), 1));
     if (p.dead && since > 40 && !far) for (let k = 0; k < 3; k++) { const j = main[0] < 0 ? 0 : main[0], y = y0 - S * p.top * (0.12 + 0.12 * k); if (y > topY) stamp(0, STAMPS.shroom[k % 2], (X[0] + X[j]) / 2 + (k & 1 ? 1 : -1) * p.rad[0] * S * 1.1, y, S * 0.42, S * 0.36, 0, rgba(sc.dye([150, 120, 86], r)), rgba(sc.dye([216, 190, 146], r)), 0, raw(0, line, 0, 0)); }
     crown(false); skirt(false);
-    T.sx = x0; T.sy = y0; T.topY = topY;
+    T.topY = topY; if (keep && !far && !sc.ahead) keep.rise = y0 - topY;
   }
 
   // A thrown trunk lies along the ground, breaks, takes moss and seedlings, and goes under.
   function log(sc, T, L) {
-    const p = T.p, r = T.row, S = L.U * L.rows[r].s, age = sc.t - p.fellAt, u = age / LIFE(p), d = p.fall, id = p.id, line = L.rows[r].line, fade = 1 - smooth(0.86, 1, u); if (fade <= 0) return;
+    const p = T.p, r = T.row, S = L.U * L.rows[r].s, age = sc.t - p.fellAt, u = age / LIFE(p), d = p.fall, id = p.id, line = L.rows[r].line, fade = 1 - smooth(0.86, 1, u); if (T.keep) T.keep.rise = undefined; if (fade <= 0) return;
     spine(p);
     const gone = Math.max(0.1 + 0.0012 * age, p.rad[0] * 0.5), pts = []; let w0 = 0;
     for (let j = 0, k = 0; j >= 0 && k < 60; j = main[j], k++) { const rad = p.rad[j]; if ((rad < gone || p.py[j] > p.top * 0.62) && k > 1) break; w0 = Math.max(w0, rad); pts.push([p.py[j], p.px[j], rad]); }

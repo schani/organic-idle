@@ -4,20 +4,21 @@ import { makeRng } from '../../shared/rng.js';
 const PART = { abdomen: 1, thorax: 2, head: 3, eye: 4, leg: 5, antenna: 6, wing: 7, hair: 8, pollen: 9, mite: 10 };
 
 class Mesh {
-  constructor() { this.v = []; this.i = []; }
+  constructor(coarse = 1) { this.v = []; this.i = []; this.coarse = coarse; this.round = coarse > 2 ? coarse : 1; } // round: the same for parts whose outline shows
   add(p, n, part, u, w, bone = 0) { this.v.push(p[0], p[1], p[2], n[0], n[1], n[2], part, u, w, bone); return this.v.length / 10 - 1; }
-  grid(nu, nv, f) {
+  grid(nu, nv, f, round = this.coarse) {
+    nu = Math.max(4, Math.round(nu / this.coarse)); nv = Math.max(4, Math.round(nv / round));
     const base = this.v.length / 10;
     for (let a = 0; a <= nu; a++) for (let b = 0; b <= nv; b++) f(a / nu, b / nv);
     for (let a = 0; a < nu; a++) for (let b = 0; b < nv; b++) { const k = base + a * (nv + 1) + b; this.i.push(k, k + 1, k + nv + 1, k + 1, k + nv + 2, k + nv + 1); }
   }
-  ellipsoid(c, r, nu, nv, part, bone = 0, warp = (p) => p) {
+  ellipsoid(c, r, nu, nv, part, bone = 0, warp = (p) => p, round) {
     this.grid(nu, nv, (a, b) => {
       const t = Math.PI * a, f = 2 * Math.PI * b, n = [Math.cos(t), Math.sin(t) * Math.cos(f), Math.sin(t) * Math.sin(f)];
       const p = warp([n[0] * r[0], n[1] * r[1], n[2] * r[2]]);
       const m = [n[0] / r[0], n[1] / r[1], n[2] / r[2]], l = Math.hypot(...m);
       this.add([c[0] + p[0], c[1] + p[1], c[2] + p[2]], m.map((x) => x / l), part, a, b, bone);
-    });
+    }, round);
   }
   arrays() { return [new Float32Array(this.v), new Uint16Array(this.i)]; }
 }
@@ -29,8 +30,9 @@ export function profile(s) {
 }
 const SEG = [0.0, 0.17, 0.33, 0.49, 0.65, 0.81, 1];
 
-export function buildBee() {
-  const body = new Mesh(), rng = makeRng(5), hair = [];
+/** coarse: how many times fewer facets, for bees drawn small. */
+export function buildBee(coarse = 1) {
+  const body = new Mesh(coarse), rng = makeRng(5), hair = [];
   const X0 = -0.035, LEN = 0.475;
   // abdomen: six overlapping plates
   body.grid(34, 16, (s, b) => {
@@ -40,10 +42,10 @@ export function buildBee() {
     const r = profile(s) * (0.965 + 0.05 * u), e = 0.004, dr = (profile(Math.min(1, s + e)) - profile(Math.max(0, s - e))) / (2 * e * LEN) - 0.22;
     const n = [dr, Math.cos(f), Math.sin(f)], l = Math.hypot(...n);
     body.add([X0 - s * LEN, r * Math.cos(f), r * 0.9 * Math.sin(f) - 0.05 * s * s - 0.005], [n[0] / l, n[1] / l, n[2] / l], PART.abdomen, s, b, 20);
-  });
+  }, body.round);
   body.ellipsoid([0.085, 0, 0.018], [0.128, 0.122, 0.112], 10, 14, PART.thorax);
-  body.ellipsoid([0.265, 0, -0.022], [0.062, 0.096, 0.078], 9, 12, PART.head, 0, ([x, y, z]) => [x * (1 - 0.35 * Math.abs(y) / 0.096) - 0.16 * Math.abs(y), y, z]);
-  for (const s of [1, -1]) body.ellipsoid([0.258, s * 0.076, -0.018], [0.047, 0.027, 0.06], 7, 8, PART.eye);
+  body.ellipsoid([0.265, 0, -0.022], [0.062, 0.096, 0.078], 9, 12, PART.head, 0, ([x, y, z]) => [x * (1 - 0.35 * Math.abs(y) / 0.096) - 0.16 * Math.abs(y), y, z], body.round);
+  for (const s of [1, -1]) body.ellipsoid([0.258, s * 0.076, -0.018], [0.047, 0.027, 0.06], 7, 8, PART.eye, 0, undefined, body.round);
   // legs: the shader poses them. Here only distance along, and angle round, the limb.
   for (let leg = 0; leg < 6; leg++) body.grid(12, 5, (a, b) => {
     const f = 2 * Math.PI * b, j = a * 3, hind = leg >= 4;
@@ -148,7 +150,7 @@ vec4 project(vec3 w){float q=1.-w.z/uCam.w;vec2 n=(w.xy-uCam.xy)*uCam.z/(uRes*.5
 `;
 
 export const BODY_VS = COMMON + `
-out vec3 vN;out vec3 vB;out vec4 vK;out vec4 vC;out vec4 vD;out vec3 vW;flat out float vType;
+out vec3 vN;out vec3 vB;out float vAlong;flat out float vPart;flat out vec4 vC;flat out vec4 vD;out vec3 vW;flat out float vType;
 void main(){
   float part=aK.x;int bone=int(aK.w+.5);vec3 p,n;bool hide=false;
   if(bone>=1&&bone<=6){vec3 a,b,c,d;legPose(bone-1,a,b,c,d);tube(a,b,c,d,p,n);}
@@ -161,38 +163,48 @@ void main(){
   else if(bone==13){p=aP;n=aN;hide=fract(iD.w)<.25||iB.z>3.;}
   else{p=bodyShape(aP,part);n=aN;if(part==1.)p.yz*=1.+.018*sin(uTime*(3.+3.*iB.w)+iD.x*50.);}
   if(iB.z==5.&&part==6.)hide=true;
-  vB=p;vK=aK;vC=iC;vD=iD;vType=iB.z;
+  vB=p;vAlong=aK.y;vPart=part;vC=iC;vD=iD;vType=iB.z;
   vec3 w=place(p);vN=turn(n);vW=w;
   if(uFlat>.5)w.z*=.2;
   gl_Position=hide?vec4(2.,2.,2.,1.):project(w);
 }`;
 
-export const HAIR_VS = COMMON + `
-out vec3 vN;out float vT;out vec4 vD;out vec3 vW;out float vPart;out float vR;flat out float vType;uniform float uPx;
-void main(){
-  vec3 b=bodyShape(aP,aK.w>1.5?1.:2.);vec3 d=aN*(iB.z==2.?.5:1.);
-  d.xy+=.10*length(d)*vec2(sin(uTime*2.+aK.z*30.),cos(uTime*1.7+aK.z*20.));
-  vec3 q=b+d*aK.x+vec3(0,0,-.012*aK.x);
-  vec3 w=place(q),td=turn(d);vec3 side=normalize(cross(td,vec3(0,0,1)));
-  float wd=max((aK.w>1.5?.0026:.0034)*iA.w,.36*uPx);w+=side*aK.y*wd*(1.-aK.x);
-  vN=normalize(turn(aP-(aK.w>1.5?vec3(aP.x,0,0):vec3(.085,0,.018))));vT=aK.x;vD=iD;vW=w;vPart=aK.w;vR=aK.z;vType=iB.z;
-  gl_Position=project(w);
-}`;
-
 const LIGHT = `
-uniform sampler2D uGlow;uniform vec2 uRes;uniform vec4 uCam;uniform vec3 uFront,uLight;
+uniform sampler2D uGlow;uniform vec3 uFront,uLight;
 vec3 glowAt(vec3 w){vec2 s=(w.xy-uCam.xy)*uCam.z/uRes*vec2(1.,-1.)+.5;return texture(uGlow,s).rgb;}
 const vec3 KEY=normalize(vec3(-.50,-.62,.62));
 vec3 toLin(vec3 c){return c*c;}
 `;
 
-export const BODY_FS = LIGHT + `
-in vec3 vN;in vec3 vB;in vec4 vK;in vec4 vC;in vec4 vD;in vec3 vW;flat in float vType;out vec4 o;uniform sampler2D uNoise;uniform float uFlat,uLand,uTime;
+// a hair is a pixel wide: its colour is found at its ends
+export const HAIR_VS = COMMON + LIGHT + `
+out vec3 vC;uniform float uPx,uThick,uLand;
+vec3 colour(vec3 n,vec3 w,float t){
+  vec3 G=glowAt(w);float edge=1.-max(0.,n.z),r=aK.z;
+  vec3 a=mix(vec3(.55,.30,.08),vec3(1.,.69,.27),r*.6+.4*t);a=mix(a,vec3(.50,.31,.13),(1.-iD.x)*.4);if(aK.w>1.5)a=mix(a,vec3(.92,.70,.38),.6);
+  if(uLand==1.&&aK.w<1.5)a=mix(vec3(.80,.50,.16),vec3(1.,.82,.44),r);if(uLand==2.)a=vec3(.20,.17,.14)*(.6+.8*r);if(iB.z==4.)a*=.4;
+  if(iB.z==2.)a*=.62;if(iB.z==3.)a*=.35;
+  float d=.42+.75*max(0.,dot(n,KEY));
+  return a*(uFront*d*(.55+.55*t)+G*(.30+1.9*edge*edge*(.4+.6*t)));
+}
+void main(){
+  if(iB.z==5.){gl_Position=vec4(2.,2.,2.,1.);return;}
+  vec3 b=bodyShape(aP,aK.w>1.5?1.:2.);vec3 d=aN*(iB.z==2.?.5:1.);
+  d.xy+=.10*length(d)*vec2(sin(uTime*2.+aK.z*30.),cos(uTime*1.7+aK.z*20.));
+  vec3 q=b+d*aK.x+vec3(0,0,-.012*aK.x);
+  vec3 w=place(q),td=turn(d);vec3 side=normalize(cross(td,vec3(0,0,1)));
+  float wd=max((aK.w>1.5?.0026:.0034)*iA.w,.36*uPx)*uThick;w+=side*aK.y*wd*(1.-aK.x);
+  vC=colour(normalize(turn(aP-(aK.w>1.5?vec3(aP.x,0,0):vec3(.085,0,.018)))),w,aK.x);
+  gl_Position=project(w);
+}`;
+
+export const BODY_FS = 'uniform vec2 uRes;uniform vec4 uCam;' + LIGHT + `
+in vec3 vN;in vec3 vB;in float vAlong;flat in float vPart;flat in vec4 vC;flat in vec4 vD;in vec3 vW;flat in float vType;out vec4 o;uniform sampler2D uNoise;uniform float uFlat,uLand,uTime;
 const float SEG[7]=float[7](0.,.17,.33,.49,.65,.81,1.);
 const vec3 PAINT[6]=vec3[6](vec3(0),vec3(.95,.95,.92),vec3(.95,.72,.04),vec3(.80,.06,.05),vec3(.10,.55,.22),vec3(.08,.30,.80));
 void main(){
   if(uFlat>.5){o=vec4(1);return;}
-  vec3 n=normalize(vN);vec3 G=glowAt(vW);float part=vK.x;
+  vec3 n=normalize(vN);vec3 G=glowAt(vW);float part=vPart;
   float nz=max(0.,n.z);float dif=max(0.,dot(n,KEY));float edge=1.-nz;
   float under=smoothstep(.12,-.16,vB.z);
   vec3 H=normalize(KEY+vec3(0,0,1));float sp=max(0.,dot(n,H));
@@ -200,7 +212,7 @@ void main(){
   float gold=vD.x; // pale Italian to nearly black
   vec4 t=texture(uNoise,vB.xy*1.7+vD.x*7.);
   if(part==1.){
-    float s=vK.y;int k=0;for(int i=1;i<6;i++)if(s>SEG[i])k=i;float u=(s-SEG[k])/(SEG[k+1]-SEG[k]);
+    float s=vAlong;int k=0;for(int i=1;i<6;i++)if(s>SEG[i])k=i;float u=(s-SEG[k])/(SEG[k+1]-SEG[k]);
     float dark=smoothstep(.50,.62,u+.10*(t.x-.5)+(float(k)-2.)*.11*(1.4-gold)+(.30-gold*.62));
     if(k==0)dark=mix(.85,dark,.3);if(k>=4)dark=1.;
     if(vType==2.)dark=mix(.10,.55,smoothstep(.6,.9,u))*(1.2-gold*.6);if(vType==1.)dark=mix(.72,1.,smoothstep(.2,.4,u));if(vType==3.)dark=max(dark,.86);
@@ -216,7 +228,7 @@ void main(){
   }else if(part==2.){alb=mix(vec3(.30,.17,.06),vec3(.56,.34,.12),smoothstep(.98,.5,n.z)*.7+.3*t.x);if(vType==3.)alb*=.6;gloss=.05;}
   else if(part==3.){alb=mix(vec3(.05,.035,.025),vec3(.30,.21,.11),.5*t.x+.25*smoothstep(.26,.30,vB.x));gloss=.12;}
   else if(part==4.){alb=vType==1.?vec3(.055,.035,.03):vec3(.022,.015,.014);gloss=.9;}
-  else if(part==5.){float j=vK.y*3.;alb=mix(vec3(.085,.045,.022),vec3(.22,.11,.045),smoothstep(1.8,2.8,j)*.7+.25*gold);if(vType==2.)alb=mix(alb,vec3(.42,.19,.06),.65);gloss=.30;trans=.32*smoothstep(1.2,2.6,j);}
+  else if(part==5.){float j=vAlong*3.;alb=mix(vec3(.085,.045,.022),vec3(.22,.11,.045),smoothstep(1.8,2.8,j)*.7+.25*gold);if(vType==2.)alb=mix(alb,vec3(.42,.19,.06),.65);gloss=.30;trans=.32*smoothstep(1.2,2.6,j);}
   else if(part==6.){alb=vec3(.05,.03,.02);gloss=.2;}
   else if(part==9.){alb=vC.rgb*vC.rgb*(.75+.5*t.w);trans=.10;}
   else{alb=vec3(.34,.09,.035);gloss=.8;}
@@ -232,18 +244,7 @@ void main(){
   o=vec4(c,1.);
 }`;
 
-export const HAIR_FS = LIGHT + `
-in vec3 vN;in float vT;in vec4 vD;in vec3 vW;in float vPart;in float vR;flat in float vType;out vec4 o;uniform float uLand;
-void main(){
-  if(vType==5.)discard;
-  vec3 G=glowAt(vW);vec3 n=normalize(vN);float edge=1.-max(0.,n.z);
-  vec3 a=mix(vec3(.55,.30,.08),vec3(1.,.69,.27),vR*.6+.4*vT);a=mix(a,vec3(.50,.31,.13),(1.-vD.x)*.4);if(vPart>1.5)a=mix(a,vec3(.92,.70,.38),.6);
-  if(uLand==1.&&vPart<1.5)a=mix(vec3(.80,.50,.16),vec3(1.,.82,.44),vR);if(uLand==2.)a=vec3(.20,.17,.14)*(.6+.8*vR);if(vType==4.)a*=.4;
-  if(vType==2.)a*=.62;if(vType==3.)a*=.35;
-  float d=.42+.75*max(0.,dot(n,KEY));
-  vec3 c=a*(uFront*d*(.55+.55*vT)+G*(.30+1.9*edge*edge*(.4+.6*vT)));
-  o=vec4(c,1.);
-}`;
+export const HAIR_FS = 'in vec3 vC;out vec4 o;void main(){o=vec4(vC,1.);}';
 
 export const WING_VS = COMMON + `
 out vec2 vU;out vec3 vW;out vec3 vN;out float vHind;out float vFan;out float vHue;out float vBlur;uniform float uPass;
@@ -266,7 +267,7 @@ void main(){
   vHind=hd?1.:0.;vFan=fan;vHue=iD.x;vec3 wp=place(p);vW=wp;gl_Position=project(wp);
 }`;
 
-export const WING_FS = LIGHT + `
+export const WING_FS = 'uniform vec2 uRes;uniform vec4 uCam;' + LIGHT + `
 in vec2 vU;in vec3 vW;in vec3 vN;in float vHind;in float vFan;in float vHue;uniform sampler2D uWing;out vec4 o;
 void main(){
   vec4 t=texture(uWing,vU);float m=smoothstep(.35,.65,t.g);if(m<.02)discard;

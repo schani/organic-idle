@@ -61,10 +61,17 @@ export function makeSky(uniforms, defines) {
   const target = new THREE.WebGLRenderTarget(560, 350, { type: THREE.HalfFloatType, depthBuffer: false }), scene = new THREE.Scene(), cam = new THREE.Camera();
   const mesh = (fs, un) => { const m = new THREE.Mesh(g, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, defines, vertexShader: VS, fragmentShader: fs, uniforms: un, depthTest: false, depthWrite: false })); m.frustumCulled = false; m.renderOrder = -10; return m; };
   scene.add(mesh(FS, u)); uniforms.uBack.value = target.texture;
-  let n = 0;
+  // How far the picture has moved since it was painted, in its own pixels. The stars of Everdawn never hold still.
+  const now = () => [u.uTurn.value * 95, u.uPitch.value * 100, u.uWarm.value * 40, u.uStar.value.x * 40, u.uStar.value.y * 40, u.uStar.value.z * 40, u.uTime.value * (defines.WORLD === 1 ? 3 : 0.4)];
+  let was = null;
   return {
     mesh: mesh(SHOW, { uMap: { value: target.texture } }), u,
     dispose() { target.dispose(); },
-    paint(renderer, aspect) { const w = Math.round(450 * Math.max(1, aspect)), h = Math.round(450 / Math.min(1, aspect)); if (target.width !== w || target.height !== h) { target.setSize(w, h); n = 0; } if (n++ % 3) return; renderer.setRenderTarget(target); renderer.render(scene, cam); },
+    // busy: something else is being drawn in this frame, so it can wait for the next
+    paint(renderer, aspect, busy) {
+      const w = Math.round(450 * Math.max(1, aspect)), h = Math.round(450 / Math.min(1, aspect)); if (target.width !== w || target.height !== h) { target.setSize(w, h); was = null; }
+      const is = now(); if (was && (busy || is.every((v, i) => Math.abs(v - was[i]) < 0.25))) return;
+      was = is; renderer.setRenderTarget(target); renderer.render(scene, cam);
+    },
   };
 }

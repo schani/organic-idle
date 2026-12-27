@@ -22,16 +22,17 @@ uniform sampler2D uSkyMap; uniform vec3 uSun; uniform vec3 uSunCol; uniform vec3
 vec2 skyUV(vec3 d) { float e = asin(clamp(d.y, -1., 1.)) / 1.5707963; return vec2(atan(d.z, d.x) / 6.2831853 + .5, .5 + .5 * sign(e) * sqrt(abs(e))); }
 vec3 skyAt(vec3 d) { return textureLod(uSkyMap, skyUV(d), 0.).rgb; }
 uniform float uHaze; uniform vec3 uHazeCol; uniform vec3 uCam; uniform vec4 uGale;
-// what the air does to a surface seen through it: x dims, rgb adds
-vec3 through(vec3 col, vec3 pos) {
+// the air between the eye and a point: its colour, and how much of the view it takes
+vec4 air(vec3 pos) {
   vec3 v = pos - uCam; float l = length(v); vec3 d = v / l;
   float low = exp(-max(0., min(pos.y, uCam.y)) * .035), t = 1. - exp(-pow(l * uHaze, 1.25) * mix(.55, 1., low));
   if (uGale.w > .01) { vec2 q = mix(uCam.xz, pos.xz, .55), w = uGale.xy; q = vec2(dot(q, w) * .045 - uGale.z * .5, dot(q, vec2(-w.y, w.x)) * .13 + pos.y * .12); t = 1. - pow(1. - t, max(.25, 1. + uGale.w * 3.4 * (vnoise(q) * .65 + vnoise(q * 2.7 + 5.) * .35 - .40))); }
   vec3 e = vec3(d.x, max(.012, abs(d.y) * .35), d.z); vec3 a = skyAt(normalize(e));
   float s = max(0., dot(d, uSun)); a += uSunCol * (.05 * pow(s, 6.) + .10 * pow(s, 60.)) * uHazeCol;
   a = mix(a, vec3(1., .60, .30) * dot(a, vec3(.3, .5, .2)), uGale.w * .8);
-  return mix(col, a, t);
+  return vec4(a, t);
 }
+vec3 through(vec3 col, vec3 pos) { vec4 a = air(pos); return mix(col, a.rgb, a.a); }
 `;
 
 // Terrain light: cast shadow, sky seen, light thrown back by lit sand.
@@ -39,6 +40,7 @@ export const LIGHT = /* glsl */ `
 uniform sampler2D uShade; uniform sampler2D uGlow; uniform sampler2D uCast; uniform mat4 uCastM; uniform float uCastOn; uniform vec3 uKey; uniform vec3 uKeyDir; uniform float uSoft; uniform float uCastBias; uniform vec4 uFires[12]; uniform float uFireOn;
 vec3 fireLight(vec3 p, vec3 n) { vec3 c = vec3(0.); if (uFireOn < .01) return c; for (int i = 0; i < 12; i++) { if (uFires[i].w <= 0.) break; vec3 d = uFires[i].xyz - p; float r = dot(d, d); c += vec3(1., .43, .12) * uFires[i].w * (.35 + .65 * max(0., dot(n, d) / sqrt(r + .01))) / (1. + r * 1.6) * smoothstep(400., 60., r); } return c * uFireOn; }
 float gSoft = .34;
+float sunAt(vec3 p) { vec2 s = textureLod(uShade, p.xz / 256., 0.).rg; return smoothstep(-1., 1., (p.y - s.x) / (s.y * uSoft + .2)); } // for what is itself soft
 float sandShadow(vec3 p) { float a = 0.; for (int i = 0; i < 5; i++) { vec2 o = i == 0 ? vec2(0.) : gSoft * vec2(cos(float(i) * 1.571 + .5), sin(float(i) * 1.571 + .5)); vec2 s = textureLod(uShade, (p.xz + o) / 256., 0.).rg; a += smoothstep(-1., 1., (p.y - s.x) / (s.y * uSoft + .11 + (gSoft - .34) * .5)); } return a * .2; }
 float castShadow(vec3 p) {
   if (uCastOn < .5) return 1.;

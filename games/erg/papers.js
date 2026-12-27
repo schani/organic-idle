@@ -25,7 +25,7 @@ export function makeLetter(h, view, paper, { arm, armed, tell, select }) {
       else if (a.kind === 'well') { title = `${a.name} is running dry`; text = `The well is ${((a.deep ?? 3) * M).toFixed(0)} m down, and the brine is just below.`; v = (a.deep ?? 3) / 4.6; }
       else { title = 'A road is lost'; text = `Sand lies across the way from ${a.name}. ${left < 2 ? 'Soon' : `In ${left} years`} nobody will remember it.`; v = 1 - left / 14; }
       put(words, `<h3>${title}</h3><p>${text}</p>${bar(v)}<p class="s">${a.help ? 'Your help is on its way.' : `Worth ${num(a.worth ?? 14)} silver to them.`}</p>`);
-      go.textContent = near ? verb[tool(a)] : 'Go there'; go.classList.toggle('on', armed() === tool(a)); box.classList.toggle('helped', !!a.help);
+      const say = near ? verb[tool(a)] : 'Go there'; if (go.textContent !== say) go.textContent = say; go.classList.toggle('on', armed() === tool(a)); box.classList.toggle('helped', !!a.help);
     },
   };
 }

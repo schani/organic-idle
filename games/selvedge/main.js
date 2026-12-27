@@ -8,6 +8,6 @@ const ui = createUI(view);
 window.__view = view;
 startHost({
   module,
-  frame(h, f) { ui.before(h, f); view.draw(h.sim, f); ui.after(h, f); },
+  frame(h, f) { ui.before(h, f); view.draw(h.sim, f, h); ui.after(h, f); },
   onEvents: (events, h) => ui.events(events, h),
 });

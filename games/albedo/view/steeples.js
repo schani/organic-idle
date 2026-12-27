@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { COMMON, LIGHT, NOISE } from './glsl.js';
 import { DEPTH_FS } from './flora.js';
+import { send } from './send.js';
 import { grid } from '../globe.js';
 import { petalColours } from './palette.js';
 
@@ -128,7 +129,7 @@ export function makeSteeples({ ground, scene, shadowScene, uniforms, defines, si
         for (const k in a.look) A[k].array.set(a.look[k], i * 4); i++;
         if (!a.gone && a.size > 0.75 && Math.random() < dt * 7 * a.size * (s.ease ?? 0)) throwUp(a.p, this.top(a), 0.028, { life: 3.4, wide: 0.05, fan: 1.6, g: 0.004, s: 0.0042, c: Math.random() < 0.7 ? [1.0, 0.82, 0.34] : a.body, glow: 0.5 });
       }
-      geo.instanceCount = i; for (const k in A) A[k].needsUpdate = true;
+      send(geo, Object.keys(A), i);
     },
     top: (a) => a.r + HIGH * (0.12 + 0.88 * a.size) * (0.86 + 0.28 * a.look.iA[3]),
     heads() { return [...seen.values()].filter((a) => !a.gone).map((a) => ({ c: a.c, lift: this.top(a), at: a.p.clone().multiplyScalar(this.top(a)), r: HEAD_R * (0.3 + 0.7 * a.size) })); },

@@ -98,9 +98,9 @@ in vec2 uv; uniform sampler2D u_a; uniform vec2 u_t; uniform float u_k; out vec4
 void main(){ vec4 s=vec4(0); s+=texture(u_a,uv+u_t*vec2(-2,0))+texture(u_a,uv+u_t*vec2(2,0))+texture(u_a,uv+u_t*vec2(0,2))+texture(u_a,uv+u_t*vec2(0,-2));
   s+=2.*(texture(u_a,uv+u_t*vec2(-1,1))+texture(u_a,uv+u_t*vec2(1,1))+texture(u_a,uv+u_t*vec2(1,-1))+texture(u_a,uv+u_t*vec2(-1,-1))); o=vec4(s.rgb/12.*u_k,1.); }`;
 
-// the lacquer itself, painted once: r worn red, g cracks, b flake direction, a flake
+// the lacquer itself, painted once: r worn red, g cracks, b flake direction (on the gold screen, its grain), a flake
 export const groundFS = HEAD + NOISE + `
-in vec2 uv; uniform vec4 u_wo; uniform vec2 u_wh; uniform float u_px; out vec4 o;
+in vec2 uv; uniform vec4 u_wo; uniform vec2 u_wh; uniform float u_px,u_day; out vec4 o;
 vec2 vor(vec2 p){ vec2 n=floor(p),f=fract(p); vec2 mg,mr; float md=8.; for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){ vec2 g=vec2(i,j),r=g+h2(n+g)-f; float d=dot(r,r); if(d<md){ md=d;mr=r;mg=g; } }
   float e=8.; for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++){ vec2 g=mg+vec2(i,j),r=g+h2(n+g)-f; if(dot(mr-r,mr-r)>1e-5) e=min(e,dot(.5*(mr+r),normalize(r-mr))); } return vec2(e,h1(n+mg)); }
 void main(){
@@ -117,13 +117,24 @@ void main(){
   float fl=0.,an=0.; float drift=smoothstep(.42,.78,fbm(p*1.7+20.)+.18*vn(p*6.));
   for(int k=0;k<2;k++){ float s=u_px/(k==0?3.2:5.5); vec2 g=p*s,i=floor(g); vec2 r=h2(i+float(k)*31.); float on=step(1.-(k==0?.10:.035)*drift-.0025,r.x);
     vec2 d=fract(g)-.5-(h2(i+9.)-.5)*.5; float th=r.y*6.28; d=mat2(cos(th),-sin(th),sin(th),cos(th))*d; float m=on*smoothstep(.36,.2,max(abs(d.x),abs(d.y)*1.5)); if(m>fl){ fl=m; an=h1(i+3.3); } }
+  if(u_day>.5) an=vn(p*u_px*.45)*.5+vn(p*u_px*vec2(.09,.5))*.5;
   o=vec4(clamp(wear,0.,1.),cr,an,fl);
 }`;
+// its slow unevenness, small and once: rg crumpled leaf, b where hands have rubbed, a where the leaf is dull
+export const roughFS = HEAD + NOISE + `
+in vec2 uv; uniform vec4 u_wo,u_frame; uniform float u_px,u_day; out vec4 o;
+void main(){
+  vec2 p=uv*u_wo.xy+u_wo.zw, c=p*u_px, e=vec2(.6,0); bool mount=c.x<u_frame.x||c.y<u_frame.y||c.x>u_frame.z||c.y>u_frame.w;
+  vec2 cg=vec2(vn(c*.05+e)-vn(c*.05-e),vn(c*.05+e.yx)-vn(c*.05-e.yx));
+  o=vec4(cg*.5+.5,vn(p*(mount?70.:u_day>.5?40.:46.)),vn(p*7.+9.));
+}`;
 
-export const composeFS = HEAD + NOISE + `
+// The picture in two halves: the panel in its light, then what is inlaid in it and how the eye takes it.
+// One pass does both, unless the panel is drawn with fewer pixels than the lettering.
+const SCENE = HEAD + NOISE + `
 in vec2 uv; out vec4 o;
-uniform sampler2D u_g0,u_g1,u_gr,u_e,u_b,u_b2,u_hud,u_trace,u_cap,u_body;
-uniform vec4 u_wo,u_lamp,u_frame,u_trc,u_cpr; uniform float u_cpa; uniform vec2 u_res; uniform float u_px,u_cool,u_dpr,u_time,u_hush,u_day,u_dim; uniform vec4 u_sheet; uniform vec3 u_gold,u_pale,u_bole,u_moon,u_under,u_worn,u_lampc,u_inkc,u_fire;
+uniform sampler2D u_g0,u_g1,u_gr,u_rough,u_e,u_b,u_b2,u_hud,u_trace,u_cap,u_body,u_panel;
+uniform vec4 u_wo,u_lamp,u_frame,u_hdr,u_trc,u_cpr; uniform float u_cpa; uniform vec2 u_res; uniform float u_px,u_cool,u_dpr,u_time,u_hush,u_day,u_dim; uniform vec4 u_sheet; uniform vec3 u_gold,u_pale,u_bole,u_moon,u_under,u_worn,u_lampc,u_inkc,u_fire;
 #define GOLD u_gold
 #define PALE u_pale
 #define BOLE u_bole
@@ -132,7 +143,6 @@ float an(vec2 T,vec3 H,float e){ float d=dot(T,H.xy); return pow(max(1.-d*d*1.9,
 void main(){
   vec2 fc=vec2(uv.x,1.-uv.y)*u_res; // device px, y down
   vec2 p=uv*u_wo.xy+u_wo.zw;
-  vec4 g0=texture(u_g0,uv), g1=texture(u_g1,uv), gr=texture(u_gr,uv);
   vec4 fr=vec4(fc.x-u_frame.x,fc.y-u_frame.y,u_frame.z-fc.x,u_frame.w-fc.y);
   float inside=min(min(fr.x,fr.y),min(fr.z,fr.w));
   bool mount=inside<0.;
@@ -143,25 +153,28 @@ void main(){
   // lights: a lamp that follows the hand, and what comes through a window
   vec3 L=vec3(u_lamp.xy-p,u_lamp.z); float d2=dot(L.xy,L.xy); vec3 l=normalize(L), H=normalize(l+vec3(0,0,1));
   vec3 lampC=mix(u_lampc,vec3(.62,.74,1.),cool)*u_lamp.w/(1.+d2*2.1)*(1.-.5*u_hush);
-  vec3 l2=normalize(vec3(-.75,-.55,.62)), H2=normalize(l2+vec3(0,0,1)); vec3 winC=mix(mix(u_lampc,vec3(.45),.25)*.53,vec3(.26,.34,.52),cool)*(1.-.45*u_hush);
 
   // beaten leaf: squares with their own tilt, joined by seams
-  vec2 lp=mat2(.998,-.06,.06,.998)*p*(mount?13.:8.5)+vec2(0.,.37*floor(p.x*3.)); vec2 li=floor(lp), lf=fract(lp);
-  vec2 tilt=(h2(li)-.5); float lt=h1(li+5.); float se=min(min(lf.x,1.-lf.x),min(lf.y,1.-lf.y))/(mount?13.:8.5)*u_px; 
-  float crumple=vn(p*u_px*.055/u_dpr)+.5*vn(p*u_px*.16/u_dpr);
-  vec2 cg=vec2(vn(p*u_px*.05/u_dpr+vec2(.6,0))-vn(p*u_px*.05/u_dpr-vec2(.6,0)),vn(p*u_px*.05/u_dpr+vec2(0,.6))-vn(p*u_px*.05/u_dpr-vec2(0,.6)));
+  vec2 lp=mat2(.998,-.06,.06,.998)*p*(mount?13.:8.5)+vec2(0.,.37*floor(p.x*3.)); vec2 li=floor(lp), lf=fract(lp); float lt=h1(li+5.);
+  vec3 col;
+`;
+const PANEL = `
+  vec4 g0=texture(u_g0,uv), g1=texture(u_g1,uv), gr=texture(u_gr,uv), rough=texture(u_rough,uv);
+  vec3 l2=normalize(vec3(-.75,-.55,.62)), H2=normalize(l2+vec3(0,0,1)); vec3 winC=mix(mix(u_lampc,vec3(.45),.25)*.53,vec3(.26,.34,.52),cool)*(1.-.45*u_hush);
+
+  vec2 tilt=(h2(li)-.5); float se=min(min(lf.x,1.-lf.x),min(lf.y,1.-lf.y))/(mount?13.:8.5)*u_px; 
+  vec2 cg=rough.rg*2.-1.;
 
   vec3 glow=texture(u_b,uv).rgb*.5, wide=texture(u_b2,uv).rgb*.42;
   vec2 px2=vec2(18.)/u_res*u_dpr; float gx=dot(texture(u_b2,uv+vec2(px2.x,0)).rgb-texture(u_b2,uv-vec2(px2.x,0)).rgb,vec3(.4)), gy=-dot(texture(u_b2,uv+vec2(0,px2.y)).rgb-texture(u_b2,uv-vec2(0,px2.y)).rgb,vec3(.4));
   vec2 gd=vec2(gx,gy); float gm=length(gd); vec2 gn=gm>1e-5?gd/gm:vec2(1,0);
 
-  vec3 col;
   if(!mount&&u_day>.5){
     // a gold screen: leaf laid in squares, worn to the red beneath, drawn on in ink
     float night=max(cool,.65*u_hush); vec3 N=normalize(vec3(tilt*.16+cg*.11,1.));
-    float s3=pow(max(dot(N,H),0.),26.), w3=pow(max(dot(N,H2),0.),14.), df=max(dot(N,l),0.), wf=max(dot(N,l2),0.); float grain=vn(p*u_px*.45/u_dpr)*.5+vn(p*u_px*vec2(.09,.5)/u_dpr)*.5;
-    float rub=smoothstep(.66,.95,gr.r+.22*vn(p*40.)); vec3 leaf=mix(u_under*(.88+.20*lt),u_worn,rub*.62);
-    leaf*=(.90+.20*grain)*(1.-.24*smoothstep(1.3*u_dpr,0.,se)); leaf=mix(leaf,u_pale*.86,.25*smoothstep(.5,.9,gr.a));
+    float s3=pow(max(dot(N,H),0.),26.), w3=pow(max(dot(N,H2),0.),14.), df=max(dot(N,l),0.), wf=max(dot(N,l2),0.);
+    float rub=smoothstep(.66,.95,gr.r+.22*rough.b); vec3 leaf=mix(u_under*(.88+.20*lt),u_worn,rub*.62);
+    leaf*=(.90+.20*gr.b)*(1.-.24*smoothstep(1.3*u_dpr,0.,se)); leaf=mix(leaf,u_pale*.86,.25*smoothstep(.5,.9,gr.a));
     col=leaf*(lampC*(.40*df+1.05*s3)+winC*(1.05*wf+.45*w3)+.16)*mix(vec3(1.),vec3(.23,.29,.47),night);
     col*=1.-.30*gr.g; col+=u_worn*flush*.5;
     float inkb=g0.a*(1.-smoothstep(.05,.2,g1.r)); col=mix(col,col*vec3(.60,.56,.50),inkb*.8);
@@ -195,8 +208,8 @@ void main(){
       float ea=g1.b*3.14159; vec2 E=vec2(cos(ea),sin(ea));
       vec3 N=normalize(vec3(Nn*pr*.95+tilt*.30+cg*.35,1.));
       float hatch=.5+.5*sin(dot(fc,vec2(-E.y,E.x))*(2.1/u_dpr)); float etched=mix(1.,.62+.55*hatch,smoothstep(.45,.9,tone));
-      float rub=smoothstep(.60,.80,vn(p*46.)+.35*gr.r+.18*(1.-tone))*.75; rub=max(rub,smoothstep(1.6*u_dpr,.0,se)*step(.55,lt)*.55);
-      float body=.07+.98*tone*tone; vec3 leaf=mix(GOLD*vec3(.95,.82,.9),mix(GOLD,PALE,.2*lt),smoothstep(.2,.8,tone))*body; leaf=mix(leaf,GOLD*vec3(.52,.62,.75)*body,.42*smoothstep(.45,.8,vn(p*7.+9.)));
+      float rub=smoothstep(.60,.80,rough.b+.35*gr.r+.18*(1.-tone))*.75; rub=max(rub,smoothstep(1.6*u_dpr,.0,se)*step(.55,lt)*.55);
+      float body=.07+.98*tone*tone; vec3 leaf=mix(GOLD*vec3(.95,.82,.9),mix(GOLD,PALE,.2*lt),smoothstep(.2,.8,tone))*body; leaf=mix(leaf,GOLD*vec3(.52,.62,.75)*body,.42*smoothstep(.45,.8,rough.a));
       float seam=step(.5,g1.g); leaf=mix(leaf,PALE*(.35+.75*tone),seam);
       leaf=mix(leaf,MOON*dot(leaf,vec3(.4,.45,.15))*1.25,cool*.78*(1.-.55*seam)); rub*=1.-.8*seam;
       vec3 alb=mix(leaf,BOLE*(.15+.75*tone*tone),rub);
@@ -222,14 +235,18 @@ void main(){
     col=mix(vec3(.0060,.0030,.0025),mix(vec3(.024,.0036,.0026),u_worn*.45,1.-u_day),gr.r*.6*(1.-cool*.6))*(lampC*1.4+winC+.3)+lampC*gloss+wide*.03;
     float line=smoothstep(.2,.9,dpx-1.2)*smoothstep(4.4,3.7,dpx)+.7*smoothstep(.4,0.,abs(dpx-7.)-.35);
     vec3 N=normalize(vec3(tilt*.5+cg*.7,1.)); float s3=pow(max(dot(N,H),0.),40.), w3=pow(max(dot(N,H2),0.),20.), df=max(dot(N,l),0.);
-    float rub=smoothstep(.56,.76,vn(p*70.)+.35*gr.r); vec3 leaf=mix(mix(GOLD,PALE,.3*lt),MOON,cool*.78);
+    float rub=smoothstep(.56,.76,rough.b+.35*gr.r); vec3 leaf=mix(mix(GOLD,PALE,.3*lt),MOON,cool*.78);
     col=mix(col,mix(leaf,BOLE*.6,rub)*(lampC*(.14*df+.5*s3)+winC*(.16+.3*w3)+.03),line*.9);
     col*=1.-.5*gr.g;
   }
 
   if(!mount) col*=u_dim*u_dim;
+`;
+const INLAY = `
   // inlay (r), cuts (g) and veil (b)
-  vec3 hud=texture(u_hud,uv).rgb; vec2 q=(fc-u_trc.xy)/u_trc.zw;
+  vec3 hud=vec3(0); vec2 q=(fc-u_hdr.xy)/u_hdr.zw;
+  if(q.y>0.) hud=texture(u_hud,vec2(q.x,1.-q.y)).rgb;
+  q=(fc-u_trc.xy)/u_trc.zw;
   if(q.x>0.&&q.x<1.&&q.y>0.&&q.y<1.) hud=max(hud,texture(u_trace,vec2(q.x,1.-q.y)).rgb*(1.-hud.b));
   q=(fc-u_cpr.xy)/u_cpr.zw; if(q.x>0.&&q.x<1.&&q.y>0.&&q.y<1.) hud=max(hud,texture(u_cap,vec2(q.x,1.-q.y)).rgb*u_cpa);
   vec3 ui=mix(GOLD,MOON,cool*.8);
@@ -242,3 +259,4 @@ void main(){
   col+=(h1(fc+fract(u_time)*61.)-.5)*.012;
   o=vec4(col,1.);
 }`;
+export const composeFS = SCENE + PANEL + INLAY, panelFS = SCENE + PANEL + 'o=vec4(col,1.);}', inlayFS = SCENE + 'col=texture(u_panel,uv).rgb;' + INLAY;

@@ -5,25 +5,28 @@ uniform vec2 uC; uniform float uS; uniform vec2 uR; uniform float uT;
 uniform vec3 uPal[${NF * 4}];
 uniform sampler2D uFa, uFb; // alarm heat o2 calm | food serum weave scent
 const vec2 WORLD = vec2(48., 30.);
-vec4 clip(vec2 w){ vec2 p = (w - uC) * uS / (uR * .5); return vec4(p.x, -p.y, 0., 1.); }
-uniform float uBodies; float depthOf(float row){ return uBodies > .5 ? 1. - (row + 1.) / 500. * 2. : 0.; }
+const float FAR = .9999; // the depth of the tissue; what floats in it lies a little nearer, white cells above that, each at its own depth
+vec4 clip(vec2 w){ vec2 p = (w - uC) * uS / (uR * .5); return vec4(p.x, -p.y, FAR, 1.); }
+uniform float uBodies; float depthOf(float row){ return uBodies > .5 ? 1. - (row + 1.) / 500. * 2. : FAR; }
 vec3 pal(float f, int t){ return uPal[int(f + .5) * 4 + t]; }
 float h1(float n){ return fract(sin(n * 12.9898) * 43758.5453); }
 vec2 h2(vec2 p){ p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.xx + p.yx) * p.xy * vec2(17.13, 31.7)); }
 mat2 rot(float a){ float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
 uniform vec4 uHot; uniform vec3 uShade, uDim;
-vec3 flush(vec3 c, vec4 fa, float k){ // inflamed and fevered paint runs hot; paint short of breath or light goes dusky
-  float a = smoothstep(.12, .9, fa.x * uHot.a) * .34 + clamp(fa.y, 0., 1.) * .3;
-  c = mix(c, c * uHot.rgb + vec3(.06, .0, .0), a * k);
-  float d = smoothstep(uDim.x, uDim.y, fa.z);
-  return mix(c, mix(c, uShade, .5) * .94, d * uDim.z * k);
+vec2 mood(vec4 fa, float k){ return k * vec2(smoothstep(.12, .9, fa.x * uHot.a) * .34 + clamp(fa.y, 0., 1.) * .3, smoothstep(uDim.x, uDim.y, fa.z) * uDim.z); }
+vec3 stain(vec3 c, vec2 m){ // inflamed and fevered paint runs hot; paint short of breath or light goes dusky
+  c = mix(c, c * uHot.rgb + vec3(.06, .0, .0), m.x);
+  return mix(c, mix(c, uShade, .5) * .94, m.y);
 }
+vec3 flush(vec3 c, vec4 fa, float k){ return stain(c, mood(fa, k)); }
 // Up close, still smaller molecules fill what the painted ones leave bare.
 vec3 crowd(vec2 p, float s, vec3 c, vec3 lo, vec3 hi, vec3 ink){
   float lod = smoothstep(26., 40., s * uS); if (lod <= 0.) return c;
   vec2 g = p / s, f = floor(g); float best = 9., seam = 9.; vec2 id = vec2(0.);
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    vec2 k = f + vec2(i, j), h = h2(k + 7.); vec2 q = rot(h.x * 6.283) * (g - k - .5 - (h - .5) * .55); float w = .1 + .16 * h.y, r = .27 + .11 * h.x;
+    vec2 k = f + vec2(i, j), h = h2(k + 7.), q = g - k - .5 - (h - .5) * .55; float w = .1 + .16 * h.y, r = .27 + .11 * h.x;
+    if (length(q) > w + r + .12) continue; // out of reach
+    q = rot(h.x * 6.283) * q;
     float a = length(q - vec2(w, 0.)) - r, b = length(q + vec2(w, 0.)) - r * .88, d = min(a, b);
     if (d < best) { best = d; id = h; seam = abs(a - b); }
   }
@@ -34,7 +37,7 @@ vec3 crowd(vec2 p, float s, vec3 c, vec3 lo, vec3 hi, vec3 ink){
 `;
 
 export const groundVS = `out vec2 vW; ${COMMON}
-void main(){ vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.; gl_Position = vec4(q, 0., 1.); vW = uC + vec2(q.x, -q.y) * uR * .5 / uS; }`;
+void main(){ vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.; gl_Position = vec4(q, FAR, 1.); vW = uC + vec2(q.x, -q.y) * uR * .5 / uS; }`;
 export const groundFS = `in vec2 vW; out vec4 o; ${COMMON}
 uniform sampler2D uWalls, uNoise; uniform vec4 uBox;
 void main(){
@@ -46,23 +49,32 @@ void main(){
   m = mix(m * .93, m, smoothstep(0., -1.1, d.g + j));
   vec3 p = mix(pal(6., 0), pal(6., 1), smoothstep(.3, .7, n2.b));
   p = mix(p * .92, p, smoothstep(0., -.9, d.r + j));
-  c = crowd(vW, .105, c, pal(0., 0), pal(0., 2), pal(0., 3)); m = crowd(vW, .12, m, pal(18., 0), pal(18., 2), pal(18., 3)); p = crowd(vW, .105, p, pal(6., 0), pal(6., 2), pal(6., 3));
-  c = mix(c, m, smoothstep(px, -px, d.g));
-  c = mix(c, p, smoothstep(px, -px, d.r));
+  float inM = smoothstep(px, -px, d.g), inP = smoothstep(px, -px, d.r);
+  if (max(inM, inP) < 1.) c = crowd(vW, .105, c, pal(0., 0), pal(0., 2), pal(0., 3));
+  if (inM > 0. && inP < 1.) m = crowd(vW, .12, m, pal(18., 0), pal(18., 2), pal(18., 3));
+  if (inP > 0.) p = crowd(vW, .105, p, pal(6., 0), pal(6., 2), pal(6., 3));
+  c = mix(mix(c, m, inM), p, inP);
   c = flush(c, texture(uFa, vW / WORLD), d.r < 0. ? .5 : 1.);
   o = vec4(c, 1.);
 }`;
 
-// Every small molecule. a1.w chooses what it hangs from: a cell row, the open world, or a field that gates it.
+// Every small molecule. a1.w chooses what it hangs from: a cell row, the open world, a field that gates it, or from -600 down a white cell,
+// where a0.xy is its place along the outline and between middle and outline.
 export const molVS = `layout(location=0) in vec4 a0; layout(location=1) in vec4 a1;
-uniform sampler2D uState; uniform float uJig, uRot;
-out vec2 vP; flat out float vL, vF, vR, vSz; flat out vec4 vMod; flat out vec4 vFa; ${COMMON}
+uniform highp sampler2D uRad; uniform sampler2D uState; uniform float uJig, uRot, uFlush; uniform int uBase;
+out vec2 vP; flat out float vL, vR, vSz, vDead; flat out vec3 vA, vC, vI; flat out vec2 vMood; ${COMMON}
 void main(){
   vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.;
-  float row = a1.w, size = a0.z; vec2 w = a0.xy; vMod = vec4(1., 0., 0., 1.);
+  float row = a1.w, size = a0.z; vec2 w = a0.xy; vDead = 0.;
+  if (row < -599.) {
+    row += 500.; int r = uBase - int(row) - 100, k = int(a0.x) & 63; float t = a0.x / 64. * 6.2831853;
+    vec4 s0 = texelFetch(uState, ivec2(0, r), 0), hold = texelFetch(uState, ivec2(3, r), 0); // hold: size, nucleus x y r
+    w = vec2(cos(t), sin(t)) * mix(texelFetch(uRad, ivec2(k, r), 0).r, texelFetch(uRad, ivec2((k + 1) & 63, r), 0).r, fract(a0.x)) * a0.y * s0.z;
+    size *= s0.z * hold.x * step(hold.w, length(w - hold.yz)); w += s0.xy;
+  }
   if (row >= 0.) {
     vec4 s0 = texelFetch(uState, ivec2(0, int(row)), 0), s1 = texelFetch(uState, ivec2(1, int(row)), 0);
-    w = s0.xy + a0.xy * s0.z; float up = min(1., s0.z * 1.3) * step(.05, s0.z); if (uRot > .5) { w = s0.xy + a0.xy; up = smoothstep(a1.z * .8, a1.z * .8 + .2, texelFetch(uState, ivec2(3, int(row)), 0).x); } size *= up; vMod = vec4(s1.z, s1.w, 0., 1.);
+    w = s0.xy + a0.xy * s0.z; float up = min(1., s0.z * 1.3) * step(.05, s0.z); if (uRot > .5) { w = s0.xy + a0.xy; up = smoothstep(a1.z * .8, a1.z * .8 + .2, texelFetch(uState, ivec2(3, int(row)), 0).x); } size *= up; vDead = 1. - s1.z;
   }
   vec4 fa = texture(uFa, w / WORLD), fb = texture(uFb, w / WORLD);
   float gate = 1., r = a1.z;
@@ -75,43 +87,45 @@ void main(){
   vec2 jig = vec2(sin(uT * (.9 + r) + ph), cos(uT * (1.1 + h1(r) * .8) + ph * 1.7)) * .028 * uJig;
   jig += vec2(sin(uT * 2.7 + ph * 3.1), cos(uT * 3.1 + ph * 2.3)) * .009 * uJig;
   float a = a0.w + sin(uT * (.5 + r * .6) + ph) * .22 * uJig;
-  vP = q * 1.12; vL = a1.x; vF = a1.y; vR = r; vSz = size; vFa = fa;
+  vP = q * 1.12; vL = a1.x; vR = r; vSz = size; vMood = mood(fa, uFlush);
+  vA = mix(pal(a1.y, 0), pal(a1.y, 1), .35 + r * .9); vC = pal(a1.y, 2); vI = pal(a1.y, 3);
   gl_Position = clip(w + jig + rot(a) * (q * 1.12 * size));
   if (uBodies > .5) gl_Position.z = depthOf(-row - 100.);
   if (size * uS < .35) gl_Position = vec4(2., 2., 2., 1.);
 }`;
-export const molFS = `in vec2 vP; flat in float vL, vF, vR, vSz; flat in vec4 vMod; flat in vec4 vFa; out vec4 o; ${COMMON}
-uniform sampler2DArray uAtlas; uniform float uFlush;
+const molFragment = (below) => `in vec2 vP; flat in float vL, vR, vSz, vDead; flat in vec3 vA, vC, vI; flat in vec2 vMood; out vec4 o; ${COMMON}
+uniform sampler2DArray uAtlas; uniform sampler2D uTissue;
 void main(){
   vec4 t = texture(uAtlas, vec3(vP / 2.24 + .5, vL));
   float px = 1. / (uS * vSz), d = (t.r - .502) * 2. * .28;
-  float a = smoothstep(px * .7, -px * .7, d);
+  float a = smoothstep(px * .7, -px * .7, d)${below ? ' * texelFetch(uTissue, ivec2(gl_FragCoord.xy), 0).a' : ''};
   if (a < .01) discard;
   float big = vSz * uS;
-  vec3 A = pal(vF, 0), B = pal(vF, 1), C = pal(vF, 2), I = pal(vF, 3);
-  vec3 c = mix(mix(A, B, .35 + vR * .9), C, clamp((t.b - .45) * .9 + (vR - .5) * .3, 0., .75));
+  vec3 c = mix(vA, vC, clamp((t.b - .45) * .9 + (vR - .5) * .3, 0., .75));
   float w = max(.055, px * 1.05);
   float ink = smoothstep(-w - px * .6, -w + px * .6, d);
   float seam = (1. - smoothstep(0., max(.05, px * .9) / .3, t.g)) * smoothstep(5., 16., big) * .75;
   c = mix(c, c * .93, smoothstep(-.22, -.05, d)); // pigment pools at the rim
-  c = mix(c, I, max(ink * mix(.42, .92, smoothstep(3., 12., big)), seam));
-  c = mix(c, mix(vec3(.62, .55, .47), c, .35), (1. - vMod.x) * .75);
-  c = flush(c, vFa, uFlush);
+  c = mix(c, vI, max(ink * mix(.42, .92, smoothstep(3., 12., big)), seam));
+  c = mix(c, mix(vec3(.62, .55, .47), c, .35), vDead * .75);
+  c = stain(c, vMood);
   o = vec4(c * a, a);
 }`;
+export const molFS = molFragment(false), sapFS = molFragment(true); // sap and sea run beneath the linings: the alpha of the tissue says how much shows
 
 // Bodies: a radius per ray, looked up by row.
 const BLOB = `uniform highp sampler2D uRad, uState;
 float ray(int row, int k){ k &= 63; float r = texelFetch(uRad, ivec2(k, row), 0).r; return r * (1. + .011 * sin(uT * .7 + float(k) * .39 + float(row) * 1.7) + .008 * sin(uT * 1.1 - float(k) * .69 + float(row))); }
 vec2 rim(int row, int k, vec4 s0){ float a = float(k & 63) / 64. * 6.2831853; return s0.xy + rot(s0.w) * vec2(cos(a), sin(a)) * ray(row, k) * s0.z; }
 `;
-export const fillVS = `uniform int uBase; out float vRho; out vec2 vW; flat out vec2 vO; flat out vec4 vS1; flat out vec4 vS2; flat out float vZ; ${COMMON} ${BLOB}
+const fillVertex = (solid) => `uniform int uBase; out float vRho; out vec2 vW; flat out vec2 vO; flat out vec4 vS1; flat out vec4 vS2; flat out float vZ; ${COMMON} ${BLOB}
 void main(){
   int row = uBase + gl_InstanceID, tri = gl_VertexID / 3, c = gl_VertexID % 3;
   vec4 s0 = texelFetch(uState, ivec2(0, row), 0); vS1 = texelFetch(uState, ivec2(1, row), 0); vS2 = texelFetch(uState, ivec2(2, row), 0);
   vW = c == 0 ? s0.xy : rim(row, tri + (c == 2 ? 1 : 0), s0); vRho = c == 0 ? 0. : 1.; vZ = s0.z; vO = s0.xy;
-  gl_Position = s0.z < .03 ? vec4(2., 2., 2., 1.) : clip(vW); if (s0.z >= .03) gl_Position.z = depthOf(float(gl_InstanceID));
+  gl_Position = s0.z < .03${solid ? ' || vS1.w < 1.' : ''} ? vec4(2., 2., 2., 1.) : clip(vW); if (s0.z >= .03) gl_Position.z = depthOf(float(gl_InstanceID));
 }`;
+export const fillVS = fillVertex(false), maskVS = fillVertex(true), maskFS = 'out vec4 o; void main(){ o = vec4(0.); }'; // the mask: only bodies that hide what is behind them
 export const fillFS = `in float vRho; in vec2 vW; flat in vec2 vO; flat in vec4 vS1; flat in vec4 vS2; flat in float vZ; out vec4 o; ${COMMON}
 uniform sampler2D uNoise; uniform float uFlush;
 void main(){
@@ -226,9 +240,11 @@ void main(){
 export const critVS = `layout(location=0) in vec4 a0; layout(location=1) in vec4 a1; layout(location=2) in vec4 a2;
 out vec2 vP; flat out float vK, vF, vR, vSz, vSp; flat out vec4 vA; flat out vec4 vFa; ${COMMON}
 void main(){ // x y size angle | kind family seed fade | coat asleep sx sy
-  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.; float ext = a1.x > 3.5 && a1.x < 4.5 ? 2.5 : a1.x > 7.5 && a1.x < 8.5 ? 1.7 : 1.5;
-  vP = q * ext; vK = a1.x; vF = a1.y; vR = a1.z; vSz = a0.z * a1.w; vA = a2; vFa = texture(uFa, a0.xy / WORLD); vSp = 0.;
-  gl_Position = vSz * uS < .5 ? vec4(2., 2., 2., 1.) : clip(a0.xy + rot(a0.w) * vP * vSz);
+  const vec3 EXT[12] = vec3[12](vec3(1.06, 1.06, 1.06), vec3(1.13, 1.13, .52), vec3(.95, .95, .53), vec3(.95, .95, .55), vec3(2.45, 1.37, .76), vec3(1.29, 1.29, .99), // back, front, side
+    vec3(1.2, 1.2, 1.2), vec3(.95, .95, .95), vec3(1.25, 1.2, 1.03), vec3(.95, .95, .95), vec3(.98, .98, .98), vec3(1.5, 1.5, .8));
+  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2. - 1.; int k = int(a1.x + .5); vec3 ext = EXT[k]; if (k == 0) ext.z *= mix(1., .42, a2.x);
+  vP = q * (vec2(q.x < 0. ? ext.x : ext.y, ext.z) + 2. / max(uS * a0.z * a1.w, 4.)); vK = a1.x; vF = a1.y; vR = a1.z; vSz = a0.z * a1.w; vA = a2; vFa = texture(uFa, a0.xy / WORLD); vSp = 0.;
+  gl_Position = vSz * uS < .5 ? vec4(2., 2., 2., 1.) : clip(a0.xy + rot(a0.w) * vP * vSz); gl_Position.z = .999;
 }`;
 export const critFS = `in vec2 vP; flat in float vK, vF, vR, vSz, vSp; flat in vec4 vA; flat in vec4 vFa; out vec4 o; ${COMMON}
 float px;
@@ -237,7 +253,7 @@ vec3 A, B, C, I;
 vec3 packed(vec2 p, float s, vec3 base, vec3 a, vec3 b, vec3 ink){
   float lod = smoothstep(3., 7., s * vSz * uS); if (lod <= 0.) return base;
   vec2 g = p / s, f = floor(g); float best = 9.; vec2 id = vec2(0.);
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 c = f + vec2(i, j), h = h2(c + vR * 91.); vec2 q = c + .5 + (h - .5) * .5 + vec2(sin(uT * 1.3 + h.x * 40.), cos(uT * 1.1 + h.y * 40.)) * .05; float d = length(g - q) - (.40 + .14 * h.x); if (d < best) { best = d; id = h; } }
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 c = f + vec2(i, j), h = h2(c + vR * 91.); vec2 q = c + .5 + (h - .5) * .5; if (length(g - q) > .69 + px / s) continue; q += vec2(sin(uT * 1.3 + h.x * 40.), cos(uT * 1.1 + h.y * 40.)) * .05; float d = length(g - q) - (.40 + .14 * h.x); if (d < best) { best = d; id = h; } }
   float w = px / s;
   vec3 c = mix(base, mix(a, b, id.y), smoothstep(w, -w, best));
   c = mix(c, ink, smoothstep(.07 + w, 0., abs(best)) * .75);
@@ -268,6 +284,7 @@ void main(){
   if (k == 0) { // red cell: a dished disc, sometimes edge-on
     float tilt = vA.x; vec2 q = vec2(p.x, p.y / mix(1., .42, tilt)); float r = length(q);
     float d = (r - 1. + .025 * sin(atan(q.y, q.x) * 5. + vR * 30.)) * mix(1., .5, tilt);
+    if (d > px) { o = vec4(0.); return; }
     vec3 c = mix(A, B, .35 + .5 * vR); c = packed(p, .115, c, A, mix(B, C, .35), mix(A, I, .7));
     float dish = smoothstep(.62 + .06, .62 - .06, r);
     c = mix(c, c * .84, dish * (1. - tilt * .5)); c = mix(c, C, smoothstep(.06 + px, 0., abs(r - .80)) * .35);
@@ -284,10 +301,11 @@ void main(){
     float rim = smoothstep(px, -px, d);
     vec3 c = mix(A, B, .4 + .5 * vR); over(o, I, rim); over(o, C, smoothstep(px, -px, d + w));
     over(o, mix(I, A, .3), smoothstep(px, -px, d + w + .06)); 
+    if (d + w + .085 < px) {
     vec3 in1 = packed(p, .135, c, A, mix(B, C, .5), mix(A, I, .65));
     float nuc = k == 2 ? min(length(p - vec2(-.42, 0.)) - .2, length(p - vec2(.42, 0.)) - .2) : k == 1 ? capsule(p, h * .6, .12) : bent(p, h * .6, .07, .34);
     in1 = mix(in1, mix(C, vec3(.96, .9, .72), .35), smoothstep(.04, -.04, nuc + .05 * sin(p.x * 14. + vR * 9.)) * .8);
-    over(o, in1, smoothstep(px, -px, d + w + .085));
+    over(o, in1, smoothstep(px, -px, d + w + .085)); }
     if (k == 2) over(o, I, smoothstep(w + px, w - px, abs(p.x)) * rim * step(abs(p.y), .28));
   } else if (k == 4) { // swarmer: a plum rod, flagella streaming behind
     float h = .62, r = .34, d = capsule(p, h, r), live = vA.y > .5 ? 0. : 1.; bool mask = vA.y > 1.5; if (mask) I = pal(19., 3); // a borrowed coat; only the keys are its own
@@ -296,9 +314,10 @@ void main(){
     float per = 6.2832 * r + 4. * h;
     keys(o, around(p, h, r), d, vA.zw, mask ? pal(19., 1) : C, I, per);
     over(o, I, smoothstep(px, -px, d)); over(o, C, smoothstep(px, -px, d + w)); over(o, I, smoothstep(px, -px, d + w + .05));
+    if (d + w + .08 < px) {
     vec3 c = mix(A, B, .4 + .4 * vR); c = packed(p, .13, c, A, mix(B, C, .4), mix(A, I, .7));
     float nuc = capsule(p + vec2(0., .05 * sin(p.x * 9. + vR * 9.)), h * .6, .09); c = mix(c, mask ? pal(19., 1) : mix(C, vec3(.95, .82, .7), .35), smoothstep(.04, -.03, nuc) * .75);
-    over(o, c, smoothstep(px, -px, d + w + .08));
+    over(o, c, smoothstep(px, -px, d + w + .08)); }
   } else if (k == 5) { // waxcoat: small dense body in a thick pale coat
     float h = .3, r = .56, d = capsule(p, h, r) + .02 * sin(atan(p.y, p.x) * 7. + vR * 20.), per = 6.2832 * r + 4. * h; vec3 wa = pal(22., 1), wc = pal(22., 2), wi = pal(22., 3), kc = B; if (vA.y > 1.5) { wa = A; wc = C; wi = I = pal(20., 3); kc = pal(20., 1); }
     keys(o, around(p, h, r), d, vA.zw, kc, I, per);
@@ -338,6 +357,7 @@ void main(){
   o.rgb *= o.a;
 }`;
 
+export const copyFS = `out vec4 o; uniform sampler2D uTissue; void main(){ o = texelFetch(uTissue, ivec2(gl_FragCoord.xy), 0); }`;
 export const postVS = `out vec2 vU; void main(){ vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1); vU = q; gl_Position = vec4(q * 2. - 1., 0., 1.); }`;
 export const postFS = `in vec2 vU; out vec4 o; uniform sampler2D uScene, uNoise; uniform vec2 uR, uC; uniform float uS, uD, uEdge, uRest;
 void main(){
@@ -355,7 +375,9 @@ void main(){
   vec3 paper = vec3(.953, .918, .848) * (1. + (m.a - .5) * .05);
   c = mix(c, paper, smoothstep(.66, .95, m.a * .6 + n.a * .4) * .16);
   c = mix(c, c * vec3(.80, .84, .95), uRest * .5);
-  vec2 e = min(vU, 1. - vU) * uR / uD; float ed = min(e.x, e.y) + (texture(uNoise, vU * uR / uD * .0021).b - .5) * 11. + (texture(uNoise, vU * uR / uD * vec2(.0019, .0023)).r - .5) * 6. + (n.a - .5) * 1.6;
+  vec2 e = min(vU, 1. - vU) * uR / uD; float ed = min(e.x, e.y);
+  if (ed > uEdge + 16.) { o = vec4(c, 1.); return; } // the torn edge is far
+  ed += (textureLod(uNoise, vU * uR / uD * .0021, 0.).b - .5) * 11. + (textureLod(uNoise, vU * uR / uD * vec2(.0019, .0023), 0.).r - .5) * 6. + (n.a - .5) * 1.6;
   float inked = smoothstep(uEdge - 1.2, uEdge + 1.2, ed);
   c = mix(c, c * .86, smoothstep(6., 0., ed - uEdge)); 
   o = vec4(mix(paper, c, inked), 1.);

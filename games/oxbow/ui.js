@@ -8,6 +8,8 @@ import { PALETTES } from './palettes.js';
 import { W } from './river.js';
 
 const el = (tag, cls, html = '') => { const e = document.createElement(tag); if (cls) e.className = cls; e.innerHTML = html; return e; };
+const put = (e, text) => { if (e.textContent !== text) e.textContent = text; };
+const part = (x) => `${Math.round(x * 250) / 2.5}%`; // a third of a pixel is as fine as a gauge can show
 const num = (n) => Math.floor(n).toLocaleString('en-US');
 const roman = (n) => { let s = ''; for (const [v, r] of [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']]) while (n >= v) { s += r; n -= v; } return s; };
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -142,7 +144,7 @@ export function makeUI(root, canvas, view, h, sound) {
     }
     for (const b of box.children) {
       const id = b.dataset.id, a = acts[id];
-      if (b.classList.contains('next')) { const u = next; b.querySelector('.cost').textContent = num(u.cost); b.querySelector('.fill').style.width = `${clamp(s.ink / u.cost, 0, 1) * 100}%`; b.classList.toggle('ready', s.ink >= u.cost); } else if (a) { b.querySelector('.cost').textContent = num(a.cost); b.classList.toggle('dear', !a.ready); }
+      if (b.classList.contains('next')) { const u = next; put(b.querySelector('.cost'), num(u.cost)); b.querySelector('.fill').style.transform = `scaleX(${part(clamp(s.ink / u.cost, 0, 1))})`; b.classList.toggle('ready', s.ink >= u.cost); } else if (a) { put(b.querySelector('.cost'), num(a.cost)); b.classList.toggle('dear', !a.ready); }
     }
   }
 
@@ -256,18 +258,21 @@ export function makeUI(root, canvas, view, h, sound) {
   function float(p, text, ink) { floats.push({ x: p[0], y: p[1], text, ink, t: performance.now() }); view.labels.wake(); }
 
   // ---- what the pen would do ----
-  function findNecks(sim) {
+  const findNecks = (sim) => { const out = []; for (const n of seekNecks(sim)) if (n) out.push(n); return out; };
+  function* seekNecks(sim) { // a few nodes of the river at a time
     const { river } = sim, out = [];
-    if (!river) return out;
+    if (!river) return;
     for (let i = 12; i < river.n - 12; i += 9) {
+      yield;
       const b = sim.bend(i, 110);
       if (!b || b.q < 3 || b.d > 11 * W) continue;
       const x = (river.x[b.a] + river.x[b.b]) / 2, y = (river.y[b.a] + river.y[b.b]) / 2;
       if (x < 20 || x > MX - 20 || out.some((o) => Math.hypot(o.x - x, o.y - y) < 42)) continue;
       const pl = sim.planCut(river.x[b.a], river.y[b.a], river.x[b.b], river.y[b.b]);
-      if (pl.ok) out.push({ x, y, a: [river.x[b.a], river.y[b.a]], b: [river.x[b.b], river.y[b.b]], cost: pl.cost, years: b.closing > 0.02 ? (b.d - W) / b.closing : Infinity });
+      if (!pl.ok) continue;
+      out.push({ x, y, a: [river.x[b.a], river.y[b.a]], b: [river.x[b.b], river.y[b.b]], cost: pl.cost, years: b.closing > 0.02 ? (b.d - W) / b.closing : Infinity });
+      yield out.at(-1);
     }
-    return out;
   }
   function course(g, a, b, w, ink) {
     const { river } = h.sim;
@@ -347,7 +352,7 @@ export function makeUI(root, canvas, view, h, sound) {
   }
   // A new sheet on the table: its inks, its lettering, its neighbours.
   function lay(sim) {
-    edition = sim.edition; legendKey = ''; wantKey = ' '; necks = []; closing = null; floats = [];
+    edition = sim.edition; legendKey = ''; wantKey = ' '; necks = []; closing = seeking = null; floats = [];
     const pal = PALETTES[sim.here], { ground } = sim;
     ({ ink: INK, blue: BLUE, red: RED } = pal);
     for (const [k, v] of Object.entries({ ink: INK, blue: BLUE, red: RED, paper: pal.card })) document.documentElement.style.setProperty(`--${k}`, v);
@@ -424,7 +429,7 @@ export function makeUI(root, canvas, view, h, sound) {
   addEventListener('resize', place);
 
   // ---- every frame, cheaply ----
-  let due = 0, neckAt = 0, closing = null, ink = 0, flown = '', away = null;
+  let due = 0, neckAt = 0, closing = null, seeking = null, nearest = null, waved = 0, ink = 0, flown = '', away = null;
   function frame(dt, now) {
     const sim = h.sim, s = sim.s;
     if (sim.edition !== edition) lay(sim);
@@ -436,27 +441,32 @@ export function makeUI(root, canvas, view, h, sound) {
       if (s.t - away.t > 200) say(`In ${num(s.t - away.t)} years: ${n(tally(s)[0] - away.cut, ...tally(s)[1])}, ${n(s.count.drowned - away.lost, 'town', 'towns')} lost, ${n(s.plateNo - away.plates, 'plate', 'plates')}.`, 14);
       away = null;
     }
-    const flags = sim.unknown().map((q) => q.id).join();
-    if (flags !== flown || (flags && !s.plateNo)) { flown = flags; view.labels.wake(); }
+    if (flown && !s.plateNo && now - waved > 0.05) { waved = now; view.labels.wake(); } // the first flags wave, slowly
     if (floats.length) {
       floats = floats.filter((f) => performance.now() - f.t < 1500);
       if (!view.labels.ghost) view.labels.wake();
     }
+    if (now > neckAt) { neckAt = now + 1; nearest = null; seeking = tool || h.catchup ? [].values() : seekNecks(sim); }
+    for (let i = 0; seeking && i < 3; i++) {
+      const { done, value: n } = seeking.next();
+      if (done) { seeking = null; closing = nearest; view.labels.wake(); } else if (n && n.years < (nearest?.years ?? 130) && post(n)) nearest = n;
+    }
     if (due > 0) return;
     due = 0.12;
+    const flags = sim.unknown().map((q) => q.id).join();
+    if (flags !== flown) { flown = flags; view.labels.wake(); }
     if (cart.querySelector('h1').textContent !== `The ${s.name} River`) { cart.querySelector('h1').textContent = `The ${s.name} River`; setTimeout(place, 0); }
-    cart.querySelector('.year').textContent = h.catchup ? `Surveying… ${Math.round((100 * h.catchup.done) / h.catchup.total)}%` : `Surveyed to the year ${num(Math.max(1, s.t))}`;
+    put(cart.querySelector('.year'), h.catchup ? `Surveying… ${Math.round((100 * h.catchup.done) / h.catchup.total)}%` : `Surveyed to the year ${num(Math.max(1, s.t))}`);
     [...bar.children].forEach((b, i) => b.classList.toggle('on', h.speed === SPEEDS[i]));
     neighbours(sim);
-    if (now > neckAt) { neckAt = now + 1; closing = tool || h.catchup ? null : findNecks(sim).filter((n) => n.years < 130 && post(n)).sort((p, q) => p.years - q.years)[0] ?? null; view.labels.wake(); }
     if (!note.hidden && performance.now() > noteDue) { note.hidden = true; view.glow = -1; view.touch(); view.labels.wake(); }
     const y = sim.yields();
-    legend.querySelector('.ink b').textContent = num(ink); legend.querySelector('.ink span').textContent = `ink, ${(y.lakes + y.towns + y.course + y.plates).toFixed(1)} a year`;
+    put(legend.querySelector('.ink b'), num(ink)); put(legend.querySelector('.ink span'), `ink, ${(y.lakes + y.towns + y.course + y.plates).toFixed(1)} a year`);
     redrawLegend(sim);
-    for (const b of beams) { const [p, q] = b.f(s, sim); b.x += ((p + q > 1e-6 ? q / (p + q) : 0.5) - b.x) * 0.25; b.u.style.left = `${clamp(b.x, 0.02, 0.98) * 100}%`; }
+    for (const b of beams) { const [p, q] = b.f(s, sim); b.x += ((p + q > 1e-6 ? q / (p + q) : 0.5) - b.x) * 0.25; b.u.style.transform = `translateX(${part(clamp(b.x, 0.02, 0.98))})`; }
     const w = s.want, key = w ? w.kind + w.t : '';
     if (key !== wantKey) { wantKey = key; slip.classList.toggle('none', !w); slip.querySelector('p').textContent = w ? w.ask[0].toUpperCase() + w.ask.slice(1) + '.' : 'The society is deciding.'; slip.querySelector('.pay b').textContent = w ? `${num(w.reward)} ink` : ''; const by = slip.querySelector('.pay span'); by.innerHTML = ''; for (const id of w?.by ?? []) { const c = icon(id); c.title = UNLOCKS.find((u) => u.id === id).label; by.append(c); } setTimeout(clear, 0); }
-    slip.querySelector('.meter i').style.width = `${100 * (w?.done ?? 0)}%`;
+    slip.querySelector('.meter i').style.width = part(w?.done ?? 0);
     slip.querySelector('.decline').hidden = !w || s.t - w.t < 60 || w.done >= 1;
     stamp.classList.toggle('ready', !!w && w.done >= 1);
     if (plateCount !== s.plateNo) { plateCount = s.plateNo; stamp.querySelector('.no').textContent = roman(s.plateNo + 1); foot.querySelector('[data-a=atlas]').textContent = `Atlas (${s.plateNo})`; }

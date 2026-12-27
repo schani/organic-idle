@@ -70,6 +70,7 @@ vec3 aurora(vec2 p, float t) {
 vec3 worms(vec2 p, float px, float t) {
   vec3 c = vec3(0.0); float many = uSky.z;
   float zone = smoothstep(3.0, 7.0, p.y + 5.0 * (texture(uNoise, p * 0.021 + 0.7).r - 0.5)) * smoothstep(0.42, 0.60, texture(uNoise, p * vec2(0.034, 0.05) + 0.2).r + 0.06 * many);
+  if (zone <= 0.0) return c;
   for (int i = 0; i < 2; i++) {
     float g = i == 0 ? 3.1 : 5.3; vec2 q = p * g + float(i) * 17.3, id = floor(q), f = fract(q) - 0.5; float k = hash(id), k2 = hash(id + 5.1);
     if (k > zone * (0.30 + 0.65 * many)) continue; float mag = 0.25 + 2.2 * k2 * k2 * k2;
@@ -94,7 +95,7 @@ vec3 cavern(vec2 p, float px, float sharp) {
   col += vec3(0.86, 0.98, 0.72) * beam * (0.16 + 0.16 * texture(uNoise, vec2(p.x * 0.10 + t * 0.002, p.y * 0.03 - t * 0.004)).g);
   col += worms(p, px, t) * (1.0 - 0.75 * smoothstep(0.05, 0.3, tr.b));
   a = tr.b; col = mix(col, stone * lum * (0.010 + 0.22 * smoothstep(0.3, 1.0, a) * (0.3 + m.g)), smoothstep(0.05, 0.28, a) * 0.985);
-  col += worms(p + 31.7, px, t) * smoothstep(0.05, 0.3, tr.b) * 0.8;
+  if (tr.b > 0.05) col += worms(p + 31.7, px, t) * smoothstep(0.05, 0.3, tr.b) * 0.8;
   a = tr.a; col = mix(col, stone * lum * (0.02 + 0.22 * smoothstep(0.3, 1.0, a)) + stone * spill * 0.12, smoothstep(0.05, 0.28, a) * 0.95);
   return col + uFogCol * 0.35 * exp(-p.y / 0.35);
 }
@@ -168,7 +169,7 @@ vec3 backdrop(vec2 p, float px, float sharp) {
 
 export function makeBackdrop(gl) {
   const w = 4096, h = 800, painted = {};
-  const noise = noiseTexture(gl), rt = target(gl, 1536, 512, { mips: true });
+  const noise = noiseTexture(gl), rt = target(gl, 1536, 512, { mips: 5 });
   const prog = program(gl, FULL, SKY + `
 in vec2 vUv; out vec4 o;
 void main() { vec2 p = vec2(mix(${BACK.x0.toFixed(1)}, ${BACK.x1.toFixed(1)}, vUv.x), vUv.y * ${BACK.y1.toFixed(1)}); o = vec4(backdrop(p, 0.03, 1.6), 1.0); }`);

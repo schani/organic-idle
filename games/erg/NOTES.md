@@ -29,6 +29,6 @@ A sand sea on a torus (256², one cell = 8 m), the water under it, and towns bet
 - Own expeditions pay 25 + 0.6/year lost, at most 225; finds by passers-by 6. That and the asks make the player matter.
 
 ## View
-three.js for plumbing, own shaders. Height → smoothed along crests → sharpened to 2048² → normals, doubling-max sun shadows, one bounce of light (gl/terrain.js), refreshed over eight frames. look.js and gl/houses.js dress each desert. scenes.js judges a ring of views before it cuts, and goes where the news is. Render scale adapts to hold 60 fps.
+three.js for plumbing, own shaders. Height → smoothed along crests → sharpened to 2048² → normals, doubling-max sun shadows, one bounce of light (gl/terrain.js), refreshed over eight frames. The ground is shaded once per pixel, before the scene, and laid on its mesh there. look.js and gl/houses.js dress each desert. scenes.js judges a ring of views before it cuts, and goes where the news is. Render scale follows `h.quality`.
 
 Type: Aref Ruqaa (hand) and Amiri (print), both OFL. URL: `?world=` and `?x=&z=&yaw=&tilt=&dist=&hour=&res=` pose the camera.

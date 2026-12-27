@@ -28,5 +28,5 @@ Drag tilts, shift-drag or twist rolls, wheel or pinch zooms. Space pause, 1 2 3 
 - A torn ring of the loose sheet is laid afresh only after a long calm, one ring at a time, while it is faded out.
 
 ## View
-Cells, polar map, face-on plate at screen resolution, ray march through stars, bulge and dust, then stars as points, tone curve, grain. Above zoom 2 finer stars and filaments fade in. The atlas pictures are cut from the running view (`view.snap`) and kept in IndexedDB (`album.js`). Sound is generated from births, halo and core, off until asked for.
+Cells, polar map, face-on plate at screen resolution, ray march through stars, bulge and dust, then stars as points, tone curve, grain. Map, plate and march take turns (`TURNS`), a part per frame, a dozen frames for all; in between the disc is turned on by `uLag`, and a camera that moves far has it drawn at once. Above zoom 2 finer stars and filaments fade in. The atlas pictures are cut from the running view (`view.snap`) and kept in IndexedDB (`album.js`). Sound is generated from births, halo and core, off until asked for.
 Font: Jost (OFL).

@@ -9,6 +9,6 @@ let ui = null;
 window.__view = view;
 startHost({
   module,
-  frame(h, f) { ui ??= createUi(h, view, createSound()); view.draw(h.sim, { ...f, speed: h.speed }); ui.frame(h, f); },
+  frame(h, f) { ui ??= createUi(h, view, createSound()); view.draw(h.sim, { ...f, speed: h.speed, quality: h.quality }); ui.frame(h, f); },
   onEvents(ev) { ui?.events(ev); },
 });

@@ -1,9 +1,9 @@
 // The opened log: a height field of brood cells, pots and wood, lit from the upper left. Newest brood stands highest.
 export const HOLLOW_FS = `
-in vec2 uv;out vec4 o;
+in vec2 uv;layout(location=0) out vec4 o;layout(location=1) out vec4 oS;
 uniform vec2 uRes;uniform vec4 uCam;uniform vec2 uGrid;uniform vec2 uSpan;
-uniform sampler2D uD0,uD1,uD2,uShadow,uNoise;
-uniform vec3 uLight,uFront;uniform float uTime,uLens;
+uniform sampler2D uD0,uD1,uD2,uNoise;
+uniform vec3 uLight,uFront;uniform float uTime;
 const float HY=.8660254;
 ivec2 cellOf(vec2 p,out vec2 c){
   vec2 s=vec2(1.,HY*2.);p.y-=.57735;p.x-=1.;vec2 a=round(p/s)*s,b=(round((p-s*.5)/s))*s+s*.5;vec2 da=p-a,db=p-b;c=dot(da,da)<dot(db,db)?a:b;
@@ -30,7 +30,6 @@ Hit field(vec2 p){
     float op=t.k==4?.46:t.k==6?.78:(1.-d.b)*.50;if(t.k!=5&&r<op)t.h=t.h*.99-(.62*smoothstep(op,op-.16,r));if(r>1.){t.k=0;t.h=0.;}}
   t.h=max(t.h,fl);return t;
 }
-vec3 heat(float t){t=clamp(t,0.,1.);return mix(mix(vec3(.02,.03,.16),vec3(.42,.05,.36),smoothstep(0.,.45,t)),mix(vec3(.95,.32,.06),vec3(1.,.95,.62),smoothstep(.72,1.,t)),smoothstep(.4,.78,t));}
 void main(){
   vec2 sp=(uv-.5)*uRes*vec2(1.,-1.),p=uCam.xy+sp/uCam.z;float px=1./uCam.z;
   float in_=cave(p);vec2 lit=normalize(vec2(-.55,-.83));vec3 F=uFront,Lb=uLight;vec3 col;
@@ -48,7 +47,7 @@ void main(){
     vec3 K=normalize(vec3(lit*.86,.62));
     // shade thrown by whatever stands higher toward the window
     float sh=1.,ao=0.;for(int k=1;k<9;k++){float s=float(k)*.17;float h=field(p+lit*s).h;sh=min(sh,1.-smoothstep(0.,.5,(h-t.h-s*.78)*2.2));if(k<6)ao+=max(0.,h-t.h)*.10;}
-    float bee=texture(uShadow,uv).r;vec4 d0=D0(t.id),d1=D1(t.id);float seed=hash(vec2(t.id));vec4 nz=texture(uNoise,p*.11),nf=texture(uNoise,p*.47+.3);
+    vec4 d0=D0(t.id),d1=D1(t.id);float seed=hash(vec2(t.id));vec4 nz=texture(uNoise,p*.11),nf=texture(uNoise,p*.47+.3);
     float dif=max(0.,dot(n,K))*sh;vec3 H=normalize(K+vec3(0,0,1));float sp_=max(0.,dot(n,H));float gl=.10;vec3 alb=vec3(.10,.052,.028)*(.6+.9*nz.x),glow=vec3(0.);
     if(t.k==0||t.k==8){ // the floor: sheets of dark cerumen, props and strands
       float s1=smoothstep(.06,.0,abs(texture(uNoise,p*.024+.2).x-.5)),s2=smoothstep(.05,.0,abs(texture(uNoise,p*.041+.6).x-.5));alb=mix(alb,vec3(.30,.155,.075),.65*s1+.45*s2);if(t.k==8)alb=mix(alb,vec3(.42,.29,.17),.5*smoothstep(.5,.3,length(t.q))*(.4+nf.x));gl=.18;
@@ -70,11 +69,9 @@ void main(){
     float occ=1./(1.+2.2*ao);
     col=alb*(F*(.40+.10*n.y)*occ+F*1.75*dif*vec3(1.,.93,.80)+Lb*.10*occ)+glow*(.55+.45*sh);
     col+=F*(pow(sp_,30.)*.20+pow(sp_,160.)*1.1*gl)*gl*sh;
-    col*=1.-.55*bee;
     // the lip of the log shades what lies under it, most on the side the light comes from
     float lip=exp(-in_*.55);col*=1.-.72*lip;float open_=smoothstep(0.,3.2,cave(p+lit*2.6));col*=mix(.42,1.,open_);
   }
   vec2 gp=(p/uSpan-vec2(.40,.34))*vec2(1.,.72);col*=.62+.62*exp(-dot(gp,gp)*2.6);
-  o=vec4(col,1.);
-  if(uLens>.01&&in_>0.){vec2 cl;float val=D2(cellOf(p,cl)).r;float lum=dot(o.rgb,vec3(.3,.55,.15));o.rgb=mix(o.rgb,heat(val)*(.30+1.5*lum),uLens*.84);}
+  o=vec4(col,1.);oS=vec4(vec3(in_<0.?0.:.55),0.);
 }`;

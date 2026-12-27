@@ -4,7 +4,7 @@ import * as arbor from './arbor.js';
 import * as G from './glsl.js';
 import { PALETTE } from './palette.js';
 
-const STRIDE = 8, ROOM = [560, 420, 240, 190], LAMP = N, PEND = N + 1, BEATS = 7, IDS = 1240;
+const STRIDE = 8, ROOM = [560, 420, 240, 190], LAMP = N, PEND = N + 1, BEATS = 7, IDS = 1240, WARM = 16, GLOW = 29, BODY = 13, NEAR = 2000;
 const lerp = (a, b, t) => a + (b - a) * t;
 const hash = (i) => { const x = Math.sin(i * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
 
@@ -48,7 +48,8 @@ export function createView(canvas) {
   const quad = () => { gl.bindVertexArray(null); gl.drawArrays(gl.TRIANGLES, 0, 3); };
 
   const stroke = prog(G.strokeVS, G.strokeFS), spark = prog(G.sparkVS, G.sparkFS), dust = prog(G.dustVS, G.dustFS), flare = prog(G.flareVS, G.flareFS);
-  const down = prog(G.quadVS, G.downFS), up = prog(G.quadVS, G.upFS), ground = prog(G.quadVS, G.groundFS), compose = prog(G.quadVS, G.composeFS);
+  const down = prog(G.quadVS, G.downFS), up = prog(G.quadVS, G.upFS), ground = prog(G.quadVS, G.groundFS), roughen = prog(G.quadVS, G.roughFS), compose = prog(G.quadVS, G.composeFS);
+  let panelled = null, inlaid = null;   // compose in two passes, made when first needed
 
   // ---- a buffer of strokes, drawn as one long strip ----
   function strip(cap) {
@@ -62,8 +63,18 @@ export function createView(canvas) {
     gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 1, gl.FLOAT, false, S, 24);
     gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, false, S, 28);
     gl.bindVertexArray(null);
-    return { f, b, vao, vbo, cap, send(from, n) { gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferSubData(gl.ARRAY_BUFFER, from * 2 * S, f, from * 2 * STRIDE, n * 2 * STRIDE); } };
+    // (to WebGL a length of 0 means everything)
+    return { f, b, vao, vbo, cap, wipe(from, n) { f.fill(0, from * 2 * STRIDE, (from + n) * 2 * STRIDE); }, send(from, n) { if (!n) return; gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferSubData(gl.ARRAY_BUFFER, from * 2 * S, f, from * 2 * STRIDE, n * 2 * STRIDE); } };
   }
+  // pieces of a strip, gathered and then drawn at once; what lies between plots is empty, so near neighbours go as one
+  const many = gl.getExtension('WEBGL_multi_draw'), firsts = new Int32Array(N * 2), counts = new Int32Array(N * 2);
+  let pieces = 0;
+  const piece = (from, n) => { const p = pieces - 1; if (p >= 0 && from * 2 - firsts[p] - counts[p] < NEAR) counts[p] = (from + n) * 2 - firsts[p]; else { firsts[pieces] = from * 2; counts[pieces++] = n * 2; } };
+  const drawPieces = () => {
+    if (many && pieces) many.multiDrawArraysWEBGL(gl.TRIANGLE_STRIP, firsts, 0, counts, 0, pieces);
+    else for (let q = 0; q < pieces; q++) gl.drawArrays(gl.TRIANGLE_STRIP, firsts[q], counts[q]);
+    pieces = 0;
+  };
   const TONE = [0.60, 0.80, 0.55, 0.32];
   // writes strands at `at`; returns the next free point. mat: tone, kind, etching angle, part
   function lay(buf, at, end, strands, c, speed) {
@@ -97,11 +108,11 @@ export function createView(canvas) {
 
   // ---- state ----
   const view = { css: [1, 1], dpr: 1, tall: false, lamp: { x: 0.5, y: 0.3, tx: 0.5, ty: 0.3, idle: 99, k: 1 }, sel: -1, hud: null, trace: null, caption: null, thread: null, starts: false, veil: false, guide: null, dim: 0, cells: [], pal: PALETTE.home };
-  let sim = null, limbs, axons, extra, order = [], ranges = {}, slots = null, plots = null, mindNow = null, ghosts = [], seams = null, seamKey = '', relief = null, reliefDirty = true, gr = null, E = [];
+  let sim = null, limbs, axons, extra, order = [], plots = null, mindNow = null, ghosts = [], seams = null, seamKey = '', relief = null, reliefDirty = true, gr = null, rough = null, lit = null, E = [], quality = 1;
   const spikes = new Float32Array(IDS * 4).fill(-1e4), seen = new Int32Array(N);
   const blank = tex(1, 1, ...RGBA8, gl.NEAREST, new Uint8Array(4));
   const spikeT = tex(40, 31, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST);
-  let bodyT = null, vt = 0, scan = 0, age = 0, lastFlush = 0, cool = 0, seenLamp = 0, seenBeat = 0;
+  let bodyT = null, vt = 0, scan = 0, age = 0, lastFlush = 0, cool = 0, seenLamp = 0, seenBeat = 0, seenT = -1, sparked = true;
   const bodyData = new Uint8Array(GX * GY * 4), nod = new Float32Array(GX * GY), tally = new Uint8Array(GX * GY);
 
   // sheet → panel units (height 1 wide, or width 1 tall) → pixels
@@ -118,21 +129,28 @@ export function createView(canvas) {
     // the sheet is let out a little to fill its frame
     const wasLong = view.map?.long; view.map = { s, ox, oy, long, k: long / W };
     view.xf = [2 * s / w, -2 * s / h, 2 * ox / w - 1, 1 - 2 * oy / h];
-    view.px = s * dpr;
     // uv → panel units
     view.wo = [w / s, -h / s, -ox / s, (h - oy) / s];
-    drop(relief); drop(gr); E.forEach(drop);
-    const cw = canvas.width, ch = canvas.height;
+    buffers(); view.onLayout?.();
+    if (limbs && (was !== tall || Math.abs(long - wasLong) > 0.02)) build();
+    return view;
+  }
+  // everything the panel is painted in, at `quality` of the canvas's own pixels
+  const sharp = () => view.dpr * quality;
+  function buffers() {
+    [relief, gr, rough, lit, ...E].forEach(drop);
+    view.px = view.map.s * sharp();
+    const cw = Math.round(canvas.width * quality), ch = Math.round(canvas.height * quality);
     relief = target(cw, ch, [RGBA8, RGBA8]);
     gr = target(cw, ch, [RGBA8]);
+    rough = target(Math.ceil(canvas.width / view.dpr), Math.ceil(canvas.height / view.dpr), [RGBA8]);
+    lit = quality < 1 ? target(cw, ch, [HDR]) : null;
     E = [];
-    const half = cw * ch > 2.6e6 ? 1 : 0;
+    const half = canvas.width * canvas.height > 2.6e6 ? 1 : 0;
     view.fine = half ? 0.5 : 1;
     for (let k = 0, a = cw >> half, b = ch >> half; k < 8 - half; k++) { E.push(target(Math.max(2, a), Math.max(2, b), [HDR])); a >>= 1; b >>= 1; }
     paintGround();
-    reliefDirty = true; view.onLayout?.();
-    if (limbs && (was !== tall || Math.abs(long - wasLong) > 0.02)) build();
-    return view;
+    reliefDirty = true;
   }
   view.toPanel = (x, y) => [(x - view.map.ox) / view.map.s, (y - view.map.oy) / view.map.s];
   view.toWorld = (x, y) => { const [a, b] = view.toPanel(x, y); const { long } = view.map; return view.tall ? { x: b / long, y: a } : { x: a / long, y: b }; };
@@ -140,9 +158,14 @@ export function createView(canvas) {
   view.fromSim = (x, y) => { const [a, b] = panel(x, y); return [a * view.map.s + view.map.ox, b * view.map.s + view.map.oy]; };
 
   function paintGround() {
-    gl.bindFramebuffer(gl.FRAMEBUFFER, gr.f); gl.viewport(0, 0, gr.w, gr.h); gl.disable(gl.BLEND);
-    gl.useProgram(ground.p); gl.uniform4f(ground.u.u_wo, ...view.wo); gl.uniform1f(ground.u.u_px, view.px / view.dpr);
-    quad();
+    const m = view.mount, [w, h] = view.css, { s, ox, oy } = view.map;
+    gl.disable(gl.BLEND);
+    for (const [to, pr] of [[gr, ground], [rough, roughen]]) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, to.f); gl.viewport(0, 0, to.w, to.h);
+      gl.useProgram(pr.p); gl.uniform4f(pr.u.u_wo, ...view.wo); gl.uniform1f(pr.u.u_px, view.px / sharp()); gl.uniform1f(pr.u.u_day, view.pal.day);
+      if (pr === roughen) gl.uniform4f(pr.u.u_frame, m.l - ox, m.t - oy, w - m.r - ox, h - m.b - oy);
+      quad();
+    }
   }
 
   // ---- raising the gold ----
@@ -156,10 +179,10 @@ export function createView(canvas) {
     const strands = new Map(order.map((c) => [c.i, arbor.body(c)])), most = [9000, 700, 120, 60];
     for (const c of order) most[c.tier] = Math.max(most[c.tier], Math.ceil(count(strands.get(c.i)) * 1.1));
     if (limbs) for (const b of [limbs, axons, extra]) { gl.deleteBuffer(b.vbo); gl.deleteVertexArray(b.vao); }
-    plots = [0, 1, 2, 3].map((t) => ({ free: Array.from({ length: order.filter((c) => c.tier === t).length + SPARES[t] }, (_, q) => q).reverse() }));
-    let at = 0, ax = 0; ranges = { limbs: [], axons: [] }; slots = new Map();
-    plots.forEach((p, t) => { p.size = most[t]; p.at = at; p.ax = ax; ranges.limbs[t] = [at, most[t] * p.free.length]; ranges.axons[t] = [ax, ROOM[t] * p.free.length]; at += ranges.limbs[t][1]; ax += ranges.axons[t][1]; });
-    limbs = strip(at); axons = strip(ax); limbs.used = at; axons.used = ax;
+    plots = [0, 1, 2, 3].map((t) => ({ held: [], free: Array.from({ length: order.filter((c) => c.tier === t).length + SPARES[t] }, (_, q) => q).reverse() }));
+    let at = 0, ax = 0;
+    plots.forEach((p, t) => { p.size = most[t]; p.at = at; p.ax = ax; at += most[t] * p.free.length; ax += ROOM[t] * p.free.length; });
+    limbs = strip(at); axons = strip(ax);
     for (const c of order) plant(c, strands.get(c.i), false);
     for (const c of order) wire(c, false);
     limbs.send(0, at); axons.send(0, ax);
@@ -170,29 +193,30 @@ export function createView(canvas) {
     extra.ink = lay(extra, 0, extra.cap, ink, { i: 2000, kind: 0, tier: 3 }, 1);
     extra.used = extra.ink; extra.send(0, extra.used); extra.lamp = extra.pend = false;
     ghosts = []; seamKey = '';
-    seen.set(sim.mind.A.last); spikes.fill(-1e4);
+    seen.set(sim.mind.A.last); spikes.fill(-1e4); seenT = -1; sparked = true;
     reliefDirty = true;
   }
   function plant(c, strands = arbor.body(c), send = true) {
     const p = plots[c.tier], q = p.free.pop();
     if (q === undefined) return false;
-    c.plot = q; c.from = p.at + q * p.size; c.n = lay(limbs, c.from, c.from + p.size, strands, c, 0.09) - c.from;
-    if (send) limbs.send(c.from, p.size);
-    slots.set(c.i, { at: p.ax + q * ROOM[c.tier], n: ROOM[c.tier], key: [] });
+    p.held[q] = c; c.plot = q; c.from = p.at + q * p.size; c.n = lay(limbs, c.from, c.from + p.size, strands, c, 0.09) - c.from;
+    if (send) limbs.send(c.from, c.n);
+    c.slot = { at: p.ax + q * ROOM[c.tier], n: 0, late: 0, key: [] };
     return true;
   }
   function uproot(c) {
-    const p = plots[c.tier], sl = c.slot ?? slots.get(c.i);
-    limbs.f.fill(0, c.from * 2 * STRIDE, (c.from + p.size) * 2 * STRIDE); limbs.send(c.from, p.size);
-    axons.f.fill(0, sl.at * 2 * STRIDE, (sl.at + sl.n) * 2 * STRIDE); axons.send(sl.at, sl.n);
-    p.free.push(c.plot);
+    const p = plots[c.tier];
+    limbs.wipe(c.from, c.n); limbs.send(c.from, c.n);
+    axons.wipe(c.slot.at, c.slot.n); axons.send(c.slot.at, c.slot.n);
+    p.held[c.plot] = null; p.free.push(c.plot);
   }
-  function wire(c, send = true) {
-    const sl = slots.get(c.i), r = arbor.wire(c, view.cells, sim);
-    sl.key = r.key;
-    axons.f.fill(0, sl.at * 2 * STRIDE, (sl.at + sl.n) * 2 * STRIDE);
-    lay(axons, sl.at, sl.at + sl.n, r.strands, c, P.speed * 1.35);
-    if (send) axons.send(sl.at, sl.n);
+  function wire(c, send = true, r = arbor.wire(c, view.cells, sim)) {
+    const sl = c.slot, was = sl.n, strands = r.strands(), speed = P.speed * 1.35;
+    sl.key = r.key; sl.late = 0;   // late: when a spike reaches the farthest tip
+    for (const st of strands) for (const s of st.s) sl.late = Math.max(sl.late, s / speed);
+    sl.n = lay(axons, sl.at, sl.at + ROOM[c.tier], strands, c, speed) - sl.at;
+    if (sl.n < was) axons.wipe(sl.at + sl.n, was - sl.n);
+    if (send) axons.send(sl.at, Math.max(was, sl.n));
   }
   // Cells die, are born and grow; branches come and go. Redraw what has changed, a few at a time.
   function tendCells(now) {
@@ -207,22 +231,19 @@ export function createView(canvas) {
       if (c) {
         order.splice(order.indexOf(c), 1);
         // a great one goes slowly, from the tips inward
-        if (c.tier === 0 && c.since !== since[i]) { c.slot = slots.get(i); c.dying = now; ghosts.push(c); } else uproot(c);
+        if (c.tier === 0 && c.since !== since[i]) { c.dying = now; ghosts.push(c); } else uproot(c);
       }
       view.cells[i] = d; order.push(d); plant(d); wire(d);
       if (d.tier === 0) { d.born = now; d.from0 = c && c.tier === 0 && c.since === d.since ? c.R / d.R : 0; }
-      for (const [j, sl] of slots) if (j !== i && sl.key.includes(i)) sl.key = [-1];
+      for (const o of order) if (o !== d && o.slot.key.includes(i)) o.slot.key = [-1];
       changed = true;
       if (d.tier === 0) break;
     }
     for (let q = 0; q < 4; q++) {
-      const c = order[scan = (scan + 1) % order.length], sl = slots.get(c.i), r = arbor.wire(c, view.cells, sim);
+      const c = order[scan = (scan + 1) % order.length], sl = c.slot, r = arbor.wire(c, view.cells, sim);
       const kept = r.key.filter((k) => sl.key.includes(k)).length;
       if (kept >= sl.key.length - (c.tier > 1 ? 1 : 2) && kept >= r.key.length - 2 && sl.key[0] !== -1) continue;
-      sl.key = r.key;
-      axons.f.fill(0, sl.at * 2 * STRIDE, (sl.at + sl.n) * 2 * STRIDE);
-      lay(axons, sl.at, sl.at + sl.n, r.strands, c, P.speed * 1.35);
-      axons.send(sl.at, sl.n);
+      wire(c, true, r);
       changed = true;
     }
     return changed;
@@ -316,16 +337,17 @@ export function createView(canvas) {
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(stroke.p); gl.uniform4f(stroke.u.u_xf, ...view.xf); gl.uniform1f(stroke.u.u_px, view.px);
-    const fine = view.dpr * Math.min(1, Math.max(0.55, view.map.s / 700));
-    const go = (buf, from, n, gap, tone, grow = 1e9) => { if (!n) return; gl.bindVertexArray(buf.vao); gl.uniform1f(stroke.u.u_gap, gap * fine * (view.pal.day ? 0.3 : 1)); gl.uniform1f(stroke.u.u_tone, tone); gl.uniform1f(stroke.u.u_grow, grow); gl.drawArrays(gl.TRIANGLE_STRIP, from * 2, n * 2); };
+    const fine = sharp() * Math.min(1, Math.max(0.55, view.map.s / 700));
+    const go = (buf, from, n, gap, tone, grow = 1e9) => { if (!n) return; gl.bindVertexArray(buf.vao); gl.uniform1f(stroke.u.u_gap, gap * fine * (view.pal.day ? 0.3 : 1)); gl.uniform1f(stroke.u.u_tone, tone); gl.uniform1f(stroke.u.u_grow, grow); if (pieces) drawPieces(); else gl.drawArrays(gl.TRIANGLE_STRIP, from * 2, n * 2); };
+    const all = (t, buf, gap, tone) => { for (const c of plots[t].held) if (c) buf === limbs ? piece(c.from, c.n) : piece(c.slot.at, c.slot.n); go(buf, 0, pieces, gap, tone); };
     go(extra, 0, extra.ink, 0, 0);
-    for (const t of [3, 2]) { go(axons, ...ranges.axons[t], 0, 1); go(limbs, ...ranges.limbs[t], 0, 1); }
-    go(axons, ...ranges.axons[1], 0, 1); go(limbs, ...ranges.limbs[1], 1, 0); go(limbs, ...ranges.limbs[1], 0, 1);
-    go(axons, ...ranges.axons[0], 0, 1);
+    for (const t of [3, 2]) { all(t, axons, 0, 1); all(t, limbs, 0, 1); }
+    all(1, axons, 0, 1); all(1, limbs, 1, 0); all(1, limbs, 0, 1);
+    all(0, axons, 0, 1);
     for (const k of ['lamp', 'pend']) if (extra[k]) { go(extra, ...extra[k], 1, 0); go(extra, ...extra[k], 0, 1); }
     const now = performance.now() / 1000, reach = (c) => c.R * 2.2 / 0.09;
     for (const c of ghosts) { const g = reach(c) * Math.max(0, 1 - (now - c.dying) / 7); go(axons, c.slot.at, c.slot.n, 0, 0.5, g * 2); go(limbs, c.from, c.n, 0, 0.45, g); }
-    for (const c of order) if (c.tier === 0) { const f = c.born ? Math.min(1, c.from0 + (1 - c.from0) * (now - c.born) / 6) : 1, g = f < 1 ? reach(c) * f : 1e9, sl = slots.get(c.i); if (g < 1e9) go(axons, sl.at, sl.n, 0, 1, g * 3); go(limbs, c.from, c.n, 2, 0, g); go(limbs, c.from, c.n, 0, 1, g); }
+    for (const c of order) if (c.tier === 0) { const f = c.born ? Math.min(1, c.from0 + (1 - c.from0) * (now - c.born) / 6) : 1, g = f < 1 ? reach(c) * f : 1e9, sl = c.slot; if (g < 1e9) go(axons, sl.at, sl.n, 0, 1, g * 3); go(limbs, c.from, c.n, 2, 0, g); go(limbs, c.from, c.n, 0, 1, g); }
     if (seams && seams.used) { go(seams, 0, seams.used, 2.2, 0); go(seams, 0, seams.used, 0, 1); }
     gl.disable(gl.BLEND);
     for (const c of ghosts) if (now - c.dying > 7) uproot(c);
@@ -369,7 +391,7 @@ export function createView(canvas) {
     while (trail.length > 4000 || (trail.length && now - trail[0][4] > 7)) trail.shift();
     for (const p of trail) { const a = now - p[4]; put(p[0], p[1] + a * a * 0.0006, p[2], p[3], Math.max(0, 1 - a / 7) * p[5], (Math.exp(-a * 1.6) * 0.75 + 0.25 * Math.max(0, 1 - a / 7)) * p[5]); }
     dustN = n;
-    gl.bindBuffer(gl.ARRAY_BUFFER, dustB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, dp, 0, n * 8);
+    if (n) { gl.bindBuffer(gl.ARRAY_BUFFER, dustB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, dp, 0, n * 8); }
   }
   view.shine = (id) => { shine = { id, at: performance.now() / 1000 }; };
 
@@ -379,14 +401,17 @@ export function createView(canvas) {
   function listen(h, dt) {
     const { s, A } = sim.mind, pace = 10 * Math.min(2.2, Math.max(h.speed, 0) || 0);
     vt += dt * pace;
-    const push = (id, late) => { const o = id * 4; spikes[o + 3] = spikes[o + 2]; spikes[o + 2] = spikes[o + 1]; spikes[o + 1] = spikes[o]; spikes[o] = vt + late; };
+    const push = (id, late) => { const o = id * 4; spikes[o + 3] = spikes[o + 2]; spikes[o + 2] = spikes[o + 1]; spikes[o + 1] = spikes[o]; spikes[o] = vt + late; sparked = true; };
     for (let i = 0; i < N; i++) if (A.last[i] !== seen[i]) { seen[i] = A.last[i]; push(i, hash(i + A.last[i]) * 0.9); }
     if (s.lamp && s.lamp.t !== seenLamp) { seenLamp = s.lamp.t; if (s.t - seenLamp < 50) push(LAMP, 0); }
     if (s.pendulum) {
       const beat = s.pendulum.last; 
       if (beat !== seenBeat) { seenBeat = beat; for (let q = 0; q < BEATS; q++) push(PEND + q, q * 0.5); }
     }
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, spikeT); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 40, 31, gl.RGBA, gl.FLOAT, spikes);
+    gl.activeTexture(gl.TEXTURE0);
+    if (sparked) { gl.bindTexture(gl.TEXTURE_2D, spikeT); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 40, 31, gl.RGBA, gl.FLOAT, spikes); sparked = false; }
+    if (s.t === seenT) return;
+    seenT = s.t;
     // blood and calm under the lacquer
     nod.fill(0); if (s.arms.length) { tally.fill(0); for (let i = 0; i < BORN; i++) { const c = sim.mind.pat[i], z = sim.mind.zoneOf[i], o = z ? s.arms[z - 1] : s; nod[c] += Math.min(1, o.deep + 0.7 * o.dream); tally[c]++; } for (let c = 0; c < GX * GY; c++) if (tally[c]) nod[c] /= tally[c]; }
     const gw = view.tall ? GY : GX, gh = view.tall ? GX : GY;
@@ -406,11 +431,28 @@ export function createView(canvas) {
   }
   view.point = (x, y) => { const [a, b] = view.toPanel(x, y); view.lamp.tx = a; view.lamp.ty = b; view.lamp.idle = 0; };
 
+  // the panel in its light, d device pixels to a CSS pixel
+  function show(c, to, d, now) {
+    const { s } = sim.mind, m = view.mount, [w, hh] = view.css, cw = to ? to.w : canvas.width, ch = to ? to.h : canvas.height;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to && to.f); gl.viewport(0, 0, cw, ch);
+    gl.useProgram(c.p);
+    Object.entries({ u_g0: relief.t[0], u_g1: relief.t[1], u_gr: gr.t[0], u_rough: rough.t[0], u_e: E[0].t[0], u_b: E[view.fine < 1 ? 1 : 2].t[0], u_b2: E[view.fine < 1 ? 3 : 4].t[0], u_body: bodyT.t, u_hud: view.hud?.tex ?? blank, u_trace: view.trace?.tex ?? blank, u_cap: view.caption?.tex ?? blank, u_panel: lit?.t[0] }).forEach(([name, t], q) => { if (c.u[name]) bind(c, name, q, t); });
+    gl.uniform4f(c.u.u_wo, ...view.wo); gl.uniform4f(c.u.u_lamp, view.lamp.x, view.lamp.y, 0.34, lerp(1.25, 0.62, cool) * (1 - 0.25 * Math.max(0, s.tired - 0.5) * (1 - cool)));
+    gl.uniform4f(c.u.u_frame, m.l * d, m.t * d, (w - m.r) * d, (hh - m.b) * d);
+    for (const [l, u] of [[view.hud, c.u.u_hdr], [view.trace, c.u.u_trc], [view.caption, c.u.u_cpr]]) { const r = l?.rect ?? [-9, -9, 1, 1]; gl.uniform4f(u, r[0] * d, r[1] * d, r[2] * d, r[3] * d); }
+    gl.uniform1f(c.u.u_cpa, view.caption?.alpha ?? 0);
+    gl.uniform2f(c.u.u_res, cw, ch); gl.uniform1f(c.u.u_px, view.px / sharp() * d); gl.uniform1f(c.u.u_dpr, d); gl.uniform1f(c.u.u_cool, cool); gl.uniform1f(c.u.u_time, now % 10); gl.uniform1f(c.u.u_hush, hush); gl.uniform1f(c.u.u_day, view.pal.day); gl.uniform1f(c.u.u_dim, 1 - view.dim);
+    paint(c, ['u_gold', 'u_pale', 'u_bole', 'u_moon', 'u_under', 'u_worn', 'u_lampc', 'u_inkc', 'u_fire']);
+    gl.uniform4f(c.u.u_sheet, 0, 0, view.tall ? 1 : view.map.long, view.tall ? view.map.long : 1);
+    quad();
+  }
+
   view.frame = (h, { dt, now }) => {
     if (gl.isContextLost()) return;
     if (h.sim.mind !== mindNow) { sim = h.sim; mindNow = sim.mind; view.pal = PALETTE[sim.mind.s.world]; runs.clear(); trail.length = 0; heads.clear(); if (!relief) layout(); else paintGround(); build(); }
     const { s } = sim.mind;
     if (canvas.clientWidth !== view.css[0] || canvas.clientHeight !== view.css[1]) layout();
+    if ((h.quality ?? 1) !== quality) { quality = h.quality ?? 1; buffers(); }
     cool += ((s.arms.length ? 0.35 : 1) * Math.min(1, s.deep + 0.72 * s.dream) - cool) * Math.min(1, dt * 0.7);
     gifts();
     listen(h, dt); lampMoves(dt, now);
@@ -424,7 +466,17 @@ export function createView(canvas) {
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
     gl.useProgram(spark.p); gl.uniform4f(spark.u.u_xf, ...view.xf); gl.uniform1f(spark.u.u_px, view.px * view.fine); gl.uniform1f(spark.u.u_now, vt); gl.uniform1f(spark.u.u_sel, view.sel); gl.uniform1f(spark.u.u_hush, hush); paint(spark, ['u_e0', 'u_e1', 'u_i0', 'u_i1', 'u_ember']);
     bind(spark, 'u_spk', 0, spikeT);
-    for (const b of [axons, limbs]) { gl.bindVertexArray(b.vao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, b.used * 2); }
+    // only what shines: an axon until the spike has left it, branches while WARM, the body (last in its plot) while it GLOWs
+    for (const b of [axons, limbs]) {
+      for (const p of plots) for (const c of p.held) {
+        if (!c) continue;
+        const ago = c.i === view.sel ? -1 : vt - spikes[c.i * 4];
+        if (b === axons) { if (ago < c.slot.late + 6) piece(c.slot.at, c.slot.n); }
+        else if (ago < WARM) piece(c.from, c.n);
+        else if (ago < GLOW) { const n = Math.min(c.n, BODY); piece(c.from + c.n - n, n); }
+      }
+      gl.bindVertexArray(b.vao); drawPieces();
+    }
     if (extra.used > extra.ink) { gl.bindVertexArray(extra.vao); gl.drawArrays(gl.TRIANGLE_STRIP, extra.ink * 2, (extra.used - extra.ink) * 2); }
     flares();
     gl.disable(gl.BLEND);
@@ -443,20 +495,10 @@ export function createView(canvas) {
       gl.bindTexture(gl.TEXTURE_2D, l.tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, l.canvas); l.dirty = false;
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     }
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
-    const c = compose, d = view.dpr, m = view.mount, [w, hh] = view.css;
-    gl.useProgram(c.p);
-    ['u_g0', 'u_g1', 'u_gr', 'u_e', 'u_b', 'u_b2', 'u_body'].forEach((name, q) => bind(c, name, q, [relief.t[0], relief.t[1], gr.t[0], E[0].t[0], E[view.fine < 1 ? 1 : 2].t[0], E[view.fine < 1 ? 3 : 4].t[0], bodyT.t][q]));
-    bind(c, 'u_hud', 7, view.hud?.tex ?? blank); bind(c, 'u_trace', 8, view.trace?.tex ?? blank); bind(c, 'u_cap', 9, view.caption?.tex ?? blank);
-    gl.uniform4f(c.u.u_wo, ...view.wo); gl.uniform4f(c.u.u_lamp, view.lamp.x, view.lamp.y, 0.34, lerp(1.25, 0.62, cool) * (1 - 0.25 * Math.max(0, s.tired - 0.5) * (1 - cool)));
-    gl.uniform4f(c.u.u_frame, m.l * d, m.t * d, (w - m.r) * d, (hh - m.b) * d);
-    for (const [l, u] of [[view.trace, c.u.u_trc], [view.caption, c.u.u_cpr]]) { const r = l?.rect ?? [-9, -9, 1, 1]; gl.uniform4f(u, r[0] * d, r[1] * d, r[2] * d, r[3] * d); }
-    gl.uniform1f(c.u.u_cpa, view.caption?.alpha ?? 0);
-    gl.uniform2f(c.u.u_res, canvas.width, canvas.height); gl.uniform1f(c.u.u_px, view.px); gl.uniform1f(c.u.u_dpr, d); gl.uniform1f(c.u.u_cool, cool); gl.uniform1f(c.u.u_time, now % 10); gl.uniform1f(c.u.u_hush, hush); gl.uniform1f(c.u.u_day, view.pal.day); gl.uniform1f(c.u.u_dim, 1 - view.dim);
-    paint(c, ['u_gold', 'u_pale', 'u_bole', 'u_moon', 'u_under', 'u_worn', 'u_lampc', 'u_inkc', 'u_fire']);
-    gl.uniform4f(c.u.u_sheet, 0, 0, view.tall ? 1 : view.map.long, view.tall ? view.map.long : 1);
-    quad();
+    if (quality < 1) { panelled ??= prog(G.quadVS, G.panelFS); inlaid ??= prog(G.quadVS, G.inlayFS); show(panelled, lit, sharp(), now); show(inlaid, null, view.dpr, now); }
+    else show(compose, null, view.dpr, now);
 
+    const d = view.dpr, m = view.mount, [w, hh] = view.css;
     sift(dt, now);
     if (dustN && !view.veil) {
       gl.enable(gl.SCISSOR_TEST); gl.scissor(m.l * d, m.b * d, (w - m.l - m.r) * d, (hh - m.t - m.b) * d);

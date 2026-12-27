@@ -27,6 +27,17 @@ export function createWall(root, { view, act, sound, sim }) {
     if (c.scale !== scale) { c.scale = scale; c.image = view.portrait(c.cloth, scale); }
     return c.image;
   };
+  /** Portraits are large: once nobody looks at them any more, they go. */
+  let gone = 0;
+  function leave() {
+    clearTimeout(gone);
+    gone = setTimeout(() => {
+      if (api.busy) return;
+      const kept = new Set(sim().state.wall.map((p) => p.id));
+      rail.replaceChildren(); show.replaceChildren();
+      for (const [id, c] of cache) if (kept.has(id)) c.image = c.scale = null; else cache.delete(id);
+    }, 20000);
+  }
   close.onclick = () => { sound.paper(); api.close(); };
   rail.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { rail.scrollLeft += e.deltaY; e.preventDefault(); } }, { passive: false });
 
@@ -77,8 +88,8 @@ export function createWall(root, { view, act, sound, sim }) {
       if (!list.length) rail.append(el('p', 'bare-wall', sim().state.owned.includes('shears') ? 'Nothing hangs here yet. Cut a piece from the loom.' : 'Nothing hangs here yet. First, shears.'));
       wall.classList.add('on'); api.isOpen = true; rail.scrollLeft = 0; fill(jobs);
     },
-    close() { if (show.classList.contains('on')) { api.lower(); return; } wall.classList.remove('on'); api.isOpen = false; },
-    lower() { show.classList.remove('on'); setTimeout(() => { if (!show.classList.contains('on')) show.replaceChildren(); }, 500); if (wall.classList.contains('on')) api.open(); },
+    close() { if (show.classList.contains('on')) { api.lower(); return; } wall.classList.remove('on'); api.isOpen = false; leave(); },
+    lower() { show.classList.remove('on'); setTimeout(() => { if (!show.classList.contains('on')) show.replaceChildren(); }, 500); if (wall.classList.contains('on')) api.open(); else leave(); },
     /** One carpet, as large as the room allows. Fresh from the loom it unrolls. */
     present(p, calm) {
       const c = loaded(p), stage = el('div', 'stage'), cloth = el('div', 'cloth'), side = el('div', 'side'), tall = view.layout.tall;

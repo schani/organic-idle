@@ -21,6 +21,9 @@ A strip of ground, wrapped end to end, 240 paces. Trees grow joint by joint from
 ## Files
 `sim.js` the wood. `view.js` composes from `scenery.js` (backdrops, sky), `ground.js`, `trees.js`, through `brush.js` and the shaders in `press.js`. `blocks.js` cuts stamps at load. `inks.js` colour. `ui.js` `journey.js` `book.js` `ranks.js` `sound.js` `names.js`.
 
+## Drawing
+Left alone, or walking evenly, the picture is printed 30 times a second and its backdrop 10. Each bank is laid out some four times a second, as it is and as it will be the next time; the ink shader blends the two. What cannot be blended (beasts, flames, surf, a falling tree) is marked `live` in `things` and laid out for every print. Both layouts must place the same quads in the same order: choose what to draw from `sc.from`, not `sc.cam`. Dragging draws everything, every frame.
+
 ## Tuning
 - One tick a second; a year is 180, a day 130, so hours drift through the seasons. Trees grow every fifth tick, in turn.
 - `PLAIN` holds the shared constants; each ground overrides a few.

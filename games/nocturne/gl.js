@@ -51,11 +51,12 @@ export const FULL = `
 out vec2 vUv;
 void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
 
+// mips: true for all levels, or how many
 export function target(gl, w, h, { format = gl.RGBA16F, linear = true, mips = false, wrap = gl.CLAMP_TO_EDGE, data = null, fbo = true } = {}) {
-  const [f, t] = { [gl.RGBA16F]: [gl.RGBA, gl.HALF_FLOAT], [gl.RGBA8]: [gl.RGBA, gl.UNSIGNED_BYTE], [gl.RG32F]: [gl.RG, gl.FLOAT], [gl.R32F]: [gl.RED, gl.FLOAT], [gl.RGBA32F]: [gl.RGBA, gl.FLOAT] }[format];
+  const [f, t] = { [gl.RGBA16F]: [gl.RGBA, gl.HALF_FLOAT], [gl.R11F_G11F_B10F]: [gl.RGB, gl.HALF_FLOAT], [gl.RGBA8]: [gl.RGBA, gl.UNSIGNED_BYTE], [gl.RG32F]: [gl.RG, gl.FLOAT], [gl.R32F]: [gl.RED, gl.FLOAT], [gl.RGBA32F]: [gl.RGBA, gl.FLOAT] }[format];
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
-  const levels = mips ? Math.floor(Math.log2(Math.max(w, h))) + 1 : 1;
+  const levels = mips ? Math.min(mips === true ? 99 : mips, Math.floor(Math.log2(Math.max(w, h))) + 1) : 1;
   gl.texStorage2D(gl.TEXTURE_2D, levels, format, w, h);
   if (data) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, f, t, data);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : linear ? gl.LINEAR : gl.NEAREST);
@@ -72,7 +73,8 @@ export function target(gl, w, h, { format = gl.RGBA16F, linear = true, mips = fa
   }
   return {
     tex, fb, w, h,
-    bind() { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w, h); },
+    // to be drawn anew: what was there is not needed
+    bind() { gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w, h); gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]); },
     mip() { gl.bindTexture(gl.TEXTURE_2D, tex); gl.generateMipmap(gl.TEXTURE_2D); },
     drop() { gl.deleteTexture(tex); if (fb) gl.deleteFramebuffer(fb); },
   };
@@ -125,7 +127,7 @@ export function mesh(gl, geo, instLayout, maxInst, index) {
   gl.bindVertexArray(null);
   return {
     data, stride, count: 0,
-    upload() { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, this.count * stride); },
+    upload() { if (!this.count) return; gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, this.count * stride); },
     draw(mode = gl.TRIANGLES, first = 0, count = this.count) {
       if (count <= 0) return;
       gl.bindVertexArray(vao);

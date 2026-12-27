@@ -52,17 +52,14 @@ export function makeGround(sim) {
   const siteDir = sites.map((v) => [P[v.c * 3], P[v.c * 3 + 1], P[v.c * 3 + 2]]);
   const amp = new Float32Array(sites.length);
   const CONE = 0.2;
-  const coneAt = (x, y, z) => {
-    let h = 0;
-    for (let i = 0; i < sites.length; i++) {
-      const s = siteDir[i], d = Math.acos(Math.max(-1, Math.min(1, s[0] * x + s[1] * y + s[2] * z)));
-      if (d > CONE) continue;
-      const w = 1 + 0.16 * n2(x * 22, y * 22, z * 22), u = Math.min(1, (d * w) / CONE);
-      const ribs = 1 + 0.10 * Math.sin(Math.atan2(n1(x * 9, y * 9, z * 9), n1(x * 9 + 5, y * 9, z * 9)) * 3) * u;
-      h = Math.max(h, amp[i] * ribs * (((1 - u) ** 1.75) * 1.05 - 0.75 * Math.max(0, 1 - u / 0.17) ** 1.2));
-    }
-    return h;
+  const coneShape = (i, x, y, z) => { // of a cone one unit high
+    const s = siteDir[i], d = Math.acos(Math.max(-1, Math.min(1, s[0] * x + s[1] * y + s[2] * z)));
+    if (d > CONE) return 0;
+    const w = 1 + 0.16 * n2(x * 22, y * 22, z * 22), u = Math.min(1, (d * w) / CONE);
+    const ribs = 1 + 0.10 * Math.sin(Math.atan2(n1(x * 9, y * 9, z * 9), n1(x * 9 + 5, y * 9, z * 9)) * 3) * u;
+    return Math.max(0, ribs * (((1 - u) ** 1.75) * 1.05 - 0.75 * Math.max(0, 1 - u / 0.17) ** 1.2));
   };
+  const coneAt = (x, y, z) => { let h = 0; for (let i = 0; i < sites.length; i++) h = Math.max(h, amp[i] * coneShape(i, x, y, z)); return h; };
   // Elevation to radius: shelf, beach or cliff, terraces, peaks.
   const staticR = (x, y, z, c) => {
     if (raft) return 0.952 + 0.022 * fbm(x, y, z, 2.6, 3) + 0.008 * n2(x * 9, y * 9, z * 9);
@@ -102,7 +99,10 @@ export function makeGround(sim) {
   for (let i = 0; i < n; i++) for (let s = 0; s < siteDir.length; s++) if (siteDir[s][0] * dir[i * 3] + siteDir[s][1] * dir[i * 3 + 1] + siteDir[s][2] * dir[i * 3 + 2] > Math.cos(CONE * 1.15)) { near[s].push(i); mark[i] = s; }
   for (let f = 0; f < faces.length; f += 3) { const s = Math.max(mark[faces[f]], mark[faces[f + 1]], mark[faces[f + 2]]); if (s >= 0) nearFaces[s].push(f); }
 
-  const setR = (i) => { const r = (radius[i] = base[i] + coneAt(dir[i * 3], dir[i * 3 + 1], dir[i * 3 + 2])); position[i * 3] = dir[i * 3] * r; position[i * 3 + 1] = dir[i * 3 + 1] * r; position[i * 3 + 2] = dir[i * 3 + 2] * r; };
+  const nearShape = near.map((list, s) => Float32Array.from(list, (i) => coneShape(s, dir[i * 3], dir[i * 3 + 1], dir[i * 3 + 2])));
+  // Runs of neighbouring numbers among the vertices of each cone: what goes to the graphics card when it changes.
+  const runs = near.map((list) => { const out = []; for (const i of list) { const r = out.at(-1); if (r && i - r[1] < 64) r[1] = i + 1; else out.push([i, i + 1]); } return out; });
+  const setR = (i, cone) => { const r = (radius[i] = base[i] + cone); position[i * 3] = dir[i * 3] * r; position[i * 3 + 1] = dir[i * 3 + 1] * r; position[i * 3 + 2] = dir[i * 3 + 2] * r; };
   const addFace = (f, only) => {
     const a = faces[f] * 3, b = faces[f + 1] * 3, c = faces[f + 2] * 3;
     const ux = position[b] - position[a], uy = position[b + 1] - position[a + 1], uz = position[b + 2] - position[a + 2], vx = position[c] - position[a], vy = position[c + 1] - position[a + 1], vz = position[c + 2] - position[a + 2];
@@ -112,7 +112,7 @@ export function makeGround(sim) {
   const unit = (i) => { const l = Math.hypot(normal[i * 3], normal[i * 3 + 1], normal[i * 3 + 2]) || 1; normal[i * 3] /= l; normal[i * 3 + 1] /= l; normal[i * 3 + 2] /= l; };
   const readAmp = (s) => 0.125 * Math.min(1.1, Math.max(0, sim.world.cone[sites[s].c])) ** 0.8;
   for (let s = 0; s < amp.length; s++) amp[s] = readAmp(s);
-  for (let i = 0; i < n; i++) setR(i);
+  for (let i = 0; i < n; i++) setR(i, coneAt(dir[i * 3], dir[i * 3 + 1], dir[i * 3 + 2]));
   for (let f = 0; f < faces.length; f += 3) addFace(f);
   for (let i = 0; i < n; i++) unit(i);
   // Hollows and brows: height against a blurred copy of itself.
@@ -124,7 +124,20 @@ export function makeGround(sim) {
   }
   for (let i = 0; i < n; i++) { info[i * 2] = radius[i]; info[i * 2 + 1] = (radius[i] - blur[i]) * 160; }
 
+  // The globe in 80 pieces, each one run of faces: where it is, how far it reaches to the side and up, and the cells it shows.
+  const ico = icosphere(1), SPAN = faces.length / 80, pieces = [];
+  for (let k = 0; k < 80; k++) {
+    const d = [0, 1, 2].map((q) => ico.pos[ico.faces[k * 3] * 3 + q] + ico.pos[ico.faces[k * 3 + 1] * 3 + q] + ico.pos[ico.faces[k * 3 + 2] * 3 + q]), l = Math.hypot(...d), [x, y, z] = d.map((v) => v / l), has = new Uint8Array(N);
+    let cos = 1, high = 1;
+    for (let f = k * SPAN; f < (k + 1) * SPAN; f++) {
+      const i = faces[f]; cos = Math.min(cos, x * dir[i * 3] + y * dir[i * 3 + 1] + z * dir[i * 3 + 2]); high = Math.max(high, base[i] + (mark[i] < 0 ? 0 : 0.15));
+      for (let q = 0; q < 3; q++) has[cells[i * 3 + q]] = 1;
+    }
+    pieces.push({ dir: [x, y, z], reach: Math.acos(cos), high: high + 0.04, cells: Uint16Array.from(has.keys()).filter((c) => has[c]) }); // ice may lie .04 thick
+  }
+
   return {
+    pieces, runs, coneShape,
     n, dir, faces, cells, weights, position, normal, info, radius, weigh, bary, nearest, siteDir, amp, raft, turf, turfAt, seaR,
     heightAt: surface,
     seaRadius: () => 1 - 0.055 * Math.max(0, -sim.world.seaLevel()) ** 0.75,
@@ -135,7 +148,7 @@ export function makeGround(sim) {
         const want = readAmp(s), d = want - amp[s];
         if (Math.abs(d) < 0.002) continue;
         amp[s] += d * Math.min(1, dt * 1.5); changed.push(s);
-        for (const i of near[s]) if (mark[i] === s) { setR(i); normal[i * 3] = normal[i * 3 + 1] = normal[i * 3 + 2] = 0; info[i * 2] = radius[i]; }
+        for (let k = 0; k < near[s].length; k++) { const i = near[s][k]; if (mark[i] !== s) continue; setR(i, amp[s] * nearShape[s][k]); normal[i * 3] = normal[i * 3 + 1] = normal[i * 3 + 2] = 0; info[i * 2] = radius[i]; }
         for (const f of nearFaces[s]) addFace(f, s);
         for (const i of near[s]) if (mark[i] === s) unit(i);
       }

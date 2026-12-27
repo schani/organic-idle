@@ -10,10 +10,10 @@ export const toward = (a, b) => { const d = (((b - a) % N) + N) % N; return d > 
 const hash = (n) => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
 const strHash = (t) => { let h = 7; for (const c of t) h = (h * 31 + c.charCodeAt(0)) % 99991; return h; };
 
-const VERT = HEAD + /* glsl */ `
+const VERT = HEAD + NOISE + AIR + /* glsl */ `
 in vec3 position; in vec3 normal; in vec4 tint; in vec2 tag; in vec4 iA; in vec4 iB; in vec4 iC;
 uniform mat4 uVP; uniform mat4 uCastM; uniform sampler2D uFine; uniform float uTime; uniform vec4 uWind; uniform float uNightness; uniform vec3 uDress[3];
-out vec3 vP; out vec3 vN; out vec4 vC; out float vH; out float vLeaf;
+out vec3 vP; out vec3 vN; out vec4 vC; out float vH; out float vLeaf; out vec4 vAir;
 void main() {
   vec3 p = position, n = normal; vC = tint; vLeaf = 0.;
 #if KIND == 1
@@ -42,11 +42,11 @@ void main() {
 #ifdef CAST
   gl_Position = uCastM * vec4(p, 1.);
 #else
-  gl_Position = uVP * vec4(p, 1.);
+  gl_Position = uVP * vec4(p, 1.); vAir = air(p);
 #endif
 }`;
 const FRAG = HEAD + NOISE + AIR + LIGHT + /* glsl */ `
-in vec3 vP; in vec3 vN; in vec4 vC; in float vH; in float vLeaf; out vec4 o; uniform float uNightness; uniform vec3 uSandB;
+in vec3 vP; in vec3 vN; in vec4 vC; in float vH; in float vLeaf; in vec4 vAir; out vec4 o; uniform float uNightness; uniform vec3 uSandB;
 void main() {
   vec3 v = normalize(uCam - vP), n = normalize(vN); if (dot(n, v) < 0. && vLeaf > .1) n = -n;
   vec3 alb = vC.rgb;
@@ -59,13 +59,13 @@ void main() {
   vec3 low = skyLight(vec3(n.x, abs(n.y) * .5 + n.y * .5, n.z), glow) * mix(.55, 1., clamp(vH * 3. + .2, 0., 1.)); vec3 bounce = uKey * uSandB * .8 * max(0., uKeyDir.y) * (.5 - .5 * n.y) * .45 * sh;
   vec3 c = alb * (uKey * l * sh + low + bounce + fireLight(vP, n));
   if (vC.a > 1.9) c = vec3(5., 1.9, .35) * 1.6; else if (vC.a > .1) c += vec3(1., .50, .16) * uNightness * 1.5 * vC.a;
-  o = vec4(through(c, vP), 1.);
+  o = vec4(mix(c, vAir.rgb, vAir.a), 1.);
 }`;
 const FCAST = HEAD + `in vec3 vP; in vec3 vN; in vec4 vC; in float vH; in float vLeaf; out vec4 o; void main() { o = vec4(1.); }`;
 
 class Flock {
   constructor(world, geometry, cap, kind, grounded, cast = true) {
-    this.g = geometry; this.cap = cap; this.n = 0;
+    this.g = geometry; this.cap = cap; this.n = 0; this.world = world;
     this.a = ['iA', 'iB', 'iC'].map((k) => { const b = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); b.setUsage(THREE.DynamicDrawUsage); geometry.setAttribute(k, b); return b; });
     const mk = (cs) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: cs ? FCAST : FRAG, uniforms: world.U, defines: { KIND: kind, GROUNDED: grounded ? 1 : 0, ...(cs ? { CAST: 1 } : {}) }, side: kind === LEAF || cs ? THREE.DoubleSide : THREE.DoubleSide });
     const key = `${kind}${grounded}`; world.mats[key] ??= mk(false); world.casts[key] ??= mk(true);
@@ -75,10 +75,10 @@ class Flock {
   }
   clear() { this.n = 0; }
   add(x, y, z, s, yaw = 0, seed = 0, amt = 1, lit = 0, r = 1, g = 1, b = 1, a = 1) {
-    if (this.n >= this.cap) return; const i = this.n++ * 4, [A, B, C] = this.a.map((q) => q.array);
+    if (this.n >= this.cap || !this.world.near(x, z)) return; const i = this.n++ * 4, [A, B, C] = this.a.map((q) => q.array);
     A[i] = x; A[i + 1] = y; A[i + 2] = z; A[i + 3] = s; B[i] = yaw; B[i + 1] = seed; B[i + 2] = amt; B[i + 3] = lit; C[i] = r; C[i + 1] = g; C[i + 2] = b; C[i + 3] = a;
   }
-  end() { this.g.instanceCount = this.n; this.mesh.visible = this.n > 0; if (this.shadow) this.shadow.visible = this.n > 0; for (const b of this.a) { b.clearUpdateRanges(); b.addUpdateRange(0, this.n * 4); b.needsUpdate = true; } }
+  end() { this.g.instanceCount = this.n; this.mesh.visible = this.n > 0; if (this.shadow) this.shadow.visible = this.n > 0; if (this.n) for (const b of this.a) { b.clearUpdateRanges(); b.addUpdateRange(0, this.n * 4); b.needsUpdate = true; } }
 }
 
 export function layout(t) { // where the houses of a town stand; the same for the living town and its ruin
@@ -92,15 +92,22 @@ export function layout(t) { // where the houses of a town stand; the same for th
 const GOOD = [[0.80, 0.76, 0.70], [0.42, 0.20, 0.09], [0.075, 0.10, 0.26], [0.50, 0.21, 0.09]];
 
 export function makeThings(gl, U, sim, land) {
-  const w = { U, mats: {}, casts: {}, scene: new THREE.Scene(), castScene: new THREE.Scene(), flocks: [] };
+  const w = { U, mats: {}, casts: {}, scene: new THREE.Scene(), castScene: new THREE.Scene(), flocks: [], near };
+  // What stands well outside the picture is left out; only a shadow thirty cells long could reach in.
+  const from = { x: 0, z: 0, yaw: 0, wide: 0 }, turned = (a) => a - Math.round(a / 6.283185) * 6.283185;
+  function near(x, z) { const dx = x - from.x, dz = z - from.z, d = Math.hypot(dx, dz); return d < 30 || from.wide > 3 || Math.abs(turned(Math.atan2(dz, dx) - from.yaw)) < from.wide + 0.2 + 30 / d; }
+  function looked(cam) { // has the eye moved on since things were last put out?
+    const f = U.uFan.value, wide = f.y / 2, yaw = f.x + wide, p = cam.position; if (Math.hypot(p.x - from.x, p.z - from.z) < 8 && Math.abs(turned(yaw - from.yaw)) + Math.abs(wide - from.wide) < 0.1) return false;
+    from.x = p.x; from.z = p.z; from.yaw = yaw; from.wide = wide; return true;
+  }
   Object.assign(U, { uNightness: { value: 0 }, uCastBias: { value: 0.001 }, uFires: { value: Array.from({ length: 12 }, () => new THREE.Vector4()) }, uFireOn: { value: 0 }, uDress: { value: [0, 1, 2].map(() => new THREE.Vector3()) } });
   const f = (g, cap, kind, ground, cast) => new Flock(w, g, cap, kind, ground, cast);
   const date = [f(S.palm(true), 420, LEAF, true), f(S.palm(false), 5000, LEAF, true)], gold = [f(S.poplar(true), 420, LEAF, true), f(S.poplar(false), 5000, LEAF, true)], bushA = f(S.bush(true), 900, LEAF, true), bushB = f(S.bush(false), 9000, LEAF, true, false);
   const styles = Object.fromEntries(Object.keys(HOUSE).map((w) => [w, [0, 1, 2, 3, 4].map((k) => f(HOUSE[w](k), 600, SOLID, false))])), graves = f(S.grave(), 700, SOLID, true), ruins = [0, 1, 2].map((k) => f(S.ruin(k), 700, SOLID, false));
   const herd = [f(S.camel(false), 1400, WALK, true), f(S.camel(true), 1400, WALK, true)], goats = f(S.goat(), 400, WALK, true), people = [0, 1, 2].map((k) => f(S.figure(k), 500, WALK, true)), tents = f(S.tent(true), 80, SOLID, true), pale = f(S.tent(false), 80, SOLID, true);
   const awnings = f(S.awning(), 200, SOLID, false), lines = f(S.line(), 120, SOLID, false), salts = f(S.salt(), 120, SOLID, false), kilns = f(S.kiln(), 60, SOLID, false), wells = f(S.well(), 120, SOLID, false), cairns = f(S.cairn(), 120, SOLID, true), inns = f(S.inn(), 24, SOLID, false), shafts = f(S.shaft(), 200, SOLID, true), bricks = f(S.brick(), 3000, SOLID, false), fires = f(S.fire(), 80, SOLID, true, false);
-  const still = [...date, ...gold, bushA, bushB, ...Object.values(styles).flat(), graves, ...ruins, awnings, lines, salts, kilns, wells, cairns, inns, shafts, bricks, pale], lively = [...herd, goats, ...people, tents, fires];
-  let look = null, palmA, palmB, houses, camels, since = 9, layouts = new Map(), strings = new Map(), lastT = -1, hearths = [], smokes = [], cookSmoke = [];
+  const still = [...Object.values(styles).flat(), graves, ...ruins, awnings, lines, salts, kilns, wells, cairns, inns, shafts, bricks, pale], green = [...date, ...gold, bushA, bushB], lively = [...herd, goats, ...people, tents, fires];
+  let look = null, palmA, palmB, houses, camels, since = 9, growing = false, sunned = 9, layouts = new Map(), strings = new Map(), lastT = -1, hearths = [], smokes = [], cookSmoke = [];
   const shapeOf = (t) => { const k = t.name + t.x + ':' + t.y + ':' + Math.floor(t.peak / 17); let l = layouts.get(k); if (!l) { if (layouts.size > 200) layouts.clear(); l = layout(t); layouts.set(k, l); } return l; };
 
   const walker = (k, x, z, yaw, seed, pace, now, cloth) => people[k].add(x, 0, z, 0.9 + 0.14 * hash(seed), yaw, now * 6.5 + seed * 1.7, pace, hash(seed + 0.3), ...cloth, 1);
@@ -109,6 +116,7 @@ export function makeThings(gl, U, sim, land) {
   function images(x, z, r, fn) { const e = U.uFocus.value, X = e.x + toward(e.x, x), Z = e.z + toward(e.z, z), k = r > 128 ? 1 : 0; for (let j = -k; j <= k; j++) for (let i = -k; i <= k; i++) { const a = X + i * N, b = Z + j * N; if (Math.abs(a - e.x) < r && Math.abs(b - e.z) < r) fn(a, b, a - x, b - z); } }
 
   function plant(s, reach, cam) {
+    for (const k of green) k.clear();
     const nearP = 46, nearB = 24;
     for (let y = 0; y < F; y++) for (let x = 0; x < F; x++) {
       const i = y * F + x, q = s.tam[i], p = s.palm[i]; if (q < 0.05 && p < 0.05) continue;
@@ -118,14 +126,14 @@ export function makeThings(gl, U, sim, land) {
         for (let k = 0, n = Math.ceil(q * 2.6); k < n; k++) { const h = i * 7 + k * 5.3 + 0.5, a = X - 1 + 2 * hash(h), b = Z - 1 + 2 * hash(h + 1), g = (0.45 + 0.6 * q) * (0.7 + 0.6 * hash(h + 2)); (d < nearB ? bushA : bushB).add(a, -0.04, b, g, hash(h + 3) * 6.28, hash(h + 4)); }
       });
     }
+    for (const k of green) k.end();
   }
   function buried(t, n, X, Z) { // a burial ground, a little way out
     const k = Math.min(36, Math.floor((t.graves ?? 0) / 5)); if (!k) return; const a = hash(strHash(t.name)) * 6.28, d = 1.05 * Math.sqrt(n) + 2, c = Math.cos(a), q = Math.sin(a);
     for (let i = 0; i < k; i++) { const u = ((i % 6) - 2.5) * 0.36, v = (i / 6 | 0) * 0.3 + 0.1 * hash(i + a); graves.add(X + c * (d + v) - q * u, 0, Z + q * (d + v) + c * u, 1, a + 0.2 * (hash(i * 3 + a) - 0.5), i, 1, 0, 1, 1, 1, 1); }
   }
-  function build(s, reach, cam, night) {
+  function build(s, reach, night) {
     for (const k of still) k.clear(); hearths = []; smokes = [];
-    plant(s, reach, cam);
     const lit = night > 0.02 ? 1 : 0;
     for (const t of s.towns) images(t.x, t.y, reach, (X, Z, ox, oz) => {
       const L = shapeOf(t), live = Math.min(1, t.pop / t.peak), y = t.floor, h0 = strHash(t.name);
@@ -173,8 +181,9 @@ export function makeThings(gl, U, sim, land) {
       if (night > 0.15 && (c.rest > 4 || c.digging)) cook.push([c.x + 0.9, c.y + 0.4]);
       if (c.digging) for (let j = 0; j < 8; j++) { const a = j * 0.9 + now * 0.05, r = 1 + 2.2 * hash(j + c.id) + Math.sin(now * 0.3 + j) * 0.5; images(c.x, c.y, reach, (X, Z) => walker(2, X + Math.cos(a) * r, Z + Math.sin(a) * r, a + 1.57, j + c.id, 0.6, now, look.dress[j % 3])); }
     }
+    if (bandsAt.size > s.bands.length) for (const id of bandsAt.keys()) if (!s.bands.some((b) => b.id === id)) bandsAt.delete(id);
     for (const b of s.bands) {
-      const o = (b.sm ??= null); let q = strings.get('b' + b.id); if (!q) { q = { x: b.x, z: b.y, seen: 0, band: true }; bandsAt.set(b.id, bandsAt.get(b.id) ?? q); } q = bandsAt.get(b.id); q.x += toward(q.x, b.x) * (1 - Math.exp(-dt * 0.8)); q.z += toward(q.z, b.y) * (1 - Math.exp(-dt * 0.8));
+      let q = bandsAt.get(b.id); if (!q) bandsAt.set(b.id, q = { x: b.x, z: b.y }); q.x += toward(q.x, b.x) * (1 - Math.exp(-dt * 0.8)); q.z += toward(q.z, b.y) * (1 - Math.exp(-dt * 0.8));
       const yaw = Math.atan2(toward(b.y, b.ty), toward(b.x, b.tx)), n = Math.min(26, b.herd / 3 | 0);
       images(((q.x % N) + N) % N, ((q.z % N) + N) % N, reach, (X, Z) => {
         if (!b.moving) for (let i = 0; i < 3 + (b.herd / 25 | 0); i++) tents.add(X + Math.cos(i * 2.2 + b.id) * 1.5, 0, Z + Math.sin(i * 2.2 + b.id) * 1.5, 1, i * 2.2 + b.id + 1.6, i);
@@ -202,7 +211,7 @@ export function makeThings(gl, U, sim, land) {
   const track = target(1024, 1024, { type: THREE.UnsignedByteType, format: THREE.RedFormat }), tg = new THREE.BufferGeometry(), tp = new THREE.BufferAttribute(new Float32Array(4000 * 3), 3); tg.setAttribute('position', tp);
   const dots = new THREE.Points(tg, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uAdd: { value: 0.1 }, uSize: { value: 2.4 } }, vertexShader: 'precision highp float; in vec3 position; uniform float uSize; void main() { gl_Position = vec4(fract(position.xy / 256.) * 2. - 1., 0., 1.); gl_PointSize = uSize; }', fragmentShader: 'precision highp float; uniform float uAdd; out vec4 o; void main() { float d = length(gl_PointCoord - .5) * 2.; o = vec4(uAdd * smoothstep(1., .2, d)); }', blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, depthTest: false, depthWrite: false, transparent: true }));
   dots.frustumCulled = false; const dotScene = new THREE.Scene(); dotScene.add(dots); const wipe = pass('uniform float uK; out vec4 o; void main() { o = vec4(uK); }', { uK: { value: 0.99 } }, { blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, transparent: true });
-  U.uTrack.value = track.texture; let wiped = 0, printed = 0; const flat = new THREE.Camera();
+  U.uTrack.value = track.texture; let wiped = 9, printed = 0; const flat = new THREE.Camera();
   function print(pts, add, size) { const n = Math.min(4000, pts.length / 2); for (let i = 0; i < n; i++) { tp.array[i * 3] = pts[i * 2]; tp.array[i * 3 + 1] = pts[i * 2 + 1]; } tp.needsUpdate = true; tg.setDrawRange(0, n); dots.material.uniforms.uAdd.value = add; dots.material.uniforms.uSize.value = size; gl.setRenderTarget(track); gl.render(dotScene, flat); }
   function oldRoads(s) { gl.setRenderTarget(track); gl.clear(true, false, false); for (const k in s.roads) { const P = s.roads[k].path.map((g) => [(g % 64) * 4 + 2, (g / 64 | 0) * 4 + 2]); const pts = []; for (let i = 1; i + 2 < P.length; i++) { const [a, b, c, d] = [P[i - 1], P[i], P[i + 1], P[i + 2]].map((q) => [P[i][0] + toward(P[i][0], q[0]), P[i][1] + toward(P[i][1], q[1])]); for (let t = 0; t < 1; t += 0.045) { const f1 = (j) => ((1 - t) ** 3 * a[j] + (3 * t ** 3 - 6 * t * t + 4) * b[j] + (-3 * t ** 3 + 3 * t * t + 3 * t + 1) * c[j] + t ** 3 * d[j]) / 6; pts.push(f1(0) + N, f1(1) + N); } } for (let o = 0; o < pts.length; o += 8000) print(pts.slice(o, o + 8000), 0.17, 3); } }
 
@@ -218,16 +227,16 @@ export function makeThings(gl, U, sim, land) {
   }
 
   return {
-    restart(l, world) { look = l; [palmA, palmB] = world === 'stars' ? gold : date; houses = styles[world]; camels = herd[world === 'stars' ? 1 : 0]; l.dress.forEach((c, i) => U.uDress.value[i].set(...c)); strings.clear(); bandsAt.clear(); layouts.clear(); }, scene: w.scene, track, strings, bandsAt, get smokes() { return [...smokes.slice(0, 8), ...cookSmoke]; },
+    restart(l, world) { look = l; [palmA, palmB] = world === 'stars' ? gold : date; houses = styles[world]; camels = herd[world === 'stars' ? 1 : 0]; l.dress.forEach((c, i) => U.uDress.value[i].set(...c)); strings.clear(); bandsAt.clear(); layouts.clear(); }, scene: w.scene, castScene: w.castScene, track, strings, bandsAt, get smokes() { return [...smokes.slice(0, 8), ...cookSmoke]; },
     update({ dt, speed, alpha, now, cam, dist, night, first }) {
       const s = sim(), reach = Math.min(330, Math.max(110, dist * 3.2)); since += dt;
       U.uNightness.value = night; U.uFireOn.value = Math.min(1, night * 1.4);
       if (first) oldRoads(s);
-      if (since > 0.5 || first) { since = 0; build(s, reach, cam.position, night); }
+      const all = looked(cam) || first; if (growing || all) { growing = false; plant(s, reach, cam.position); } if (since > 0.5 || all) { since = 0; growing = !all; build(s, reach, night); } // the plants a frame after the rest
       const feet = beasts(s, dt * Math.max(1, speed), alpha, reach, night, now); printed += dt; wiped += dt;
       if (printed > 0.25 && feet.length) { printed = 0; print(feet, 0.06, 2.4); }
       if (wiped > 1.5) { wiped = 0; wipe.uniforms.uK.value = 1 - 0.006 * (0.4 + U.uWind.value.w); draw(gl, wipe, track); }
-      cast(cam, dist);
+      sunned += dt; if (sunned > 0.025 || first) { sunned = 0; cast(cam, dist); }
     },
   };
 }

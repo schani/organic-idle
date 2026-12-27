@@ -12,7 +12,11 @@ export const light = {
   uLeaf: { value: 1 },
   uOpen: { value: 0 }, // 0 a window, 1 a courtyard under vines
   uNoise: { value: noise },
+  tShade: { value: null },
 };
+
+export const SHADE = { bias: -0.0006, normalBias: 0.012 };
+export const BRIGHT = '#define BRIGHT 3.'; // the brightest that can be written down
 
 export const NOISE = /* glsl */`
 uniform sampler2D uNoise;
@@ -22,7 +26,7 @@ float vn(vec2 p) { vec2 i = floor(p), f = p - i; return textureLod(uNoise, (i + 
 float fbm(vec2 p) { float a = .5, s = 0.; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + 17.; a *= .5; } return s; }
 `;
 
-const SUN = /* glsl */`
+export const SUN = /* glsl */`
 uniform vec3 uSun; uniform float uNow, uLeaf, uOpen;
 varying vec3 vWP;
 float slot(float x, float a, float b, float s) { return smoothstep(a - s, a + s, x) * (1. - smoothstep(b - s, b + s, x)); }
@@ -46,8 +50,83 @@ float sunMask(vec3 p) {
 }
 `;
 
+// The nine soft samples of PCFSoftShadowMap, in four reads of the depth itself.
+const SOFT = /* glsl */`
+uniform sampler2DShadow tShade;
+float softShadow(vec4 c) {
+  vec3 p = c.xyz / c.w; p.z += ${SHADE.bias};
+  if (p.x < 0. || p.x > 1. || p.y < 0. || p.y > 1. || p.z > 1.) return 1.;
+  vec2 n = vec2(textureSize(tShade, 0)), q = p.xy * n + .5, f = fract(q), k = q - f, u = 2. - f, v = 1. + f, a = (k - 1.5 + 1. / u) / n, b = (k + .5 + f / v) / n;
+  return (u.x * u.y * texture(tShade, vec3(a, p.z)) + v.x * u.y * texture(tShade, vec3(b.x, a.y, p.z)) + u.x * v.y * texture(tShade, vec3(a.x, b.y, p.z)) + v.x * v.y * texture(tShade, vec3(b, p.z))) / 9.;
+}
+`;
+
+// A STILL material is not lit but written down for relight(): its colour in full sun and without any, the lamp's share of that, and which way it faces.
+const LIT = THREE.ShaderChunk.lights_fragment_begin
+  .replace('#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )', '#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS ) && ! defined( STILL )')
+  .replace(/getShadow\( directionalShadowMap.*\)(?= : 1\.0)/, 'softShadow( vDirectionalShadowCoord[ i ] )')
+  .replace('getDirectionalLightInfo( directionalLight, directLight );', `getDirectionalLightInfo( directionalLight, directLight );
+    #ifdef STILL
+    lampD = reflectedLight.directDiffuse; lampS = reflectedLight.directSpecular;
+    #else
+    directLight.color *= sunMask(vWP);
+    #endif`);
+const NOTES = /* glsl */`
+#ifdef STILL
+layout(location = 1) out highp vec4 oDark; layout(location = 2) out highp vec4 oForm; vec3 lampD, lampS;
+#endif
+`;
+const NOTE = (after) => /* glsl */`
+{
+${after}
+}
+#ifdef STILL
+{
+  vec3 lit = outgoingLight;
+  reflectedLight.directDiffuse = lampD; reflectedLight.directSpecular = lampS;
+  outgoingLight = lampD + lampS + reflectedLight.indirectDiffuse + reflectedLight.indirectSpecular;
+  float share = clamp(dot(lampD + lampS, vec3(1.)) / max(dot(outgoingLight, vec3(1.)), 1e-4), 0., 1.), a = 1.;
+  {
+${after}
+  }
+  #ifndef OPAQUE
+  a = diffuseColor.a;
+  #endif
+  vec3 n = normalize(inverseTransformDirection(normalize(vNormal), viewMatrix)); n /= abs(n.x) + abs(n.y) + abs(n.z);
+  if (n.z < 0.) n.xy = (1. - abs(n.yx)) * vec2(n.x < 0. ? -1. : 1., n.y < 0. ? -1. : 1.);
+  gl_FragColor = vec4(sqrt(max(lit, 0.) / BRIGHT), 1.) * a; oDark = vec4(sqrt(max(outgoingLight, 0.) / BRIGHT), share) * a; oForm = vec4(n.xy * .5 + .5, share, 1.);
+}
+#else
+#include <opaque_fragment>
+#endif`;
+export const RELIGHT = /* glsl */`
+${SOFT}
+uniform mat4 uShade; uniform vec3 uDay; uniform float uLamp;
+vec3 relight(vec3 lit, vec3 dark, float share, vec3 p, vec3 n) {
+  lit *= lit * BRIGHT; dark *= dark * BRIGHT;
+  vec3 sun = max(lit - dark, 0.);
+  if (sun.r + sun.g + sun.b > .004) {
+    float m = sunMask(p);
+    if (m > .004) m *= softShadow(uShade * vec4(p + n * ${SHADE.normalBias}, 1.));
+    sun *= uDay * m;
+  }
+  return dark * (1. - share + share * uLamp) + sun;
+}
+`;
+
+const patches = new WeakMap(), stills = new WeakMap();
+/** The same material, to be written down instead of lit. */
+export function stillOf(mat) {
+  if (!stills.has(mat)) {
+    const m = patch(mat.clone(), patches.get(mat)); m.defines = { ...m.defines, STILL: '' }; m.blending = mat.transparent ? THREE.NoBlending : mat.blending;
+    stills.set(mat, m);
+  }
+  return stills.get(mat);
+}
+
 /** patch(material, { uniforms, vertHead, vert, fragHead, colour, normal, after }) */
 export function patch(mat, p = {}) {
+  patches.set(mat, p);
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, light, p.uniforms);
     sh.vertexShader = sh.vertexShader
@@ -60,13 +139,13 @@ export function patch(mat, p = {}) {
         #endif
         vWP = (modelMatrix * w4).xyz; }`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\n${NOISE}\n${SUN}\n${p.fragHead ?? ''}`)
+      .replace('#include <common>', `#include <common>\n${BRIGHT}\n${NOTES}\n${NOISE}\n${SUN}\n${SOFT}\n${p.fragHead ?? ''}`)
       .replace('#include <map_fragment>', `#include <map_fragment>\n${p.colour ?? ''}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\n${p.rough ?? ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${p.normal ?? ''}`)
-      .replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );', 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= sunMask(vWP);'))
+      .replace('#include <lights_fragment_begin>', LIT)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>\n${p.ao ?? ''}`)
-      .replace('#include <opaque_fragment>', `${p.after ?? ''}\n#include <opaque_fragment>`);
+      .replace('#include <opaque_fragment>', NOTE(p.after ?? ''));
   };
   mat.customProgramCacheKey = () => p.key ?? JSON.stringify([p.colour, p.normal, p.after, p.vert, p.ao, p.rough, p.fragHead]);
   return mat;
@@ -96,6 +175,8 @@ export const CLIMATE = {
   ikat: { sun: [1.0, 1.02, 1.0], sky: [0.98, 1.05, 1.12], lamp: 0, open: 1, wall: 0xe6e2d8, bounce: 0xcbb898 },
   round: { sun: [0.42, 0.52, 0.66], sky: [0.44, 0.54, 0.72], lamp: 0.85, open: 0, wall: 0x26343a, bounce: 0x5a4430 },
 };
+/** The strongest sun of the day, which no moment reaches in every colour. */
+export const NOON = [3.9, 3.65, 3.2];
 export const DAYLENGTH = 1500; // seconds of loom time from morning to morning
 export function daylight(seconds, world = 'home') {
   const c = CLIMATE[world], [el, az, r, g, b, R, G, B, lamp] = ramp(DAY, ((seconds / DAYLENGTH) % 1 + 1) % 1);

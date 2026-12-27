@@ -173,10 +173,13 @@ export function makeBends({ s, f, rng, valley, off, give, emit, note, flowIn, ad
 
   // The loop a node belongs to: the pair of points round it with the most river for the least ground.
   function bend(i, reach = 100) {
+    const { x, y } = river;
     let best = null;
     for (let a = Math.max(1, i - reach); a < i - 4; a += 2) for (let b = i + 5; b < Math.min(river.n - 1, i + reach); b += 2) {
       if (b - a > reach) break;
-      const d = Math.hypot(river.x[b] - river.x[a], river.y[b] - river.y[a]), q = ((b - a) * DS) / (d + W);
+      const dx = x[b] - x[a], dy = y[b] - y[a];
+      if (best && Math.sqrt(dx * dx + dy * dy) > ((b - a) * DS) / best.q - W + 1e-6) continue; // too far apart to be better; the exact measure is slow
+      const d = Math.hypot(dx, dy), q = ((b - a) * DS) / (d + W);
       if (!best || q > best.q) best = { a, b, d, q };
     }
     if (best) {

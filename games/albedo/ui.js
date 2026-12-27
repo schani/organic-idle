@@ -268,13 +268,14 @@ export function createUI(h, view, canvas) {
     x.font = `700 ${7.4 * u}px Bellota`; x.fillStyle = 'rgba(38,50,47,.75)'; x.fillText(`${l.place} ${Math.abs(l.lat)}°${l.lat < 0 ? 'S' : 'N'} · yr ${year(l.at)}`, w / 2, ly + lh * 0.72); x.textAlign = 'right'; x.fillText(`${l.no}`, w * 0.95, 11 * u);
     if (l.died) { x.textAlign = 'left'; x.fillStyle = 'rgba(150,50,34,.8)'; x.fillText('extinct', w * 0.06, 11 * u); }
   }
+  const shutBook = () => { herb.hidden = true; sheets.textContent = ''; }; // three hundred drawings are a lot to keep
   let shown = 0;
   let picking = null; // called with a sheet when one is being chosen for the pod
   function openBook(pick) {
     picking = typeof pick === 'function' ? pick : null; if (!picking) close(); herb.hidden = false; plate.hidden = true; sheets.textContent = ''; const s = h.sim.state, list = s.sheets.slice().reverse(), alive = s.sheets.filter((x) => !x.died).length;
     $('.sub', herb).textContent = picking ? 'Which kind goes in the pod?' : `${s.pressed} lineage${s.pressed === 1 ? ' has' : 's have'} taken hold since the first day. ${alive} still grow${alive === 1 ? 's' : ''} somewhere.`;
     const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { io.unobserve(e.target); const c = $('canvas', e.target); drawSheet(c, e.target.sheet, c.clientWidth, c.clientWidth * (200 / 146)); } }), { root: $('.shelf', herb), rootMargin: '300px' });
-    for (const l of list) { const b = el('button', 'sheet'); b.sheet = l; b.append(el('canvas')); b.onclick = () => (picking ? (picking(l), (herb.hidden = true)) : openPlate(l)); sheets.append(b); io.observe(b); }
+    for (const l of list) { const b = el('button', 'sheet'); b.sheet = l; b.append(el('canvas')); b.onclick = () => (picking ? (picking(l), shutBook()) : openPlate(l)); sheets.append(b); io.observe(b); }
   }
   function openPlate(l) {
     plate.hidden = false; plate.textContent = ''; const H = Math.min(innerHeight * 0.88, innerWidth * 1.2), w = H * 0.73, d = el('div'), c = el('canvas'); c.style.width = `${w}px`; c.style.height = `${H}px`; d.append(c); plate.append(d); const x = fit(c, w, H);
@@ -283,12 +284,12 @@ export function createUI(h, view, canvas) {
     x.fillStyle = INK; x.font = `${23 * u}px Gabriela`; x.fillText(latin(l), w * 0.105, ly + 37 * u); x.font = `700 ${12.5 * u}px Bellota`; x.fillStyle = 'rgba(38,50,47,.85)';
     const tone = l.a > 0.6 ? 'pale, throws light back' : l.a > 0.36 ? 'middling in tone' : 'dark, drinks light', home = l.w < 12 ? 'cold ground' : l.w > 20 ? 'heat' : 'mild air', wet = l.d > 0.6 ? 'wet' : l.d < 0.3 ? 'dry' : 'damp';
     [`sheet ${l.no}. ${l.world !== 'home' && PLACES[l.world] ? `${PLACES[l.world].title}, ` : ''}${l.place}, ${Math.abs(l.lat)}°${l.lat < 0 ? 'S' : 'N'}, year ${year(l.at)}`, l.pn ? `${l.x ? 'cross with' : 'from'} ${l.pn}` : 'parent unknown, came on the wind', `${tone}; likes ${home}, ${wet} soil`, l.died ? `last seen year ${year(l.died)}; at its height held ${l.peak} fields` : 'still growing'].forEach((t, i) => x.fillText(t, w * 0.105, ly + (59 + i * 17) * u));
-    const b = el('button', '', 'take its seed'); b.style.cssText = `right:${w * 0.105}px;top:${ly + 15 * u}px;font-size:${14.5 * u}px`; b.onclick = (e) => { e.stopPropagation(); if (h.act('gather', { sheet: l.no })) { herb.hidden = true; trayKey = ''; choose('sow'); } }; d.append(b);
+    const b = el('button', '', 'take its seed'); b.style.cssText = `right:${w * 0.105}px;top:${ly + 15 * u}px;font-size:${14.5 * u}px`; b.onclick = (e) => { e.stopPropagation(); if (h.act('gather', { sheet: l.no })) { shutBook(); trayKey = ''; choose('sow'); } }; d.append(b);
     const p = h.sim.state.packet, cost = h.sim.crossing();
-    if (p && p.uid !== l.uid) { const k = el('button', '', `cross with ${latin(p)}, ${fmt(cost)} pollen`); k.style.cssText = `right:${w * 0.105}px;bottom:${H * 0.05}px;font-size:${13 * u}px`; k.onclick = (e) => { e.stopPropagation(); if (h.act('cross', { sheet: l.no })) { herb.hidden = true; trayKey = ''; choose('sow'); whisper(`a cross: ${latin(h.sim.state.packet)}. Sow it`, 6000); } else k.textContent = `${fmt(cost)} pollen needed`; }; d.append(k); }
+    if (p && p.uid !== l.uid) { const k = el('button', '', `cross with ${latin(p)}, ${fmt(cost)} pollen`); k.style.cssText = `right:${w * 0.105}px;bottom:${H * 0.05}px;font-size:${13 * u}px`; k.onclick = (e) => { e.stopPropagation(); if (h.act('cross', { sheet: l.no })) { shutBook(); trayKey = ''; choose('sow'); whisper(`a cross: ${latin(h.sim.state.packet)}. Sow it`, 6000); } else k.textContent = `${fmt(cost)} pollen needed`; }; d.append(k); }
     plate.onclick = () => (plate.hidden = true); d.onclick = (e) => e.stopPropagation();
   }
-  book.onclick = openBook; $('.close', herb).onclick = () => (herb.hidden = true);
+  book.onclick = openBook; $('.close', herb).onclick = () => shutBook();
 
   function bookFace() { const s = h.sim.state; if (s.pressed === shown) return; shown = s.pressed; book.style.visibility = shown ? '' : 'hidden'; const l = s.sheets[s.sheets.length - 1], c = $('canvas', book); if (l) { const x = fit(c, c.clientWidth, c.clientHeight); paper(x, c.clientWidth, c.clientHeight, [246, 238, 219], l.uid); specimen(x, l, c.clientWidth, c.clientHeight); } $('span', book).textContent = `Herbarium, ${s.pressed} sheet${s.pressed === 1 ? '' : 's'}`; }
 
@@ -299,9 +300,9 @@ export function createUI(h, view, canvas) {
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey) return;
     if (e.code === 'Space') { e.preventDefault(); setSpeed(h.speed ? 0 : resume); } else if (e.key === '1' || e.key === '2' || e.key === '3') setSpeed(SP[+e.key][0]);
-    else if (e.key === 'h' || e.key === 'H') { hidden = !hidden; $('#ui').classList.toggle('off', hidden); if (hidden) close(); } else if (e.key === 'b' || e.key === 'B') herb.hidden ? openBook() : (herb.hidden = true); else if (e.key === 'Escape') { if (!plate.hidden) plate.hidden = true; else if (!herb.hidden) herb.hidden = true; else if (!pod.hidden) pod.hidden = true; else choose(null); }
+    else if (e.key === 'h' || e.key === 'H') { hidden = !hidden; $('#ui').classList.toggle('off', hidden); if (hidden) close(); } else if (e.key === 'b' || e.key === 'B') herb.hidden ? openBook() : shutBook(); else if (e.key === 'Escape') { if (!plate.hidden) plate.hidden = true; else if (!herb.hidden) shutBook(); else if (!pod.hidden) pod.hidden = true; else choose(null); }
   });
-  const when = $('#when'), pollen = $('#pollen');
+  const when = $('#when'), pollen = $('#pollen'); let told = '';
   const sky = (s) => (s.star ? s.star[0] > 0.12 ? 'the star leans east' : s.star[0] < -0.12 ? 'the star leans west' : 'the star hangs still' : s.rafts !== undefined ? `${season(s.t / 4)} in the north, ${s.rafts} raft${s.rafts === 1 ? '' : 's'}` : `${season(s.t / 4)} in the north`);
   const season = (t) => { const p = (t / YEAR) % 1; return p < 0.25 ? 'spring' : p < 0.5 ? 'summer' : p < 0.75 ? 'autumn' : 'winter'; };
 
@@ -357,17 +358,19 @@ export function createUI(h, view, canvas) {
   addEventListener('resize', resize); resize();
   document.fonts?.ready.then(() => { shown = -1; });
 
-  let slow = 0, greeted = 0;
+  let slow = 0, greeted = 0, inked = false, sway = 1;
   return {
     events(list) { for (const e of list.sort((a, b) => (RANK[b.type] ?? 0) - (RANK[a.type] ?? 0))) { note(e); view.moment(e); } },
     frame(dt) {
       const now = performance.now(), s = h.sim.state; catchup();
-      octx.clearRect(0, 0, innerWidth, innerHeight);
+      if (inked) { octx.clearRect(0, 0, innerWidth, innerHeight); inked = false; }
+      const inking = !hidden && !!(tagAt || voyage || (tool && cursor)); if (over.hidden === inking) over.hidden = !inking;
       if (hidden) return;
+      inked = inking;
       if (here !== h.sim.world) arrive();
       document.body.classList.toggle('darkl', view.skyLight(-1) < 0.4); document.body.classList.toggle('darkr', view.skyLight(1) < 0.4); document.body.classList.toggle('near', view.cam.zoom > 0.25);
-      balance(dt, now / 1000); voyaging(dt);
-      if ((slow -= dt) < 0) { slow = 0.25; buildTray(); ribbon(); bookFace(); hangWorlds(); const t = s.t / 4; when.textContent = `year ${year(t)}, ${sky(s)}`; pollen.innerHTML = `<b>${fmt(s.pollen)}</b> pollen, ${((s.income ?? 0) * 60).toFixed(0)} a minute`; }
+      if ((sway += dt) > 0.045) { balance(sway, now / 1000); sway = 0; } voyaging(dt);
+      if ((slow -= dt) < 0) { slow = 0.25; buildTray(); ribbon(); bookFace(); hangWorlds(); const t = s.t / 4; when.textContent = `year ${year(t)}, ${sky(s)}`; const p = `<b>${fmt(s.pollen)}</b> pollen, ${((s.income ?? 0) * 60).toFixed(0)} a minute`; if (p !== told) pollen.innerHTML = told = p; }
       if (hintOff && now > hintOff) { hint.classList.remove('show'); hintOff = 0; }
       if (h.ready && s.t < 2400 && !s.owned.length) {
         if (greeted === 0) { greeted = 1; whisper('turn it, or tap anything', 7000); }
@@ -382,5 +385,6 @@ export function createUI(h, view, canvas) {
       }
     },
     choose, inspect, openBook,
+    reading: () => !herb.hidden,
   };
 }

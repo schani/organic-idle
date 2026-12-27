@@ -51,6 +51,12 @@ export function makeGL(canvas) {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
     return { ...t, fb, free() { gl.deleteTexture(t.tex); gl.deleteFramebuffer(fb); } };
   };
+  // a target with a second picture beside the first
+  const twin = (w, h) => {
+    const a = target(w, h), b = texture(w, h);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, b.tex, 0); gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    return { ...a, beside: b, free() { a.free(); gl.deleteTexture(b.tex); } };
+  };
   const msaa = (w, h, samples = 4) => {
     const fb = gl.createFramebuffer(), c = gl.createRenderbuffer(), d = gl.createRenderbuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
@@ -68,5 +74,5 @@ export function makeGL(canvas) {
   };
   const FULL_VS = 'out vec2 uv;void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);uv=p;gl_Position=vec4(p*2.-1.,0.,1.);}';
   const buffer = (data, usage = gl.STATIC_DRAW, target_ = gl.ARRAY_BUFFER) => { const b = gl.createBuffer(); gl.bindBuffer(target_, b); gl.bufferData(target_, data, usage); return b; };
-  return { gl, program, use, texture, target, msaa, full, buffer, FULL_VS, empty };
+  return { gl, program, use, texture, target, twin, msaa, full, buffer, FULL_VS, empty };
 }

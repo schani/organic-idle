@@ -17,13 +17,13 @@ const OBJ = `
 #define LIT
 uniform vec3 uAmb, uMoonCol, uMoonDir, uTree, uAmber;
 uniform vec4 uLamps[3];                     // x, y, z, strength
-vec3 lamps(vec3 p, vec3 n, float wrap) { vec3 c = vec3(0.0); for (int i = 0; i < 3; i++) { vec3 d = uLamps[i].xyz - p; float r2 = dot(d, d); c += uAmber * uLamps[i].w * clamp((dot(n, d) / sqrt(r2) + wrap) / (1.0 + wrap), 0.0, 1.0) / (0.35 + r2); } return c; }
+vec3 lamps(vec3 p, vec3 n, float wrap) { vec3 c = vec3(0.0); for (int i = 0; i < 3; i++) { if (uLamps[i].w <= 0.0) continue; vec3 d = uLamps[i].xyz - p; float r2 = dot(d, d); c += uAmber * uLamps[i].w * clamp((dot(n, d) / sqrt(r2) + wrap) / (1.0 + wrap), 0.0, 1.0) / (0.35 + r2); } return c; }
 `;
 
 const sixOf = (of) => [0, 1, 2, 3, 4, 5].map((i) => `vec3(${of(i / 6).map((v) => v.toFixed(4)).join()})`).join();
 
 export function createView(canvas) {
-  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
+  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance', preserveDrawingBuffer: false });
   if (!gl || !gl.getExtension('EXT_color_buffer_float')) throw new Error('This pond needs WebGL 2 with float targets.');
   gl.getExtension('OES_texture_float_linear');
   gl.disable(gl.DEPTH_TEST);
@@ -32,7 +32,7 @@ export function createView(canvas) {
   const emptyVao = gl.createVertexArray();
   const cam = { pan: 0, panTo: 0, zoom: 1, zoomTo: 1, cx: 0, cy: 0, cxTo: 0, cyTo: 0 };
   const quad = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
-  let hdr, mir, bloom = [], scale = 1, W2 = 0, H2 = 0;
+  let hdr, mir, bloom, soft, W2 = 0, H2 = 0;
   let world = '', shore = shoreOf('home');
 
   // ---- the scene in one full-screen pass: far plane, ground, water
@@ -66,7 +66,9 @@ void main() {
   vec3 V = -dir;
   float lit = uFog.y;
   // ---- bank: moss and wet stones, only just lighter than the water's edge
-  vec3 bank = mix(uTree * 0.55, uAmb * 0.17, smoothstep(0.35, 0.75, n0.r * 0.6 + n1.g * 0.45)) ;
+  vec3 bank = vec3(0.0), col = vec3(0.0);
+  if (sd < 0.10) {                        // under water it is not seen
+  bank = mix(uTree * 0.55, uAmb * 0.17, smoothstep(0.35, 0.75, n0.r * 0.6 + n1.g * 0.45)) ;
   bank *= 0.55 + 0.75 * smoothstep(0.3, 0.8, n1.r);
   bank += uAmb * vec3(0.7, 1.0, 0.8) * mix(vec3(1.0), uLeaf, 0.5) * 0.05 * smoothstep(0.55, 0.8, n1.b);
   float snow = uLook.z * smoothstep(0.62 - 0.45 * uLook.z, 0.72, n0.b * 0.6 + n1.r * 0.5 + 0.20 * uLook.x);
@@ -74,7 +76,9 @@ void main() {
   bank = mix(bank, white, snow * step(uLook.x, 1.5));
   if (uLook.x > 1.5) bank = uAmb * vec3(0.95, 0.90, 0.78) * (0.10 + 1.1 * n0.r * n1.r * smoothstep(0.35, 0.7, n1.g)) + lamps(P, vec3(0.0, 1.0, 0.0), 0.3) * 0.2;
   bank += lamps(P, vec3(0.0, 1.0, 0.0), 0.3) * 0.10 * (0.4 + n1.r);
+  }
   // ---- water
+  if (sd > -0.05) {                       // nor water under the bank
   vec4 g = texture(uGrad, uv);
   float far = smoothstep(2.0, 14.0, P.z);
   vec2 w1 = (texture(uNoise, P.xz * vec2(0.10, 0.26) + vec2(uTime * 0.012, uTime * 0.017)).rb - 0.5);
@@ -102,6 +106,7 @@ void main() {
     vec4 k = uKoi[i]; if (k.w < -90.0) continue; bool olm = k.w < -40.0;
     vec2 d = P.xz + s * 0.35 - k.xy; float c = cos(k.z), sn = sin(k.z); d = vec2(d.x * c + d.y * sn, -d.x * sn + d.y * c);
     if (olm) d *= vec2(0.55, 1.25);
+    if (dot(d, d) > 1.0) continue;
     d.y += (olm ? 0.10 : 0.05) * sin(d.x * 7.0 - uTime * 4.0 + k.w) * smoothstep(0.3, -0.5, d.x);
     float wd = 0.125 * sqrt(max(0.0, 1.0 - (d.x + 0.02) * (d.x + 0.02) * 4.0)) * (0.7 + 0.5 * smoothstep(-0.5, 0.2, d.x));
     float fsh = smoothstep(0.03, -0.03, abs(d.y) - wd) * smoothstep(0.52, 0.47, abs(d.x + 0.02));
@@ -109,7 +114,7 @@ void main() {
     float blot = smoothstep(0.49, 0.55, texture(uNoise, d * 0.6 + k.w * 0.1).r);
     fish = mix(fish, vec4(mix(vec3(0.72, 0.68, 0.56), vec3(0.95, 0.20, 0.03), olm ? 0.12 : blot) * (uAmb * 0.95 + uMoonCol * lit * 0.05 + 0.012) * (0.65 + 0.5 * smoothstep(0.09, 0.0, abs(d.y))), 1.0), fsh);
   }
-  vec3 col = mix(mix(body, refl, clamp(F * 1.12, 0.0, 1.0)), fish.rgb, fish.a * 0.78 * (1.0 - 0.7 * F));
+  col = mix(mix(body, refl, clamp(F * 1.12, 0.0, 1.0)), fish.rgb, fish.a * 0.78 * (1.0 - 0.7 * F));
   // the crests take a little of the sky, the troughs lose it
   col *= 1.0 + clamp(g.w * 26.0, -0.35, 0.6);
   // moon path: probability that a wavelet here faces the moon
@@ -149,6 +154,7 @@ void main() {
   }
   // fright runs outward from a strike: a dark ring, and stillness behind it
   if (uHush.w > 0.0) { float hr = length(P.xz - uHush.xy) - uHush.z; col *= 1.0 - uHush.w * (0.62 * exp(-hr * hr * 0.9) + 0.22 * smoothstep(0.0, -1.5, hr)); }
+  }
   col = mix(bank * 0.6, col, smoothstep(-0.05, 0.10, sd));
   col *= mix(0.30, 1.0, smoothstep(-0.25, 0.75, sd + (n0.r - 0.5) * 0.5)) + 0.45 * smoothstep(-0.2, -1.2, sd);
   // mist lies on the far water
@@ -234,10 +240,10 @@ void main() {
     float egg = smoothstep(0.42, 0.36, length(q)) * smoothstep(0.16, 0.06, grown);
     o = vec4(uAmb * 0.10 * egg, max(max(body, tail) * 0.82, egg * 0.18)) * (1.0 - fogAt(vP.z)); return;
   }
-  float k = c.a > 1.5
+  float k = c.a > 1.25
     ? step(0.0, uv.y) * step(uv.y, 1.0) * smoothstep(0.44, 0.52, texture(uBed, uv).b) * (vS > 6.0 ? smoothstep(5.0, 0.0, abs(sqrt(r2) - 0.9) / fwidth(sqrt(r2))) : 0.35 * smoothstep(2.6, 0.5, abs(sqrt(r2) - 0.9) / fwidth(sqrt(r2))) + 0.65 * exp(-pow((sqrt(r2) - 0.88) * 11.0, 2.0)) * (0.55 + clamp(g.w * 60.0, -0.4, 1.2))) * (c.a - 1.5)      // a drawn ring
     : (1.0 - r2) * (1.0 - r2) * exp(-r2 * 3.4) * c.a * (0.8 + clamp(dot(g.xy, v) * 5.0, -0.7, 1.6));
-  if (c.a < 1.5) k *= mix(0.22, 1.0, smoothstep(0.42, 0.56, texture(uBed, uv).b));
+  if (c.a < 1.25) k *= mix(0.22, 1.0, smoothstep(0.42, 0.56, texture(uBed, uv).b));
   o = vec4(c.rgb * k * (1.0 - fogAt(vP.z) * 0.6), 0.0);
 }`);
 
@@ -353,7 +359,7 @@ void main() {
   const props = mesh(gl, [[0, 2, quad]], [[1, 4], [2, 4]], 128);
   const propProg = program(gl, COMMON + `
 layout(location=0) in vec2 q; layout(location=1) in vec4 i0; layout(location=2) in vec4 i1; uniform vec3 uRight, uUp; out vec2 v; flat out vec4 vI; out vec3 vP; flat out float vS;
-void main() { v = q; vI = i1; vS = i0.w; vP = i0.xyz + uRight * q.x * i0.w + uUp * q.y * i0.w; gl_Position = uVP * vec4(vP, 1.0); }`, COMMON + OBJ + `
+void main() { v = q; if (i1.x > 5.5) v.x *= 0.53; vI = i1; vS = i0.w; vP = i0.xyz + uRight * v.x * i0.w + uUp * q.y * i0.w; gl_Position = uVP * vec4(vP, 1.0); }  // dripstone is slimmer than tall`, COMMON + OBJ + `
 in vec2 v; flat in vec4 vI; in vec3 vP; flat in float vS; out vec4 o; uniform sampler2D uNoise; uniform float uCut;
 float seg(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0)); }
 // ---- dripstone: plates of flowstone with fringes hanging over the plate below, and the stalactites that feed them
@@ -377,15 +383,11 @@ vec4 stalactite(vec2 p, float cx, float tip, float w, float seed, float e) {    
   return vec4(wetStone(n, alb, 0.62 + 0.38 * smoothstep(-0.42, 0.2, f), th, p.y, seed) * a, a);
 }
 vec3 dripstone(float x, float h, int kind, float R, float seed, float e, out float al) {
-  vec4 o = vec4(0.0); vec2 p = vec2(x, h);
+  vec2 p = vec2(x, h);                    // drawn front to back, so what is hidden costs nothing
   float H = kind == 0 ? 4.15 : kind == 1 ? 2.75 : 1.15, tip = kind == 0 ? 3.75 : kind == 1 ? 4.05 : 4.35, neck = kind == 0 ? 0.40 : kind == 1 ? 0.46 : 0.62;
-  // a curtain between the hanging ones, striped along its hem
-  float hem = 6.0 + 0.55 * sin(x * 2.3 + seed) + 0.30 * sin(x * 5.1 + seed * 2.0) + 0.55 * abs(x) * 0.5, up = h - hem, fold = sin(x * 9.0 + 1.6 * sin(up * 1.7 + seed));
-  float ca = smoothstep(0.0, e * 1.5, up) * smoothstep(1.9, 1.7, abs(x + 0.2)); vec3 band = mix(vec3(0.74, 0.60, 0.42), vec3(0.50, 0.24, 0.12), smoothstep(0.2, 0.7, sin(up * 13.0 + 1.5 * sin(x * 3.0))) * 0.7);
-  o = mix(o, vec4(wetStone(normalize(vec3(fold * 0.7, -0.2, -0.8)), band, 0.62 + 0.30 * fold, x, h, seed), 1.0), ca);
-  for (int i = 0; i < 5; i++) { float f = float(i), g = h1(f * 3.7 + seed); vec4 c = stalactite(p, (f - 2.0) * 0.72 + 0.5 * (g - 0.5), tip + 1.0 + 1.9 * h1(f * 5.3 + seed), 0.20 + 0.26 * g, f * 2.1 + seed, e); o = o * (1.0 - c.a) + c; }
+  vec4 o = stalactite(p, 0.0, tip, kind == 0 ? R * 1.05 : R * 0.80, seed, e); if (kind == 0) o *= smoothstep(tip + 0.10, tip + 0.45 + 0.12 * sin(x * 21.0), h);
   // what grows from the floor
-  float low = h - 0.02; if (low < H + 0.35) {
+  float low = h - 0.02; if (low < H + 0.35 && abs(x) < 2.5 * R + 0.12) {
     float i0 = floor(low / 0.42); vec4 m = vec4(0.0);
     for (int d = 1; d >= -1; d--) {
       float i = i0 + float(d), y0 = plate(i, seed), y1 = plate(i + 1.0, seed); if (y0 > H - 0.10 || i < 0.0) continue; if (i < 0.5) y0 = 0.0; if (y1 > H - 0.10) y1 = H;
@@ -405,9 +407,15 @@ vec3 dripstone(float x, float h, int kind, float R, float seed, float e, out flo
       vec3 c = kind == 1 ? mix(vec3(0.80, 0.72, 0.58) * uAmb * 1.1, uAmb * vec3(0.55, 1.0, 0.95) * (0.35 + 1.3 * smoothstep(0.50, 0.75, texture(uNoise, d * 0.35 + uTime * 0.02).g)), smoothstep(0.86, 0.74, l)) : mix(vec3(0.92, 0.88, 0.78), vec3(0.60, 0.42, 0.26), smoothstep(0.35, 0.65, 0.5 + 0.5 * sin(l * 34.0 + 3.0 * texture(uNoise, d * 0.2).r)) * 0.7) * uAmb * (0.95 + 0.35 * d.x) + lamps(vP, vec3(0.0, 1.0, 0.0), 0.4) * 1.2;
       m = m * (1.0 - a) + vec4(c, 1.0) * a;
     }
-    o = o * (1.0 - m.a) + m;
+    o += (1.0 - o.a) * m;
   }
-  vec4 c = stalactite(p, 0.0, tip, kind == 0 ? R * 1.05 : R * 0.80, seed, e); if (kind == 0) c *= smoothstep(tip + 0.10, tip + 0.45 + 0.12 * sin(x * 21.0), h); o = o * (1.0 - c.a) + c;
+  if (h > 4.7) for (int i = 4; i >= 0; i--) { if (o.a > 0.999) break; float f = float(i), g = h1(f * 3.7 + seed); o += (1.0 - o.a) * stalactite(p, (f - 2.0) * 0.72 + 0.5 * (g - 0.5), tip + 1.0 + 1.9 * h1(f * 5.3 + seed), 0.20 + 0.26 * g, f * 2.1 + seed, e); }
+  // a curtain between the hanging ones, striped along its hem
+  float hem = 6.0 + 0.55 * sin(x * 2.3 + seed) + 0.30 * sin(x * 5.1 + seed * 2.0) + 0.55 * abs(x) * 0.5, up = h - hem, ca = smoothstep(0.0, e * 1.5, up) * smoothstep(1.9, 1.7, abs(x + 0.2)) * (1.0 - o.a);
+  if (ca > 0.001) {
+    float fold = sin(x * 9.0 + 1.6 * sin(up * 1.7 + seed)); vec3 band = mix(vec3(0.74, 0.60, 0.42), vec3(0.50, 0.24, 0.12), smoothstep(0.2, 0.7, sin(up * 13.0 + 1.5 * sin(x * 3.0))) * 0.7);
+    o += ca * vec4(wetStone(normalize(vec3(fold * 0.7, -0.2, -0.8)), band, 0.62 + 0.30 * fold, x, h, seed), 1.0);
+  }
   if (kind == 1) {                        // the drop that builds it
     float u = fract(uTime / 5.3), fall = max(0.0, u - 0.80) * 5.3, y = tip - 0.03 - 4.9 * fall * fall, a = smoothstep(0.034, 0.012, length(vec2(x, (h - y) / (1.0 + 5.0 * fall)))) * step(H, y) * smoothstep(0.1, 0.7, u); o = mix(o, vec4(uAmb * 5.0, 1.0), a);
   }
@@ -511,12 +519,22 @@ in vec2 v; flat in vec4 c; uniform float uTime; out vec4 o;
 void main() { float e = 1.0 - v.y * v.y; float ends = smoothstep(0.0, 0.12, v.x) * smoothstep(1.0, 0.88, v.x); float run = 0.35 + 0.65 * smoothstep(0.75, 1.0, fract(v.x * 1.0 - uTime * 0.7)); if (c.a < 0.0) run = step(0.5, fract(v.x * 14.0)) * 0.8; o = vec4(c.rgb * e * ends * run * abs(c.a), 0.0); }`);
 
   // ---- picture finishing
-  const down = program(gl, FULL, `in vec2 vUv; out vec4 o; uniform sampler2D uT; uniform vec2 uPx; uniform float uFirst;
-vec3 s(vec2 d) { vec3 c = texture(uT, vUv + d * uPx).rgb; return uFirst > 0.5 ? c * (1.0 / (1.0 + 0.35 * max(c.r, max(c.g, c.b)))) : c; }
+  const down = program(gl, FULL, `in vec2 vUv; out vec4 o; uniform sampler2D uT; uniform vec2 uPx;
+vec3 s(vec2 d) { vec3 c = texture(uT, vUv + d * uPx).rgb; return c * (1.0 / (1.0 + 0.35 * max(c.r, max(c.g, c.b)))); }
 void main() { o = vec4(s(vec2(0.0)) * 0.25 + (s(vec2(-1.0, -1.0)) + s(vec2(1.0, -1.0)) + s(vec2(-1.0, 1.0)) + s(vec2(1.0, 1.0))) * 0.125 + (s(vec2(-2.0, 0.0)) + s(vec2(2.0, 0.0)) + s(vec2(0.0, -2.0)) + s(vec2(0.0, 2.0))) * 0.0625, 1.0); }`);
-  const up = program(gl, FULL, `in vec2 vUv; out vec4 o; uniform sampler2D uT; uniform vec2 uPx; uniform float uK;
-void main() { vec3 c = vec3(0.0); for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) c += texture(uT, vUv + vec2(float(i), float(j)) * uPx).rgb * (i == 0 ? 2.0 : 1.0) * (j == 0 ? 2.0 : 1.0); o = vec4(c / 16.0 * uK, 0.0); }`);
-  const finish = program(gl, FULL, `in vec2 vUv; out vec4 o; uniform sampler2D uT, uB, uNoise; uniform vec2 uRes; uniform float uTime, uDpr, uVeil, uDay;
+  // all coarser levels of the bloom at once, each smoothed over its own coarse pixels
+  const spread = program(gl, FULL, `in vec2 vUv; out vec4 o; uniform sampler2D uT;
+vec3 smoothly(vec2 p, vec2 n, float level) {      // cubic B-spline out of four fetches; p in pixels of the level
+  vec2 f = fract(p - 0.5), g = 1.0 - f, i = p - f, w0 = g * g * g, w1 = 4.0 - 6.0 * f * f + 3.0 * f * f * f, w3 = f * f * f, s0 = (w0 + w1) / 6.0, s1 = 1.0 - s0;
+  vec2 a = (i - 1.0 + w1 / (w0 + w1)) / n, b = (i + 1.0 + w3 / (6.0 * s1)) / n;
+  return (textureLod(uT, a, level).rgb * s0.x + textureLod(uT, vec2(b.x, a.y), level).rgb * s1.x) * s0.y + (textureLod(uT, vec2(a.x, b.y), level).rgb * s0.x + textureLod(uT, b, level).rgb * s1.x) * s1.y;
+}
+void main() {
+  vec3 c = vec3(0.0);
+  for (int l = 1; l < 5; l++) { vec2 n = vec2(textureSize(uT, l)), p = vUv * n; for (int k = 0; k < 4; k++) c += smoothly(p + 0.9 * vec2(k % 2 * 2 - 1, k / 2 * 2 - 1), n, float(l)) * 0.25; }
+  o = vec4(c, 1.0);
+}`);
+  const finish = program(gl, FULL, `in vec2 vUv; out vec4 o; uniform sampler2D uT, uB, uSoft, uNoise; uniform vec2 uRes; uniform float uTime, uDpr, uVeil, uDay;
 vec3 tone(vec3 x) { x *= 1.05; return (x * (2.3 * x + 0.06)) / (x * (2.05 * x + 0.52) + 0.14); }
 void main() {
   vec2 px = vUv * uRes / uDpr;
@@ -524,8 +542,7 @@ void main() {
   vec4 n = texture(uNoise, px * vec2(0.0021, 0.0052)), n2 = texture(uNoise, px * vec2(0.011, 0.034));
   vec2 pull = ((n.rb - 0.5) * 2.2 + (n2.rb - 0.5) * 1.5) * uDpr / uRes;
   vec3 c = texture(uT, vUv + pull).rgb;
-  vec3 b = texture(uB, vUv).rgb;
-  c += b * 0.085;
+  c += textureLod(uB, vUv, 0.0).rgb * 0.17 + texture(uSoft, vUv).rgb * 0.085;
   float vig = smoothstep(1.25, 0.35, length((vUv - vec2(0.5, 0.54)) * vec2(1.05, 1.15)));
   c *= mix(0.52, 1.0, vig);
   c = tone(c);
@@ -548,20 +565,22 @@ void main() {
   const slice = (z) => clamp(Math.floor((z - Z0) / (Z1 - Z0) * SLICES), 0, SLICES - 1);
   for (let i = 0; i < 260; i++) flies.push({ x: rng.range(0, W), y: rng.range(0.25, 1.9), z: rng.range(0, D + 2), vx: 0, vy: 0, vz: 0, ph: rng.next(), w: rng.range(0.42, 0.50), hx: rng.range(0, W), hz: rng.range(0.5, D + 1.5), on: 0, flash: -9, cell: 0 });
 
+  let grass = {};            // the bank of this world, and where the dice stood after it
   function plantBlades(reeds) {
-    const r = makeRng(9), list = [], thick = { home: 1, tarn: 0.32, cave: 0 }[world], low = world === 'tarn' ? 0.6 : 1;
+    const old = grass.world === world, r = makeRng(old ? grass.dice : 9), list = old ? grass.list.slice() : [], thick = { home: 1, tarn: 0.32, cave: 0 }[world], low = world === 'tarn' ? 0.6 : 1;
     const put = (x, z, h, w, lean, kind, soft) => list.push([x, z, h, w, lean, r.next(), kind, soft]);
     // grass along the bank
-    for (let tries = 0; tries < 26000 * thick && list.length < 5200; tries++) {
+    if (!old) for (let tries = 0; tries < 26000 * thick && list.length < 5200; tries++) {
       const x = r.range(-6, 24), z = r.range(-2.4, 15.6), d = shore(x, z);
       if (d > 0.10 || d < -1.6 || r.next() < -d * 0.35) continue;
       const near = z < 2.4 ? 0.62 : 1;
       put(x, z, low * r.range(0.10, 0.36) * (d > -0.35 ? 1.35 : 1) * near, r.range(0.010, 0.022), r.gauss() * 0.32, 0, 0);
     }
-    for (let i = 0; i < 90 * thick; i++) {    // tufts in the mist beyond the far bank
+    if (!old) for (let i = 0; i < 90 * thick; i++) {    // tufts in the mist beyond the far bank
       const x = r.range(-5, 23), z = r.range(12.6, 15.9); if (shore(x, z) > -0.4) continue;
       for (let k = 0; k < 14; k++) put(x + r.gauss() * 0.22, z + r.gauss() * 0.08, r.range(0.2, 0.7), 0.018, r.gauss() * 0.3, 0, 0);
     }
+    if (!old) grass = { world, list: list.slice(), dice: r.state() };
     for (const q of reeds) {
       const n = Math.round(74 * q.r * (0.15 + 0.85 * q.g));
       for (let i = 0; i < n; i++) {
@@ -602,13 +621,13 @@ void main() {
   }
   function toScreen(x, y, z) { const c = camera(), b = canvas.getBoundingClientRect(), p = mat.apply(c.m, x, y, z); return [b.left + (p[0] * 0.5 + 0.5) * b.width, b.top + (0.5 - p[1] * 0.5) * b.height, b.height / (2 * c.th * p[2]) * c.z]; }
 
-  function resize() {
-    const dpr = Math.min(devicePixelRatio || 1, 2) * scale, w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  function resize(quality) {
+    const dpr = Math.min(devicePixelRatio || 1, 2) * quality, w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
     if (w === W2 && h === H2) return;
     canvas.width = W2 = w; canvas.height = H2 = h;
-    hdr?.drop(); mir?.drop(); bloom.forEach((b) => b.drop());
-    hdr = target(gl, w, h); mir = target(gl, w >> 1, h >> 1, { mips: true }); bloom = [];
-    for (let i = 1, a = w >> 1, b = h >> 1; i <= 6 && Math.min(a, b) > 8; i++, a >>= 1, b >>= 1) bloom.push(target(gl, a, b));
+    hdr?.drop(); mir?.drop(); bloom?.drop(); soft?.drop();
+    hdr = target(gl, w, h, { format: gl.R11F_G11F_B10F }); mir = target(gl, w >> 1, h >> 1, { mips: 5 });
+    bloom = target(gl, w >> 2, h >> 2, { format: gl.R11F_G11F_B10F, mips: 5 }); soft = target(gl, w >> 3, h >> 3, { format: gl.R11F_G11F_B10F });
   }
 
   let rainEase = 0, windEase = 0.3;
@@ -674,7 +693,7 @@ void main() {
     return n;
   }
   const LAND_ID = { home: 0, tarn: 1, cave: 2 };
-  let clock = 0, pal = null, lampList = [];
+  let clock = 0, pal = null, palOf = {}, lampList = [];
 
   // ================= draw lists
   const rect = new Float32Array(4);
@@ -803,11 +822,12 @@ void main() {
 
   // ================= frame
   function frame(h, { dt, alpha, now }) {
-    resize(); clock = now;
+    resize(h.quality); clock = now;
     cam.pan += (cam.panTo - cam.pan) * Math.min(1, dt * 6); cam.zoom += (cam.zoomTo - cam.zoom) * Math.min(1, dt * 5); cam.cx += (cam.cxTo - cam.cx) * Math.min(1, dt * 5); cam.cy += (cam.cyTo - cam.cy) * Math.min(1, dt * 5);
     fig.bake(4);
     const sim = h.sim, { s, env } = sim, c = camera();
-    const p = pal = hourOf(sim);
+    if (env !== palOf.env || env.tau !== palOf.tau || env.night !== palOf.night) { pal = hourOf(sim); palOf = { env, tau: env.tau, night: env.night }; }
+    const p = pal;
     rainEase += ((s.raining ? 1 : 0) - rainEase) * Math.min(1, dt * 0.5); windEase += (env.wind - windEase) * Math.min(1, dt * 0.4);
     const sig = s.reeds.map((r) => `${r.x.toFixed(1)},${r.y.toFixed(1)},${(r.g * 8) | 0}`).join('|');
     if (s.world !== world) { world = s.world; shore = shoreOf(world); reedSig = null; frogs.clear(); rings.length = splashes.length = bats.length = 0; hush = heronPos = null; lastJump = now; back.set(world); veil = 1; }
@@ -836,21 +856,21 @@ void main() {
     const sky = {
       ...U, uTop: p.top, uLow: p.low, uMist: p.mist, uWarm: AMBER, uAmb_: p.amb, uMoon: p.moon, uAir: [p.stars * (1 - rainEase) * (1 - 0.6 * damp), clamp(0.10 + 0.22 * Math.max(0, s.wet) + 0.6 * rainEase), clamp(fog + 0.15 * rainEase), now % 3600], uGlow: p.moonlight * (1 - 0.7 * rainEase), uSun: p.sun, uSky: [LAND_ID[world], s.glow * env.dark ** 1.5, clamp(s.worms * 0.6), s.guano],
     };
-    gl.bindVertexArray(emptyVao);
-    back.render(sky);
+    // the far shore as the water sees it, blurred: it drifts too slowly to need every frame
+    if (!(now - backAt < 0.08) || veil > 0.5) { backAt = now; gl.bindVertexArray(emptyVao); back.render(sky); }
 
     const objects = (vp, mirror) => {
       const V = { ...U, uVP: vp, uMirror: mirror, uCut: mirror ? 0.0 : -1, uSpread: clamp(c.a / 1.6, 0.36, 1.5) };
-      if (mirror) V.uUp = c.u;
+      bladeProg.use(V); propProg.use(V); spriteProg.use({ ...V, uN0: fig.n0, uN1: fig.n1 });
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       for (let k = SLICES - 1; k >= 0; k--) {
         const b = bladeSlices[k], q = spriteSlices[k], r = propSlices[k];
-        if (b?.[1]) { bladeProg.use(V); blades.draw(gl.TRIANGLE_STRIP, b[0], b[1]); }
-        if (r?.[1]) { propProg.use(V); props.draw(gl.TRIANGLE_STRIP, r[0], r[1]); }
-        if (q?.[1] && fig.ready) { spriteProg.use({ ...V, uN0: fig.n0, uN1: fig.n1 }); sprites.draw(gl.TRIANGLE_STRIP, q[0], q[1]); }
+        if (b?.[1]) { bladeProg.use(); blades.draw(gl.TRIANGLE_STRIP, b[0], b[1]); }
+        if (r?.[1]) { propProg.use(); props.draw(gl.TRIANGLE_STRIP, r[0], r[1]); }
+        if (q?.[1] && fig.ready) { spriteProg.use(); sprites.draw(gl.TRIANGLE_STRIP, q[0], q[1]); }
       }
-      if (batRange[1]) { propProg.use(V); props.draw(gl.TRIANGLE_STRIP, batRange[0], batRange[1]); }
-      gl.blendFunc(gl.ONE, gl.ONE); moteProg.use(V); if (motes.count) motes.draw(gl.TRIANGLE_STRIP);
+      if (batRange[1]) { propProg.use(); props.draw(gl.TRIANGLE_STRIP, batRange[0], batRange[1]); }
+      if (motes.count) { gl.blendFunc(gl.ONE, gl.ONE); moteProg.use(V); motes.draw(gl.TRIANGLE_STRIP); }
     };
     // mirrored world for the reflections
     const mm = new Float32Array(c.m); for (let r = 0; r < 4; r++) mm[4 + r] = -mm[4 + r];
@@ -868,28 +888,20 @@ void main() {
 
     // bloom and finish
     gl.disable(gl.BLEND); gl.bindVertexArray(emptyVao);
-    let src = hdr;
-    bloom.forEach((b, i) => { b.bind(); down.use({ uT: src, uPx: [1 / src.w, 1 / src.h], uFirst: i === 0 ? 1 : 0 }); gl.drawArrays(gl.TRIANGLES, 0, 3); src = b; });
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-    for (let i = bloom.length - 2; i >= 0; i--) { bloom[i].bind(); up.use({ uT: bloom[i + 1], uPx: [1 / bloom[i + 1].w, 1 / bloom[i + 1].h], uK: 1.0 }); gl.drawArrays(gl.TRIANGLES, 0, 3); }
-    gl.disable(gl.BLEND);
+    bloom.bind(); down.use({ uT: hdr, uPx: [1 / W2, 1 / H2] }); gl.drawArrays(gl.TRIANGLES, 0, 3); bloom.mip();
+    soft.bind(); spread.use({ uT: bloom }); gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W2, H2);
     if (fig.ready && !h.catchup) veil = Math.max(0, veil - dt * 0.8); else veil = Math.min(1, veil + dt * 2);
-    finish.use({ uT: hdr, uB: bloom[0], uNoise: back.noise, uRes: [W2, H2], uTime: now % 60, uDpr: W2 / canvas.clientWidth, uVeil: veil * veil, uDay: day });
+    finish.use({ uT: hdr, uB: bloom, uSoft: soft, uNoise: back.noise, uRes: [W2, H2], uTime: now % 60, uDpr: W2 / canvas.clientWidth, uVeil: veil * veil, uDay: day });
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    adapt(h, dt);
     return calls;
   }
-  const koiPos = [];
+  const koiPos = []; let backAt = -9;
   const norm = (v) => { const l = Math.hypot(...v); return v.map((q) => q / l); };
-  // Give up a little sharpness rather than smoothness.
-  let slow = 0;
-  function adapt(h, dt) { if (document.hidden || veil > 0.5) return; slow = dt > 0.024 ? slow + 1 : Math.max(0, slow - 0.5); if (slow > 90 && scale > 0.55) { scale = Math.max(0.55, scale - 0.15); slow = 0; } }
 
   return {
     frame, toWorld, toScreen, cam, frogs, ink: inkOf,
     get palette() { return pal; },
-    get scale() { return scale; },
     splash: (x, z, k = 1) => splashes.push({ x, z, t: 0, k, r: 0.14 }),
     // Something takes, or misses, a caller: a bat, a white owl, or a pale thing under the water.
     strike(x, z, hit) {

@@ -45,7 +45,7 @@ body[data-land=hollow]{--ink:#ead6bd}
 .price{display:block!important;position:absolute;right:0;bottom:4px;min-width:25px;padding:2px 5px 2px 11px;box-sizing:border-box;font:700 14px/1.25 Stencil;text-align:center;text-decoration:none;color:var(--sepia);background:radial-gradient(circle at 6px 50%,#3a1f0c 0 1.7px,transparent 2.2px),linear-gradient(168deg,#f6ecd2,#dcc797);clip-path:polygon(5px 0,100% 0,100% 100%,5px 100%,0 50%);transform:rotate(-5deg)}
 .can .price{animation:beg 1.7s ease-in-out infinite}
 .can svg{opacity:.95!important;filter:none!important}
-@keyframes beg{50%{background-color:#ffd66e;transform:rotate(-5deg) scale(1.22)}}
+@keyframes beg{50%{transform:rotate(-5deg) scale(1.22)}}
 .t.wait::after{content:"";position:absolute;left:10px;right:10px;bottom:3px;height:4px;border-radius:2px;background:linear-gradient(90deg,#e0532f var(--w),rgba(0,0,0,.45) var(--w))}
 .tray{position:absolute;left:26px;bottom:126px;max-width:min(640px,calc(100vw - 40px));display:flex;gap:7px;padding:9px 12px 8px;background:linear-gradient(#5b3a1e,#3a2210);border-radius:3px;box-shadow:0 6px 18px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,214,150,.25);opacity:0;visibility:hidden;transform:translateY(12px);transition:all .22s}
 .tray.on{opacity:1;visibility:visible;transform:none}

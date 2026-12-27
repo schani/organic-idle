@@ -84,11 +84,12 @@ export function makeEngine(ctx, { seed = 5 } = {}) {
       for (let i = 0; i < n; i++) { const t = i / sr; p += TAU * f * (1 + 0.035 * Math.min(1, t / 0.06)) / sr; const e = Math.min(1, t / 0.007) * Math.exp(-t * (13 - 4 * b)); d[at + i] += a * e * (Math.sin(p) + (0.10 + 0.12 * b) * Math.sin(p * 2) + 0.10 * Math.exp(-t * 40) * Math.sin(p * 2.76)); }
     },
     hum(d, at, f, b, a) {                                   // reed frog: a soft nasal ring
-      const n = Math.min(d.length - at, sr * 0.26 | 0); let p = 0;
+      const n = Math.min(d.length - at, sr * 0.26 | 0), part = []; let p = 0;
+      for (let h = 1; h <= 7 && h * f < 6500; h++) part.push(Math.exp(-(((h * f - (700 + 700 * b)) / 900) ** 2)) * (h === 1 ? 1 : 0.8 / Math.sqrt(h)));
       for (let i = 0; i < n; i++) {
         const t = i / sr; p += TAU * f * (1 + 0.004 * Math.sin(t * 38)) / sr;
         const e = Math.min(1, t / 0.022) * Math.exp(-Math.max(0, t - 0.05) * 15); let v = 0;
-        for (let h = 1; h <= 7 && h * f < 6500; h++) v += Math.sin(p * h) * Math.exp(-(((h * f - (700 + 700 * b)) / 900) ** 2)) * (h === 1 ? 1 : 0.8 / Math.sqrt(h));
+        for (let h = 1; h <= part.length; h++) v += Math.sin(p * h) * part[h - 1];
         d[at + i] += a * 0.75 * e * (v + 0.5 * Math.sin(p));
       }
     },
@@ -111,25 +112,28 @@ export function makeEngine(ctx, { seed = 5 } = {}) {
       for (let i = 0; i < n; i++) { const t = i / sr; p += TAU * f * (1 - 0.018 * Math.exp(-t * 30) + 0.003 * Math.sin(t * 31)) / sr; br += ((rng.next() * 2 - 1) - br) * 0.35; const e = Math.sin(Math.min(1, t / 0.045) * 1.57) * Math.exp(-Math.max(0, t - 0.07) * 11); d[at + i] += a * 0.9 * e * (Math.sin(p) + 0.07 * Math.sin(p * 2) + (0.10 + 0.10 * b) * Math.sin(p * 3) + 0.05 * br); }
     },
   };
-  const cache = new Map();
+  // Rendered sounds and the single notes they are made of; what was not used for longest goes first.
+  const cache = new Map(), single = new Map();
+  function kept(map, most, key, render) {
+    const b = map.get(key) ?? render(); map.delete(key); map.set(key, b);
+    if (map.size > most) map.delete(map.keys().next().value);
+    return b;
+  }
+  const noteOf = (fam, f, b) => kept(single, 80, `${fam}|${f}|${b}`, () => { const d = new Float32Array(sr * 0.4 | 0); NOTE[FAMILIES[fam]](d, 0, f, b, 1); return d; });
   // `turn` is where he is in his phrase: he repeats himself, then lifts the last note, then lets it fall.
   function callBuffer(step, fam, bright, notes, motif, turn) {
     const slow = place_.slow, key = `${mode}|${step}|${fam}|${bright}|${notes}|${motif}|${turn}`;
-    let b = cache.get(key);
-    if (b) { cache.delete(key); cache.set(key, b); return b; }
     const pulse = PULSE * slow;
-    b = buffer(notes * pulse * 1.05 + 0.38, (d) => {
+    return kept(cache, 160, key, () => buffer(notes * pulse * 1.05 + 0.38, (d) => {
       for (let k = 0; k < notes; k++) {
         const last = k === notes - 1, bend = turn === 1 && last ? 1 : turn === 2 && k >= notes - 2 ? -1 : 0;
         const f = freqOf(step + (notes > 1 ? MOTIFS[motif][k % 6] : 0) + bend) / slow;
         // Equal loudness, roughly: the low ones need more, the piercing ones less.
         const even = 0.5 * Math.pow(500 / (f * slow), f * slow > 500 ? 0.46 : 0.24);
-        NOTE[FAMILIES[fam]](d, Math.floor(k * pulse * (turn === 2 && last ? 1.05 : 1) * sr), f, bright / 2, even * (k === 0 ? 0.85 : 1 - 0.06 * k));
+        const v = noteOf(fam, f, bright / 2), at = Math.floor(k * pulse * (turn === 2 && last ? 1.05 : 1) * sr), a = even * (k === 0 ? 0.85 : 1 - 0.06 * k);
+        for (let i = 0, n = Math.min(v.length, d.length - at); i < n; i++) d[at + i] += a * v[i];
       }
-    });
-    cache.set(key, b);
-    if (cache.size > 160) cache.delete(cache.keys().next().value);
-    return b;
+    }));
   }
 
   // ---- playing
@@ -187,7 +191,7 @@ export function makeEngine(ctx, { seed = 5 } = {}) {
   const splash = buffer(0.9, (d, n) => { let l = 0; for (let i = 0; i < n; i++) { const t = i / sr; l += ((rng.next() * 2 - 1) - l) * (0.12 + 0.5 * Math.exp(-t * 9)); d[i] = l * Math.min(1, t / 0.006) * Math.exp(-t * 7); } });
   const flutter = buffer(0.8, (d, n) => { let l = 0; for (let i = 0; i < n; i++) { const t = i / sr; l += ((rng.next() * 2 - 1) - l) * 0.22; d[i] = l * Math.sin(Math.PI * t / 0.8) ** 2 * Math.max(0, Math.sin(TAU * 13 * t)) ** 3 + 0.10 * Math.sin(TAU * (5200 - 2600 * ((t * 9) % 1)) * t) * Math.max(0, 1 - ((t * 9) % 1) * 7) * Math.sin(Math.PI * t / 0.8) ** 2; } });
   const squawk = buffer(0.55, (d, n) => { let p = 0, y1 = 0, y2 = 0; for (let i = 0; i < n; i++) { const t = i / sr; p += TAU * (190 - 70 * t) * (1 + 0.05 * (rng.next() - 0.5)) / sr; const x = ((p / TAU) % 1) * 2 - 1, y = x * 0.05 + 1.93 * y1 - 0.952 * y2; y2 = y1; y1 = y; d[i] = Math.tanh(y * 0.6) * Math.min(1, t / 0.02) * Math.exp(-Math.max(0, t - 0.16) * 9) * (0.7 + 0.3 * Math.sin(TAU * 44 * t)); } });
-  const tone = (step, secs, fam, a = 0.4) => { const key = `t|${mode}|${step}|${secs}|${fam}`; let b = cache.get(key); if (!b) { b = buffer(secs, (d) => NOTE[fam](d, 0, freqOf(step), 0.5, a)); cache.set(key, b); } return b; };
+  const tone = (step, secs, fam, a = 0.4) => kept(cache, 160, `t|${mode}|${step}|${secs}|${fam}`, () => buffer(secs, (d) => NOTE[fam](d, 0, freqOf(step), 0.5, a)));
   const hoot = () => { const f = freqOf(stepOf(1.0)); return buffer(2.1, (d, n) => { for (const [at, len] of [[0, 0.22], [0.42, 0.16], [0.66, 0.16], [0.98, 0.7]]) { let p = 0; const m = len * sr * 1.5 | 0; for (let i = 0; i < m && (at * sr | 0) + i < n; i++) { const t = i / sr, u = t / (len * 1.5); p += TAU * f * (0.985 + 0.02 * Math.sin(Math.PI * u)) / sr; d[(at * sr | 0) + i] += 0.5 * Math.sin(Math.PI * Math.pow(u, 0.6)) ** 2 * (Math.sin(p) + 0.12 * Math.sin(2 * p) + 0.05 * (rng.next() - 0.5)); } } }); };
 
   const api = {
@@ -195,10 +199,10 @@ export function makeEngine(ctx, { seed = 5 } = {}) {
     // The scale turns with the moon's quarter, the key with the season.
     tune(quarter, year = 0, when = ctx.currentTime) {
       const m = ((quarter % 4) + 4) % 4, r = ROOT * [1, 9 / 8, 8 / 9, 3 / 4][Math.floor(year * 4) % 4];
-      if (m === mode && r === root) return; mode = m; scale = SCALES[m]; root = r; chord = CHORDS[m][0]; cache.clear(); voicePad(when);
+      if (m === mode && r === root) return; mode = m; scale = SCALES[m]; root = r; chord = CHORDS[m][0]; cache.clear(); single.clear(); voicePad(when);
     },
     harmony(bar, when) { const c = CHORDS[mode][ORDER[bar % ORDER.length]]; if (c === chord) return; chord = c; voicePad(when); },
-    room(world, when = ctx.currentTime) { const q = ROOMS[world] ?? ROOMS.home; if (q === place_) return; place_ = q; cache.clear(); room.buffer = impulse(q); wet.gain.setTargetAtTime(q.wet, when, 0.2); },
+    room(world, when = ctx.currentTime) { const q = ROOMS[world] ?? ROOMS.home; if (q === place_) return; place_ = q; cache.clear(); single.clear(); room.buffer = impulse(q); wet.gain.setTargetAtTime(q.wet, when, 0.2); },
     // Everything holds its breath.
     hush(when) { still = when + 4.5; for (const v of pad) v.g.setTargetAtTime(0.0004, when, 0.10); bugs.g.setTargetAtTime(0.002, when, 0.12); },
     // bloom: how well the chorus holds together; glow: northern lights
@@ -285,19 +289,25 @@ export function makeFollower(eng, ear) {
 export function createAudio() {
   let ctx = null, eng = null, follow = null, muted = false;
   try { muted = localStorage.getItem('nocturne:mute') === '1'; } catch { /* private window */ }
-  const level = () => { if (eng) eng.master.gain.setTargetAtTime(muted || document.hidden ? 0 : 1, ctx.currentTime, 0.08); };
-  addEventListener('visibilitychange', () => { level(); if (ctx) document.hidden ? setTimeout(() => document.hidden && ctx.suspend(), 600) : ctx.resume(); });
+  // Unheard, it fades and then stops.
+  const quiet = () => muted || document.hidden;
+  const level = () => {
+    if (!eng) return;
+    eng.master.gain.setTargetAtTime(quiet() ? 0 : 1, ctx.currentTime, 0.08);
+    if (quiet()) setTimeout(() => quiet() && ctx.suspend(), 600); else ctx.resume();
+  };
+  addEventListener('visibilitychange', level);
   const ear = { x: 9 };
   return {
-    get muted() { return muted; }, get on() { return !!eng; }, get engine() { return eng; }, get context() { return ctx; }, ear,
+    get muted() { return muted; }, get on() { return !!eng; }, get engine() { return muted ? null : eng; }, get context() { return ctx; }, ear,
     start() {
-      if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
-      try { ctx = new AudioContext({ latencyHint: 'interactive' }); eng = makeEngine(ctx); follow = makeFollower(eng, ear); eng.master.gain.value = 0; ctx.resume(); level(); } catch (e) { console.warn('no sound', e); ctx = null; }
+      if (ctx) { if (ctx.state === 'suspended' && !quiet()) ctx.resume(); return; }
+      try { ctx = new AudioContext({ latencyHint: 'interactive' }); eng = makeEngine(ctx); follow = makeFollower(eng, ear); eng.master.gain.value = 0; level(); } catch (e) { console.warn('no sound', e); ctx = null; }
     },
     mute(v = !muted) { muted = v; level(); try { localStorage.setItem('nocturne:mute', v ? '1' : '0'); } catch { /* private window */ } },
     // calls: what view.frame() returned
-    frame(h, calls, focus, camX) { if (!eng || ctx.state !== 'running') return; ear.x = camX; follow.step(h.sim, calls, focus, ctx.currentTime, h.speed && Math.max(1, h.speed)); },
-    events(ev, h, W, D) { if (eng && h.speed < 5) follow.events(ev, ctx.currentTime, W, D); },
+    frame(h, calls, focus, camX) { if (!eng || muted || ctx.state !== 'running') return; ear.x = camX; follow.step(h.sim, calls, focus, ctx.currentTime, h.speed && Math.max(1, h.speed)); },
+    events(ev, h, W, D) { if (eng && !muted && h.speed < 5) follow.events(ev, ctx.currentTime, W, D); },
     at: () => (ctx ? ctx.currentTime : 0),
   };
 }

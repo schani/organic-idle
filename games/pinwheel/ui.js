@@ -55,7 +55,7 @@ export function createUI(view, getHost) {
   const sky = $('sky'), ink = $('ink'), g = ink.getContext('2d'), note = $('note'), sheet = $('sheet'), hint = $('hint');
   const h = () => getHost(), act = (id, p) => h().act(id, p);
   const has = (id) => h().sim.s.unlocks.includes(id);
-  let sel = null, marks = [], hintUntil = 0, queue = [], poured = 0, tab = 'table', picked = 'O', latest = null, last = 0, inkW = 0, wait = null, seen = new Map(), wanted = [], shotFor = '', nextShot = 0, hover = null, trace = null, traceAt = 0;
+  let sel = null, marks = [], hintUntil = 0, queue = [], poured = 0, tab = 'table', picked = 'O', latest = null, last = 0, inkW = 0, inkAt = 0, inkSize = 0, wait = null, seen = new Map(), wanted = [], shotFor = '', nextShot = 0, hover = null, trace = null, traceAt = 0;
   const ear = createSound(), key = (id) => `${h().sim.s.seed}:${id}`, keep = !/[?&](seed|warp|fresh|nosave|world)\b/.test(location.search);
 
   const say = (text, secs = 7) => { queue.push([text, secs]); };
@@ -223,6 +223,9 @@ export function createUI(view, getHost) {
   // --- ink: circles, leaders, scale bar -----------------------------------------
   function drawInk(now) {
     const dpr = Math.min(2, devicePixelRatio || 1), W = innerWidth, H = innerHeight;
+    const size = view.scale(), calm = !sel && !marks.length && !aim && !mode && Math.abs(size / inkSize - 1) < 0.002 && inkW === W * dpr + H, dots = view.bandAt === 0 && h().sim.s.worlds.length > 0;
+    if (calm && now < inkAt) return; // at rest only the dots of living worlds move, slowly
+    inkAt = !calm ? 0 : now + (!dots ? 0.2 : view.cam.zoom < 1.8 ? 0.03 : 0); inkSize = size;
     if (inkW !== W * dpr + H) { inkW = W * dpr + H; ink.width = W * dpr; ink.height = H * dpr; }
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     g.strokeStyle = '#e2e8ecb0'; g.fillStyle = '#e2e8ec'; g.lineWidth = 1; g.font = '14px "Jost Plate"'; g.shadowColor = '#000'; g.shadowBlur = 4;
@@ -273,7 +276,7 @@ export function createUI(view, getHost) {
     }
     if (mode === 'pour' || mode === 'feed') { g.globalAlpha = 0.6; g.beginPath(); g.arc(start.x, start.y, 17, 0, 7); g.stroke(); g.globalAlpha = 1; }
     // the disc is 100,000 light years across
-    const ly = view.scale() / 50000, len = [100, 200, 500, 1000, 2000, 5000, 10000, 20000].filter((v) => v * ly < (small ? 90 : 170)).pop() ?? 100, x = 28, y = H - 34;
+    const ly = size / 50000, len = [100, 200, 500, 1000, 2000, 5000, 10000, 20000].filter((v) => v * ly < (small ? 90 : 170)).pop() ?? 100, x = 28, y = H - 34;
     if (!small) { g.beginPath(); g.moveTo(x, y - 4); g.lineTo(x, y); g.lineTo(x + len * ly, y); g.lineTo(x + len * ly, y - 4); g.stroke(); g.fillText(`${len.toLocaleString('en')} light years`, x + len * ly + 10, y + 3); }
   }
 

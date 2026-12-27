@@ -5,7 +5,8 @@ import { Cloth, W } from './cloth.js';
 import { nameOf } from './motif.js';
 import { ROW_TICKS, BOUND, meta } from './sim.js';
 import { ClothMesh, dyeColour, portrait, extent, K, TUBE } from './wool.js';
-import { light, daylight, patch, CLIMATE } from './light.js';
+import { light, daylight, patch, CLIMATE, NOON } from './light.js';
+import { createStill } from './still.js';
 import { lavenderGeometry, mulberryGeometry } from './room.js';
 import { homeRoom } from './room-home.js';
 import { ikatRoom } from './room-ikat.js';
@@ -13,6 +14,7 @@ import { roundRoom } from './room-round.js';
 
 const ROOMS = { home: homeRoom, ikat: ikatRoom, round: roundRoom };
 const HALF = (W * K) / 2, D = 5.4;
+const HEAD = { home: [-3, 3.5], ikat: [-9, 3.5] }; // rows about the working edge that change all the time
 const ease = (t) => t * t * (3 - 2 * t);
 const sat = (t) => Math.min(1, Math.max(0, t));
 
@@ -28,10 +30,9 @@ export function createView(canvas) {
   const sunLight = new THREE.DirectionalLight(0xffffff, 4);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(2048, 2048);
-  sunLight.shadow.radius = 5; sunLight.shadow.bias = -0.0006; sunLight.shadow.normalBias = 0.012;
   const sky = new THREE.HemisphereLight(0xffffff, 0xb08d66, 1.55), lamp = new THREE.PointLight(0xffa552, 0, 9, 1.4);
   scene.add(sunLight, sunLight.target, sky, lamp);
-  const mirrors = {};
+  const mirrors = {}, still = createStill(gl, scene, cam, sunLight, lamp);
 
   // ----- chalk: who holds what, and which way each border leans -----
   const LONG = 2560, slate = document.createElement('canvas'), chalk = { row: -1 };
@@ -81,7 +82,7 @@ export function createView(canvas) {
   let world = '', room = null, cloth = null, below = [], edge = 0, top = 0, unit = K;
   const eye = () => frame.y + 0.75;
   const kit = {
-    L, size, chalk, rng, HALF, K,
+    L, size, chalk, rng, HALF, K, wake: still.wake, touch: still.touch,
     /** Puts o where it shows at (x, y) of the picture when standing z in front of the cloth. */
     stand: (o, x, y, z) => o.position.set((x * (D - z)) / D, eye() - ((eye() - y) * (D - z)) / D, z),
   };
@@ -110,19 +111,15 @@ export function createView(canvas) {
     c.left = -2.4; c.right = 2.4; c.top = L.h / 2 + 0.7; c.bottom = -L.h / 2 - 0.7; c.near = 0.1; c.far = 14;
     c.updateProjectionMatrix();
     room.build();
+    still.wake(room.group, false); for (const o of room.alive) still.wake(o, true);
+    still.clear();
   }
-  let sharp = 2, late = 1 / 60, since = 0;
-  /** Gives up a little sharpness when the frames run late for a few seconds. */
-  function keepUp(dt) {
-    late += (dt - late) * 0.02; since += dt;
-    if (since < 4 || late < 1 / 48 || Math.min(devicePixelRatio, sharp) <= 1.25) return;
-    sharp = Math.min(devicePixelRatio, sharp) - 0.25; since = 0; late = 1 / 60;
-    gl.setPixelRatio(sharp); gl.setSize(size.w, size.h, false);
-  }
+  let share = 1; // of the full resolution
   function resize() {
     size.w = innerWidth; size.h = innerHeight;
-    gl.setPixelRatio(Math.min(devicePixelRatio, sharp));
+    gl.setPixelRatio(Math.min(devicePixelRatio, 2) * share);
     gl.setSize(size.w, size.h, false);
+    still.resize(canvas.width, canvas.height);
     if (room) layout();
   }
   addEventListener('resize', resize);
@@ -138,15 +135,16 @@ export function createView(canvas) {
     view.window = { x0: cx - w / 2, y1: cy + h / 2, w, h };
   }
   const onScreen = (v) => { v.project(cam); return [((v.x + 1) / 2) * size.w, ((1 - v.y) / 2) * size.h]; };
-  const spots = new THREE.Vector3();
+  const spots = new THREE.Vector3(), own = new THREE.Matrix4();
 
   function hangCloth(s, c) {
     const shed = s.shed ?? [];
     if (cloth && shed[0] === cloth.cloth.save()) { cloth.touch(); below.unshift(cloth); }
-    else { for (const o of [cloth, ...below]) if (o) { o.mesh.removeFromParent(); o.dispose(); } below = shed.map((t) => new ClothMesh(Cloth.load(t))); }
-    while (below.length > 2) { const o = below.pop(); o.mesh.removeFromParent(); o.dispose(); }
-    for (const o of below) { o.u.uOld.value = 1; o.u.uRows.value = o.cloth.rows; scene.add(o.mesh); }
-    cloth = new ClothMesh(c); cloth.rows = -1; scene.add(cloth.mesh);
+    else { for (const o of [cloth, ...below]) o?.dispose(); below = shed.map((t) => new ClothMesh(Cloth.load(t))); }
+    while (below.length > 2) below.pop().dispose();
+    for (const o of below) { o.u.uOld.value = 1; o.u.uRows.value = o.cloth.rows; scene.add(...o.all); }
+    cloth = new ClothMesh(c); cloth.rows = -1; scene.add(...cloth.all);
+    still.bolt.spoil();
   }
 
   const view = {
@@ -205,13 +203,18 @@ export function createView(canvas) {
     hover(k) { room.hover(k); },
     /** Holds a turning tube still while someone is reading a ticket. */
     still: false,
+    /** Nothing of the room shows. */
+    covered: false,
 
-    draw(sim, { dt, alpha, now }) {
-      keepUp(dt);
+    draw(sim, { dt, alpha, now }, { quality = 1, speed = 1 } = {}) {
+      if (quality !== share) { share = quality; resize(); }
       const s = sim.state, c = sim.cloth;
       if (sim.world !== world) enter(sim.world);
       if (!cloth || cloth.cloth !== c) hangCloth(s, c);
-      if (cloth.rows !== c.rows || cloth.holes !== c.holes.length) { cloth.rows = c.rows; cloth.holes = c.holes.length; cloth.touch(); }
+      if (cloth.rows !== c.rows || cloth.holes !== c.holes.length) {
+        still.bolt.spoil(cloth.holes === c.holes.length ? c.rows - 27 : -Infinity); // the last rows still settle
+        cloth.rows = c.rows; cloth.holes = c.holes.length; cloth.touch();
+      }
 
       // one row a second
       const phase = sat((((s.t - 1) % ROW_TICKS) + alpha) / ROW_TICKS), ring = c.ring;
@@ -228,25 +231,28 @@ export function createView(canvas) {
         if (o !== cloth) over += o.cloth.rows;
         u.uEdge.value = edge; u.uTan.value = L.tan; u.uRoll.value = R; u.uTense.value = s.tension; u.uFront.value = room.front ?? 0;
         u.uSweep.value = ring ? tie : tie * 1.02; u.uDir.value = c.rows % 2 ? 1 : -1; u.uLoose.value = 1 - beat;
-        u.uFrom.value = from; u.uTop.value = over; u.uSpan.value = Math.min(over, span) - from; o.mesh.visible = u.uSpan.value > 1;
+        u.uFrom.value = from; u.uTop.value = over; u.uSpan.value = Math.min(over, span) - from;
       }
       cloth.u.uRows.value = c.rows;
 
+      const e = 1 - Math.exp(-dt * 9);
+      for (const k of ['zoom', 'x', 'y']) at[k] = Math.abs(want[k] - at[k]) < 3e-4 ? want[k] : at[k] + (want[k] - at[k]) * e;
+      aim();
+
       const day = daylight(s.t / meta.ticksPerSecond + 200, world);
       light.uNow.value = now;
-      sunLight.color.setRGB(...day.sun.map((v) => v / 4));
-      sunLight.position.copy(light.uSun.value).multiplyScalar(6).add(sunLight.target.position);
       sky.color.setRGB(...day.sky);
-      lamp.color.set(world === 'round' ? 0xffc88c : 0xffa552); lamp.intensity = day.lamp * (world === 'round' ? 5 : 9) * (1 + 0.03 * Math.sin(now * 11) + 0.02 * Math.sin(now * 17.3)); lamp.position.set(...(room.lamp ?? [1.9, L.rest * 0.9, 1.6]));
+      lamp.color.set(world === 'round' ? 0xffc88c : 0xffa552); lamp.position.set(...(room.lamp ?? [1.9, L.rest * 0.9, 1.6]));
 
       for (const o of room.dyes) {
         const D = o.d ? Math.min(1.2, s.dyes[o.d]) : 1;
-        o.open = s.open.includes(o.d); o.stir.value *= Math.exp(-dt * 0.9);
+        const open = s.open.includes(o.d); o.turned = open !== o.open; o.open = open; o.pouring = Math.abs(D - o.level) > 0.02; o.stir.value *= Math.exp(-dt * 0.9);
         o.level += (D - o.level) * (1 - Math.exp(-dt * 2));
         const [r, g, b] = dyeColour(o.d, o.d ? o.level * 1.1 + 0.05 : 1, world);
         o.wool.value.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace); o.bath.value.setRGB((r / 255) * 0.8, (g / 255) * 0.8, (b / 255) * 0.8, THREE.SRGBColorSpace);
       }
       room.draw({ s, c, dt, now, phase, tie, beat, edge, R, dir: c.rows % 2 ? 1 : -1, still: view.still, painted: Math.min(L.beam - 0.2, edge + (view.ahead + 1 - beat) * K) });
+      for (const o of room.dyes) if (o.turned) for (const q of [o.vat, o.hank, o.set]) if (q) still.touch(q);
       flutter(view.moths, dt, now, s.herbs);
 
       bunches.forEach((m, i) => {
@@ -256,12 +262,19 @@ export function createView(canvas) {
         room.hook(h.x, m.position); m.visible = m.position.z > -0.6; m.rotation.set(0.05, i * 2, 0.05 * Math.sin(now * 0.8 + i));
         m.material.color.setRGB(1 + dry * 0.5, 1 + dry * 0.35, 1 - dry * 0.45);
       });
+      if (view.covered) return;
       if (chalk.row !== s.row) { chalk.row = s.row; write(sim); }
 
-      const e = 1 - Math.exp(-dt * 9);
-      for (const k of ['zoom', 'x', 'y']) at[k] += (want[k] - at[k]) * e;
-      aim();
-      gl.render(scene, cam);
+      const mine = own.copy(cam.projectionMatrix);
+      scene.updateMatrixWorld(); cam.updateMatrixWorld();
+      const theirs = !cam.projectionMatrix.equals(mine), rest = !ring && !theirs && !still.moved(); // theirs: someone else holds the camera
+      const [up, down] = HEAD[world] ?? [], bend = Math.max(down, (edge - L.tan) / K - 3);
+      for (const o of [cloth, ...below]) if (rest) { o.cut(o.mesh, up, down); o.cut(o.tail, bend); } else { o.cut(o.mesh); if (o.tail) o.tail.visible = false; }
+      const pace = Math.max(1, speed), q = view.window, above = (edge - q.y1) / K, low = Math.min(bend, above + q.h / K);
+      still.draw({
+        pace, sharp: theirs, day: day.sun, best: NOON.map((v, i) => v * CLIMATE[world].sun[i]), glow: day.lamp * (world === 'round' ? 5 : 9), flicker: 1 + 0.03 * Math.sin(now * 11) + 0.02 * Math.sin(now * 17.3),
+        cloth: rest && [[[Math.max(down, above), low], [Math.max(-view.ahead - 3, above), Math.min(up, low)]].filter(([a, b]) => b > a), { top, edge, unit, half: HALF, pace, rows: Math.min(q.h, L.beam - L.tan) / K }],
+      });
     },
   };
   resize();

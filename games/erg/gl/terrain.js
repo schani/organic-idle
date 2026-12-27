@@ -67,8 +67,19 @@ uniform sampler2D uWater; out vec3 vP; void main() {
   r *= exp(best * .2 * step * smoothstep(.01, .03, top / (r * step))) * float(position.y > 0.); vec2 p = uCam.xz + d * r; float h = max(textureLod(uFine, p / 256., lod).r, textureLod(uWater, p / 256., 0.).r);
   vP = vec3(p.x, h - r * r * 4e-6, p.y); gl_Position = uVP * vec4(vP, 1.); }`;
 
-const FRAG = HEAD + NOISE + AIR + LIGHT + /* glsl */ `
-in vec3 vP; out vec4 o;
+// The ground is shaded once a pixel, however small its quads: first how far off it is, then its light, then the quads again to lay that on.
+const WHERE = HEAD + 'in vec3 vP; out vec4 o; uniform vec3 uCam; void main() { o = vec4(distance(vP, uCam), 0., 0., 1.); }';
+const LAY = HEAD + /* glsl */ `in vec3 vP; out vec4 o; uniform vec3 uCam; uniform sampler2D uLit;
+void main() { ivec2 at = ivec2(gl_FragCoord.xy); float d = distance(vP, uCam); vec4 c = texelFetch(uLit, at, 0); float e = abs(c.a - d); // a: how far off. On a skyline the pixel may belong to what lies behind; ask the next one
+  if (e > .01 * d + .01) for (int i = 0; i < 9; i++) { vec4 q = texelFetch(uLit, at + ivec2(i % 3, i / 3) - 1, 0); if (abs(q.a - d) < e) { c = q; e = abs(q.a - d); } }
+  o = vec4(c.rgb, 1.); }`;
+
+const FRAG = NOISE + AIR + LIGHT + /* glsl */ `
+vec3 vP; out vec4 o; uniform sampler2D uWhere; uniform vec3 uRay[3]; uniform vec2 uPx;
+vec3 ray(vec2 e) { vec2 q = (gl_FragCoord.xy + e) * uPx * 2. - 1.; return normalize(uRay[0] + q.x * uRay[1] + q.y * uRay[2]); }
+vec2 stride(vec2 p, ivec2 e) { // from this pixel to the next along the ground, on the side that stays on the same slope
+  ivec2 at = ivec2(gl_FragCoord.xy); float a = texelFetch(uWhere, at + e, 0).r, b = texelFetch(uWhere, at - e, 0).r; vec2 A = ray(vec2(e)).xz * a - p, B = p - ray(-vec2(e)).xz * b; if (a + b == 0.) return vec2(e) * uPx * length(p);
+  return b == 0. || (a > 0. && dot(A, A) < dot(B, B)) ? A : B; }
 uniform sampler2D uFine; uniform sampler2D uLand; uniform sampler2D uTrack; uniform sampler2D uTone; uniform float uTime; uniform vec4 uWind; uniform vec4 uRip; uniform float uBlow; uniform vec3 uFocus; uniform vec4 uMark; uniform float uWaterView; uniform vec4 uLine; uniform float uLineOn; uniform vec3 uSand[3]; uniform vec3 uStone[2]; uniform vec3 uCrag[2]; uniform vec3 uPebble; uniform float uVeiled; uniform float uHeat;
 // ripples of one bearing: slope along d
 vec4 pebbles(vec2 p) { vec2 c = floor(p); vec4 r = vec4(0.); for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 k = c + vec2(i, j), h = hash22(k), q = p - k - h; float a = hash12(k + 5.) * 3.14, sz = .16 + .34 * pow(hash12(k + 11.), 3.); mat2 R = mat2(cos(a), -sin(a), sin(a), cos(a)); q = R * q; q.y *= 1.5; float l = length(q) / sz; if (l < 1.) { float z = sqrt(1. - l * l); if (z * sz > r.z) r = vec4((q * R) / sz, z * sz, .45 + .9 * hash12(k + 2.)); } } return r; }
@@ -88,8 +99,10 @@ vec3 shore(vec3 bed, vec3 alb, vec2 p, vec3 v, float d, float dist, float sh, ve
 }
 float comb(vec2 p, vec2 d, float l, float seed) { vec2 e = vec2(-d.y, d.x); vec2 q = vec2(dot(p, d), dot(p, e)) / l; float w = vnoise(q * vec2(.23, .09) + seed) * 3.2 + vnoise(q * vec2(.6, .22) + seed * 1.7) * 1.1; float f = q.x + w; f -= floor(f); return f < .68 ? mix(-.55, .5, f / .68) * 1. : mix(1., -1.1, (f - .68) / .32); }
 void main() {
-  vec2 p = vP.xz; vec2 u = p / 256.; vec3 v = uCam - vP; float dist = length(v), foot = max(length(dFdx(p)), length(dFdy(p))); v /= dist; vec4 f = texture(uFine, u + normalize(v.xz + 1e-5) * min(foot * .8, .3) / 256.); // a hair towards the eye: a skyline shows its near side
-  vec2 g = f.gb; float cover = f.a; vec4 land = texture(uLand, u); // land: tamarisk+palm, wet, wear, water depth
+  float dist = texelFetch(uWhere, ivec2(gl_FragCoord.xy), 0).r; if (dist == 0.) { o = vec4(0.); return; }
+  vec3 v = -ray(vec2(0.)); vP = uCam - v * dist; vec2 px = stride(-v.xz * dist, ivec2(1, 0)), py = stride(-v.xz * dist, ivec2(0, 1)), gx = px / 256., gy = py / 256.; // gx, gy: one pixel on the maps
+  vec2 p = vP.xz; vec2 u = p / 256.; float foot = max(length(px), length(py)); vec4 f = textureGrad(uFine, u + normalize(v.xz + 1e-5) * min(foot * .8, .3) / 256., gx, gy); // a hair towards the eye: a skyline shows its near side
+  vec2 g = f.gb; float cover = f.a; vec4 land = textureLod(uLand, u, 0.); // land: tamarisk+palm, wet, wear, water depth
   vec3 n0 = normalize(vec3(-g.x, 1., -g.y)); float slope = length(g);
   vec2 wd = uWind.xy; float across = dot(n0.xz, vec2(-wd.y, wd.x)), along = dot(g, wd);
   float slip = smoothstep(.46, .6, slope) * cover;
@@ -97,7 +110,7 @@ void main() {
   // wind ripples: two bearings printed over each other while the wind turns
   float dress = cover * (1. - slip) * smoothstep(.9, .3, slope);
   float turn = (uRip.x + across * -.9) / .3926991, bin = floor(turn), blend = smoothstep(.3, .7, turn - bin);
-  for (int i = 0; i < 2; i++) {
+  if (dress > 0.) for (int i = 0; i < 2; i++) {
     float w = i == 0 ? 1. - blend : blend; if (w < .02) continue; float a = (bin + float(i)) * .3926991; vec2 d = vec2(cos(a), sin(a));
     float l1 = .062, l2 = .42, k1 = smoothstep(.5, .12, foot / l1), k2 = smoothstep(.6, .15, foot / l2);
     vec2 pp = p - floor(uFocus.xz / 16.) * 16.;
@@ -109,24 +122,25 @@ void main() {
   float fs = smoothstep(.5, .1, foot / .22); if (slip > .01 && fs > 0.) { float t = atan(g.y, g.x) / .3926991 + 8., b0 = floor(t), k = smoothstep(.35, .65, t - b0);
     for (int i = 0; i < 2; i++) { float w = i == 0 ? 1. - k : k; if (w < .02) continue; float a = (b0 + float(i) - 8.) * .3926991; vec2 dn = vec2(cos(a), sin(a)), si = vec2(-dn.y, dn.x), q = vec2(dot(p, si) * 4.5, dot(p, dn) * .55); float n1 = vnoise(q + 3.), n2 = vnoise(q + vec2(.3, 0.) + 3.); bump += si * (n2 - n1) * .3 * smoothstep(.35, .7, vnoise(p * .35 + 20.)) * w * slip * fs; } }
   float fine = smoothstep(.5, .05, foot / .035); if (fine > 0.) { vec2 q = p * 34.; bump += (vec2(vnoise(q + vec2(.5, 0)) - vnoise(q - vec2(.5, 0)), vnoise(q + vec2(0, .5)) - vnoise(q - vec2(0, .5)))) * .12 * fine; }
-  float track = texture(uTrack, u).r * (.35 + .85 * vnoise(p * 2.1) + .5 * vnoise(p * 7.3)), trod = smoothstep(.02, .5, track) * (1. - .6 * slip); bump *= 1. - .7 * trod;
+  float track = textureLod(uTrack, u, 0.).r; if (track > 0.) track *= (.35 + .85 * vnoise(p * 2.1) + .5 * vnoise(p * 7.3)); float trod = smoothstep(.02, .5, track) * (1. - .6 * slip); bump *= 1. - .7 * trod;
   float ft = smoothstep(.5, .1, foot / .1); if (trod > .01 && ft > 0.) { vec2 c = p * 9., i = floor(c), j = hash22(i); vec2 o = c - i - .15 - .7 * j; bump += o * smoothstep(.3, .12, length(o)) * step(hash12(i + 9.), trod * 1.2 - .06) * 1.1 * ft; }
   vec3 n = normalize(vec3(-g.x - bump.x, 1., -g.y - bump.y));
   // colour of the ground
-  vec2 tone = texture(uTone, u).rg; float broad = tone.x, mid = tone.y;
+  vec2 tone = textureGrad(uTone, u, gx, gy).rg; float broad = tone.x, mid = tone.y;
   vec3 sand = mix(uSand[0], uSand[1], smoothstep(.28, .66, broad)); sand = mix(sand, uSand[2], smoothstep(.50, .75, mid) * .45);
   sand *= mix(.94, 1.06, smoothstep(-.4, .5, along)); // coarse grains stay to windward
+  vec3 rock = sand; if (cover < 1.) {
   float grit = vnoise(p * 1.9) * .45 + vnoise(p * 5.3) * .3 + vnoise(p * 13.) * .25, veil = smoothstep(.36, .66, mid * .55 + grit * .45 + .06);
   vec3 rockA = mix(mix(uStone[0], uStone[1], grit), sand * .92, veil * uVeiled), rockB = uCrag[1];
   float joint = vnoise(p * 2.6) * .6 + vnoise(p * 7.) * .4, beds = vP.y + mid * .5, fineBed = smoothstep(.5, .08, foot / .06); float strata = vnoise(vec2(beds * 5., 1.)) * .6 + mix(.5, vnoise(vec2(beds * 21., 7.)), fineBed) * .4; float high = smoothstep(2.9, 4.2, vP.y) * (1. - cover);
-  vec3 rock = mix(rockA, mix(uCrag[0], rockB, strata), high);
+  rock = mix(rockA, mix(uCrag[0], rockB, strata), high);
   float cliff = high * smoothstep(.35, .9, slope); if (high > .01) { rock *= mix(1., mix(.62, 1.14, smoothstep(.25, .6, joint)), cliff); rock = mix(rock, sand * .95, high * smoothstep(.5, .2, slope) * smoothstep(.35, .6, grit) * .7);
     float e = .012, up = (vnoise(vec2((beds + e) * 21., 7.)) - vnoise(vec2((beds - e) * 21., 7.))) * fineBed; vec2 q = p * 5.; n = normalize(n + (vec3(0., up * 1.6, 0.) + vec3(vnoise(q + vec2(.4, 0.)) - vnoise(q - vec2(.4, 0.)), 0., vnoise(q + vec2(0., .4)) - vnoise(q - vec2(0., .4))) * .9 * smoothstep(.5, .1, foot / .15)) * cliff); }
   if (cover < .98) for (int i = 0; i < 2; i++) { float z = i == 0 ? 6.5 : 19.; float kf = smoothstep(.45, .1, foot * z) * (1. - cover) * (1. - veil * .75) * (1. - .9 * cliff); if (kf < .01) continue; vec4 b = pebbles(p * z + float(i) * 31.); if (b.z > 0.) { rock = mix(rock, uPebble * b.w, kf * .85); n = normalize(n + vec3(b.x, .0, b.y) * 1.1 * kf); } }
-  float pan = smoothstep(.72, 1., land.a) * (1. - cover); float crackle = abs(vnoise(p * 2.3) - .5) + abs(vnoise(p * 5.1 + 9.) - .5) * .5; rock = mix(rock, mix(vec3(.80, .74, .66), vec3(.60, .50, .41), smoothstep(.10, .03, crackle)), pan * smoothstep(.3, .6, mid + .12) * .8);
+  float pan = smoothstep(.72, 1., land.a) * (1. - cover); float crackle = abs(vnoise(p * 2.3) - .5) + abs(vnoise(p * 5.1 + 9.) - .5) * .5; rock = mix(rock, mix(vec3(.80, .74, .66), vec3(.60, .50, .41), smoothstep(.10, .03, crackle)), pan * smoothstep(.3, .6, mid + .12) * .8); }
   vec3 alb = mix(rock, sand, cover);
   float wet = land.g; alb *= 1. - .42 * wet * (1. - .6 * cover);
-  float sward = smoothstep(.25, .8, wet) * (.45 + .55 * vnoise(p * 1.7)) * (1. - slip) * smoothstep(.75, .2, slope) * (1. - .65 * cover); alb = mix(alb, mix(vec3(.17, .22, .075), vec3(.36, .37, .13), vnoise(p * .6)), sward * .75);
+  float sward = wet <= .25 ? 0. : smoothstep(.25, .8, wet) * (.45 + .55 * vnoise(p * 1.7)) * (1. - slip) * smoothstep(.75, .2, slope) * (1. - .65 * cover); alb = mix(alb, mix(vec3(.17, .22, .075), vec3(.36, .37, .13), vnoise(p * .6)), sward * .75);
   if (sward > .05) { vec2 c = p * 5., i = floor(c); float fl = smoothstep(.16, .08, length(c - i - .2 - .6 * hash22(i))) * step(.72, hash12(i + 2.)) * smoothstep(.5, .1, foot / .15); alb = mix(alb, mix(vec3(.85, .62, .12), vec3(.62, .25, .5), step(.6, hash12(floor(p * .4)))), fl * sward); }
   alb = mix(alb, mix(sand * .86, sand * vec3(.70, .64, .60), cover), trod * mix(.6, .85, cover) * mix(.38, .9, smoothstep(.012, .09, foot))); alb = mix(alb, alb * vec3(.6, .66, .5), min(1., land.r * 1.3) * .5);
   // light
@@ -134,25 +148,25 @@ void main() {
   float ndl = dot(n, uKeyDir), sh = sandShadow(vP + vec3(0., .02, 0.)) * castShadow(vP + n0 * .03);
   float ndv = max(dot(n, v), .02), back = max(0., dot(-v, uKeyDir));
   float lam = max(ndl, 0.); float rough = lam * (1. + .32 * cover * (1. - lam) * (1. - ndv)) ; // sand is brighter seen edge-on
-  vec3 G = vec3(1.); vec4 glow = texture(uGlow, u); glow.a = mix(glow.a, 1., .06);
+  vec3 G = vec3(1.); vec4 glow = textureLod(uGlow, u, 0.); glow.a = mix(glow.a, 1., .06);
   vec3 lit = alb * (uKey * rough * sh + skyLight(n, glow));
   lit += alb * alb * uKey * sh * cover * .22 * pow(back, 3.) * smoothstep(-.25, .15, ndl) * (1. - lam); // light leaking through the lip of a crest
   lit += alb * fireLight(vP + vec3(0., .05, 0.), n);
   // grains that catch the sun
-  float gk = smoothstep(.03, .008, foot) * cover * (1. - .8 * uFireOn); mat2 J = mat2(dFdx(p), dFdy(p)); float det = determinant(J);
-  if (gk > 0. && abs(det) > 1e-12) { float cell = exp2(ceil(log2(max(foot, .0006) * 2.6))); vec2 i = floor(p / cell); vec3 m = normalize(vec3(hash22(i + cell * 99.) - .5, .55).xzy); float s = pow(max(0., dot(reflect(-v, normalize(n + m * .9)), uKeyDir)), 160.); vec2 at = (i + .2 + .6 * hash22(i + 3.)) * cell - p, px = mat2(J[1].y, -J[0].y, -J[1].x, J[0].x) * at / det; lit += uKey * sh * s * .9 * gk * step(.6, hash12(i + 5.)) * (.2 + .8 * hash12(i + 8.)) * smoothstep(1.15, .35, length(px)); }
+  float gk = smoothstep(.03, .008, foot) * cover * (1. - .8 * uFireOn); mat2 J = mat2(px, py); float det = determinant(J);
+  if (gk > 0. && abs(det) > 1e-12) { float cell = exp2(ceil(log2(max(foot, .0006) * 2.6))); vec2 i = floor(p / cell); vec3 m = normalize(vec3(hash22(i + cell * 99.) - .5, .55).xzy); float s = pow(max(0., dot(reflect(-v, normalize(n + m * .9)), uKeyDir)), 160.); vec2 at = (i + .2 + .6 * hash22(i + 3.)) * cell - p, sp = mat2(J[1].y, -J[0].y, -J[1].x, J[0].x) * at / det; lit += uKey * sh * s * .9 * gk * step(.6, hash12(i + 5.)) * (.2 + .8 * hash12(i + 8.)) * smoothstep(1.15, .35, length(sp)); }
   // sand on the move: thin streaks running down the wind
-  float gust = uWind.z; if (gust > .02) { vec2 q = p - floor(uFocus.xz / 64.) * 64.; float a = dot(q, wd), b = dot(q, vec2(-wd.y, wd.x)); b += .5 * vnoise(vec2(a * .21 - uTime * .9, b * .4)) + .16 * vnoise(vec2(a * 1.1 - uTime * 3.4, b * 1.7));
+  float gust = uWind.z; if (gust > .02 && foot < .12) { vec2 q = p - floor(uFocus.xz / 64.) * 64.; float a = dot(q, wd), b = dot(q, vec2(-wd.y, wd.x)); b += .5 * vnoise(vec2(a * .21 - uTime * .9, b * .4)) + .16 * vnoise(vec2(a * 1.1 - uTime * 3.4, b * 1.7));
     float s = smoothstep(.42, .85, vnoise(vec2(a * .22 - uTime * 2.1, b * 1.1))) * smoothstep(.35, .8, vnoise(vec2(a * .8 - uTime * 5.2, b * 9.))); s *= smoothstep(.12, .03, foot) * (1. - slip) * (.35 + .65 * smoothstep(-.1, .3, along)) * gust;
     lit = mix(lit, sand * (uKey * (.42 + .8 * pow(back, 4.)) * sh + skyLight(vec3(0, 1, 0), glow)) * 1.1, clamp(s * .42, 0., .5)); }
   if (uMark.w > 0.) { vec2 m = abs(fract((p - uMark.xy) / 256. + .5) - .5) * 256.; float r = length(m), w = foot * 1.6; float ring = smoothstep(w, 0., abs(r - uMark.z)) * uMark.w; lit = mix(lit, uKey * .2 + vec3(1.6, 1.35, .95) * (.25 + length(uSkyUp)), ring * .8); }
   if (uLineOn > 0.) { vec2 ld = uLine.zw - uLine.xy; vec2 m = fract((p - uLine.xy) / 256. + .5) * 256. - 128.; float L = length(ld) + 1e-4, k = clamp(dot(m, ld) / (L * L), 0., 1.), r = length(m - ld * k), w = max(foot * 1.4, .05); float dash = smoothstep(.0, .1, abs(fract(k * L * .8) - .5) - .12); lit = mix(lit, uKey * .2 + vec3(1.6, 1.35, .95) * (.25 + length(uSkyUp)), smoothstep(w * 1.7, w * .6, r) * dash * uLineOn); }
   if (uWaterView > 0.) { float d = land.a; lit = mix(lit, lit * .35 + mix(vec3(.05, .04, .035), vec3(.03, .50, .66), smoothstep(.30, .92, d)) * (.35 + .65 * smoothstep(.02, .0, abs(fract(d * 6.) - .5) / 6. / max(fwidth(d), .001) * .01)) * (.3 + length(uKey)*.3), uWaterView * .7); }
-  float lake = texture(uWater, u).r, deepw = lake - f.r;
+  float lake = textureLod(uWater, u, 0.).r, deepw = lake - f.r;
   if (deepw > -.05) lit = shore(lit, alb, p, v, deepw, dist, sh, glow);
-  float mir = uHeat * (1. - cover) * smoothstep(.034, .012, v.y + .006 * (vnoise(vec2(p.x + p.y, uTime * 2.) * .7) - .5)) * smoothstep(25., 60., dist) * smoothstep(.12, .04, slope);
+  float mir = uHeat == 0. || cover == 1. || dist < 25. ? 0. : uHeat * (1. - cover) * smoothstep(.034, .012, v.y + .006 * (vnoise(vec2(p.x + p.y, uTime * 2.) * .7) - .5)) * smoothstep(25., 60., dist) * smoothstep(.12, .04, slope);
   if (mir > .01) lit = mix(lit, skyAt(normalize(vec3(-v.x, .10, -v.z))), mir * .85);
-  o = vec4(through(lit, vP), 1.);
+  o = vec4(through(lit, vP), dist);
 }`;
 
 export function makeTerrain(gl, U, sim) {
@@ -163,7 +177,7 @@ export function makeTerrain(gl, U, sim) {
   const foldRT = target(N, N), smooth32 = gl.extensions.has('OES_texture_float_linear') ? {} : { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter };
   const highRT = target(FINE, FINE, { type: THREE.FloatType, format: THREE.RGFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
   const fineRT = target(FINE, FINE, { minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: false, anisotropy: 8 });
-  const shade = [0, 1, 2].map(() => target(SHADE, SHADE, { format: THREE.RGFormat }));
+  const shade = [0, 1, 2, 3].map(() => target(SHADE, SHADE, { format: THREE.RGFormat }));
   const glowRT = target(GLOW, GLOW);
   Object.assign(U, { uFine: { value: fineRT.texture }, uShade: { value: null }, uGlow: { value: glowRT.texture }, uLand: { value: landTex }, uSoft: { value: 0.02 }, uWater: { value: lakeTex } });
   const toneRT = target(1024, 1024, { format: THREE.RGFormat, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true, anisotropy: 4 }); draw(gl, pass(NOISE + 'out vec4 o; void main() { o = vec4(pfbm(uv * 5., 5.), pfbm(uv * 23. + .3, 23.), 0., 1.); }', {}), toneRT); U.uTone = { value: toneRT.texture };
@@ -182,11 +196,13 @@ export function makeTerrain(gl, U, sim) {
   for (let j = 0, k = 0; j < B; j++) for (let i = 0; i < A; i++) { const a = j * (A + 1) + i, b = a + A + 1; idx.set([a, a + 1, b, a + 1, b + 1, b], k); k += 6; }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 2)); geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
   Object.assign(U, { uFan: { value: new THREE.Vector4() }, uGrid: { value: A } });
-  const mat = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader: FRAG, uniforms: U, side: THREE.DoubleSide });
+  const [mat, mWhere] = [LAY, WHERE].map((fragmentShader) => new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader, uniforms: U, side: THREE.DoubleSide }));
   const mesh = new THREE.Mesh(geo, mat); mesh.frustumCulled = false;
+  const far = new THREE.Mesh(geo, mWhere), farScene = new THREE.Scene(), mLight = pass(FRAG, U), black = new THREE.Color(0); far.frustumCulled = false; farScene.add(far); let whereRT, litRT;
+  Object.assign(U, { uWhere: { value: null }, uLit: { value: null }, uPx: { value: new THREE.Vector2() }, uRay: { value: [0, 1, 2].map(() => new THREE.Vector3()) } });
 
   const shown = new Float32Array(N * N); // sand surface as displayed: eases toward the sim, wall masonry taken out
-  let started = false, row = 0, phase = 0;
+  let started = false, row = 0, owed = 0;
 
   function takeGround(dt) {
     const s = sim(), H = s.H, B2 = s.B, k = started ? 1 - Math.exp(-dt / 2.5) : 1, wall = walls(s);
@@ -204,27 +220,40 @@ export function makeTerrain(gl, U, sim) {
     for (let i = 0; i < 4096; i++) lakeTex.image.data[i] = THREE.DataUtils.toHalfFloat(T[i]);
     landTex.needsUpdate = lakeTex.needsUpdate = true;
   }
-  function shadows() {
-    const d = U.uKeyDir.value, flat = Math.hypot(d.x, d.z) || 1, tan = Math.max(0.012, d.y / flat), ux = d.x / flat, uz = d.z / flat; let s = N / SHADE, a = 0;
-    mFirst.uniforms.uStep.value.set((ux * s) / N, (uz * s) / N); mFirst.uniforms.uFall.value = s * tan; mFirst.uniforms.uFar.value = s; draw(gl, mFirst, shade[0]);
-    for (let k = 0; k < STEPS; k++, s *= 2) { const u = mDouble.uniforms, to = k === STEPS - 1 ? 2 : 1 - a; u.uPrev.value = shade[a].texture; u.uStep.value.set((ux * s) / N, (uz * s) / N); u.uFall.value = s * tan; u.uFar.value = s; draw(gl, mDouble, shade[to]); a = to; }
-    U.uShade.value = shade[2].texture;
+  // ten doublings: a and b take turns, the last goes to whichever of c and d is not on show
+  const cast = { k: 0, to: 2, dir: new THREE.Vector3(), shown: new THREE.Vector3() };
+  function shadows(n) { // n more of the eleven passes
+    for (; n > 0; n--) shadow();
+  }
+  function shadow() {
+    if (cast.k === 0) cast.dir.copy(U.uKeyDir.value);
+    const d = cast.dir, flat = Math.hypot(d.x, d.z) || 1, tan = Math.max(0.012, d.y / flat), ux = d.x / flat, uz = d.z / flat, k = cast.k, s = (N / SHADE) * 2 ** Math.max(0, k - 1), m = k ? mDouble : mFirst, u = m.uniforms, to = k === STEPS ? cast.to : k & 1;
+    if (k) u.uPrev.value = shade[1 - (k & 1)].texture; u.uStep.value.set((ux * s) / N, (uz * s) / N); u.uFall.value = s * tan; u.uFar.value = s; draw(gl, m, shade[to]); cast.k++;
+    if (k === STEPS) { U.uShade.value = shade[to].texture; cast.shown.copy(d); cast.to = 5 - to; cast.k = 0; }
   }
   const finer = (mips) => { fineRT.texture.generateMipmaps = mips; draw(gl, mHigh, highRT); draw(gl, mTilt, fineRT); };
 
   return {
     mesh, shown, restart() { started = false; },
+    resize(w, h) {
+      whereRT?.dispose(); litRT?.dispose(); const o = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }; U.uPx.value.set(1 / w, 1 / h);
+      whereRT = target(w, h, { ...o, type: THREE.FloatType, format: THREE.RedFormat, depthBuffer: true }); litRT = target(w, h, o); U.uWhere.value = whereRT.texture; U.uLit.value = litRT.texture;
+    },
+    light(cam) { // shade what this camera sees of the ground
+      const e = cam.matrixWorld.elements, t = Math.tan((cam.fov * Math.PI) / 360), r = U.uRay.value; r[0].set(-e[8], -e[9], -e[10]); r[1].set(e[0], e[1], e[2]).multiplyScalar(t * cam.aspect); r[2].set(e[4], e[5], e[6]).multiplyScalar(t);
+      gl.setRenderTarget(whereRT); gl.setClearColor(black, 0); gl.clear(true, true, false); gl.render(farScene, cam); draw(gl, mLight, litRT);
+    },
     update(dt) {
-      takeGround(dt);
+      owed += dt; if (row === 0 || !started) { takeGround(owed); owed = 0; }
       if (!started) {
-        takeLand(); slopes(); highRT.scissorTest = fineRT.scissorTest = false; finer(true); shadows(); glowRT.scissorTest = false; draw(gl, mBounce, glowRT); started = true; return;
+        takeLand(); slopes(); highRT.scissorTest = fineRT.scissorTest = false; finer(true); cast.k = 0; shadows(STEPS + 1); glowRT.scissorTest = false; draw(gl, mBounce, glowRT); started = true; return;
       }
       // everything else is spread over eight frames
-      if (row === 0) { slopes(); takeLand(); }
+      if (row === 0) slopes(); else if (row === 4) takeLand();
       strip(highRT, (row * FINE) / 8, ((row + 1) * FINE) / 8); strip(fineRT, (row * FINE) / 8, ((row + 1) * FINE) / 8); finer(row === 7);
-      shadows();
+      if (cast.shown.distanceTo(U.uKeyDir.value) > 0.007) { cast.k = 0; shadows(STEPS + 1); } else shadows(row < 3 ? 2 : 1); // a quick sun, or the moon taking over, will not wait
       strip(glowRT, (row * GLOW) / 8, ((row + 1) * GLOW) / 8); draw(gl, mBounce, glowRT);
-      row = (row + 1) & 7; phase++;
+      row = (row + 1) & 7;
     },
     height(x, z) { // bilinear, for placing things and the camera
       const X = ((x - 0.5) % N + N) % N, Y = ((z - 0.5) % N + N) % N, a = X | 0, b = Y | 0, u = X - a, v = Y - b, c = (a + 1) & 255, d = (b + 1) & 255;

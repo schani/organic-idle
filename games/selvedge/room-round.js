@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { boards, wood, yarn, ballGeometry, metal, enamel, timber } from './room.js';
 import { patch } from './light.js';
 import { TUBE } from './wool.js';
-import { mesh, uniforms, CORNERS } from './room-home.js';
+import { mesh, uniforms, empty, CORNERS } from './room-home.js';
 
 const N = TUBE.n, R = TUBE.r, TAU = Math.PI * 2, HOOKS = 120, BITS = 26;
 const PINE = [0.42, 0.29, 0.17], DARK = [0.17, 0.10, 0.06];
@@ -28,7 +28,7 @@ const snow = () => patch(new THREE.MeshBasicMaterial(), {
 export function roundRoom(kit) {
   const { L, chalk, stand, rng } = kit, group = new THREE.Group(), frame = new THREE.Group(), spin = new THREE.Group(), bench = new THREE.Group();
   const wall = new THREE.Mesh(new THREE.PlaneGeometry(16, 14), boards()); wall.receiveShadow = true;
-  const iron = enamel(), brass = metal(0xc89a4a), steel = metal(0xb9bfc4, 0.28);
+  const flurry = snow(), iron = enamel(), brass = metal(0xc89a4a), steel = metal(0xb9bfc4, 0.28);
   const balls = [ballGeometry(rng), ballGeometry(rng)], bowl = wood('x', PINE, 5), bowlGeo = new THREE.LatheGeometry([[0, 0], [0.09, 0], [0.10, 0.012], [0.155, 0.055], [0.178, 0.115], [0.184, 0.12], [0.174, 0.118], [0.150, 0.062], [0.09, 0.02], [0, 0.018]].map(([x, y]) => new THREE.Vector2(x, y)), 48);
   const dyes = Array.from({ length: 8 }, (_, d) => {
     const o = uniforms(d); o.set = new THREE.Group(); o.ball = mesh(balls[d % 2], yarn({ uDye: o.wool })); o.ball.rotation.set(d, d * 2, 0);
@@ -41,20 +41,20 @@ export function roundRoom(kit) {
   const carriage = new THREE.Group(), feed = new THREE.Object3D();
   carriage.add(mesh(timber(0.17, 0.115, 0.05, 0.02, 1), iron, 0, 0, 0), mesh(new THREE.CylinderGeometry(0.030, 0.034, 0.03, 24).rotateX(Math.PI / 2), brass, 0, 0.062, 0.036), mesh(new THREE.CylinderGeometry(0.0055, 0.0055, 0.15, 10).rotateZ(0.5), brass, 0.035, -0.02, 0.045), mesh(new THREE.TorusGeometry(0.011, 0.0035, 8, 18), brass, 0.072, -0.088, 0.045)); feed.position.set(0.072, -0.085, 0.048); carriage.add(feed);
   const strands = [0, 1].map(() => { const m = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0062, 0.0062, 1, 6), patch(new THREE.MeshStandardMaterial({ roughness: 0.95 }), { key: 'strand', colour: 'diffuseColor.rgb *= .7 + .5 * abs(fract((vWP.x - vWP.y) * 90.) - .5) * 2.;' }), BITS); m.castShadow = true; m.frustumCulled = false; return m; });
-  const lampOil = new THREE.Group();
+  const lampOil = new THREE.Group(); let glass, flame, halo, pane;
   { const p = (l) => l.map(([x, y]) => new THREE.Vector2(x, y));
     lampOil.add(mesh(new THREE.LatheGeometry(p([[0, 0], [0.06, 0], [0.062, 0.012], [0.03, 0.03], [0.055, 0.05], [0.066, 0.075], [0.05, 0.1], [0.026, 0.11], [0.03, 0.125]]), 36), brass));
-    const glass = new THREE.Mesh(new THREE.LatheGeometry(p([[0.030, 0.12], [0.050, 0.16], [0.052, 0.19], [0.032, 0.25], [0.024, 0.31]]), 36), new THREE.MeshBasicMaterial({ color: 0x5a3514, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
-    const flame = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12).scale(0.012, 0.030, 0.012).translate(0, 0.172, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.9, 0.75) }));
-    const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5).translate(0, 0.17, 0.03), patch(new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), { key: 'halo', vertHead: 'varying vec2 vU2;', vert: 'vU2 = uv;', fragHead: 'varying vec2 vU2;', colour: 'float r = length(vU2 - .5) * 2.; diffuseColor = vec4(vec3(1., .55, .18) * (.42 * exp(-r * 6.5) + .10 * exp(-r * 2.6)) * smoothstep(1., .6, r), 1.);' }));
+    glass = new THREE.Mesh(new THREE.LatheGeometry(p([[0.030, 0.12], [0.050, 0.16], [0.052, 0.19], [0.032, 0.25], [0.024, 0.31]]), 36), new THREE.MeshBasicMaterial({ color: 0x5a3514, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    flame = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12).scale(0.012, 0.030, 0.012).translate(0, 0.172, 0), new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 1.9, 0.75) }));
+    halo = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5).translate(0, 0.17, 0.03), patch(new THREE.MeshBasicMaterial({ transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }), { key: 'halo', vertHead: 'varying vec2 vU2;', vert: 'vU2 = uv;', fragHead: 'varying vec2 vU2;', colour: 'float r = length(vU2 - .5) * 2.; diffuseColor = vec4(vec3(1., .55, .18) * (.42 * exp(-r * 6.5) + .10 * exp(-r * 2.6)) * smoothstep(1., .6, r), 1.);' }));
     lampOil.add(glass, flame, halo); }
   group.add(wall, frame, spin, bench, hooks, carriage, ...strands, lampOil);
 
-  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), a3 = new THREE.Vector3(), b3 = new THREE.Vector3(), tmpC = new THREE.Vector3(), eye = [0, 0, 0, 0].map(() => new THREE.Vector3());
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), a3 = new THREE.Vector3(), prev = new THREE.Vector3(), mid = new THREE.Vector3(), long = new THREE.Vector3(1, 1, 1), b3 = new THREE.Vector3(), tmpC = new THREE.Vector3(), eye = [0, 0, 0, 0].map(() => new THREE.Vector3());
   const jump = { a: -99, b: -99, y: 0 }; let hot = -9, drift = 1;
   const phi = (k) => ((k - room.front) / N) * TAU;
   const room = {
-    group, dyes, front: 60, lamp: [1.75, 1.6, 0.55],
+    group, get alive() { return [spin, hooks, carriage, ...strands, flame, glass, halo, pane]; }, dyes, front: 60, lamp: [1.75, 1.6, 0.55],
     layout(a) {
       const t = L.tall, h = t ? Math.max(2.36 / a, 2.4) : Math.max(2.40, 4.05 / a);
       Object.assign(L, { h, beamR: t ? 0.10 : 0.066, tan: 0, floor: -2, bottom: t ? -h * 0.30 : -0.25, reach: R * 0.7 });
@@ -64,7 +64,7 @@ export function roundRoom(kit) {
       room.lamp = [t ? 0.95 : 1.62, L.beam - 0.1, 0.75];
     },
     build() {
-      frame.clear(); spin.clear(); bench.clear();
+      empty(frame); empty(spin); empty(bench);
       const H = 2 * L.beamR, ring = (r, tube, y, m) => { const o = mesh(new THREE.TorusGeometry(r, tube, 10, 120).rotateX(Math.PI / 2), m, 0, y, -R); frame.add(o); };
       const band = mesh(new THREE.CylinderGeometry(R + 0.030, R + 0.030, H, 120, 1, true), iron, 0, L.beam, -R); frame.add(band);
       frame.add(mesh(new THREE.RingGeometry(R - 0.10, R + 0.03, 120).rotateX(-Math.PI / 2), iron, 0, L.beam + L.beamR, -R));
@@ -75,7 +75,7 @@ export function roundRoom(kit) {
       for (const s of [-1, 1]) frame.add(mesh(new THREE.CylinderGeometry(0.030, 0.036, 6, 16), w, s * (R * 0.72), arm - 3, -2 * R + 0.05));
       frame.add(mesh(new THREE.CylinderGeometry(0.016, 0.016, 2.58, 14).rotateZ(Math.PI / 2), brass, 0, arm, -0.55));
       for (const [i, x] of [-1.24, -1.12, 1.24, 1.12].entries()) { const e = eye[i].set(x, arm - 0.03, -0.55); frame.add(mesh(new THREE.TorusGeometry(0.020, 0.005, 8, 20), brass, e.x, e.y, e.z)); }
-      const window_ = new THREE.Group(), pane = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.74), snow()), sash = wood('y', PINE, 7), sx = wood('x', PINE, 8); window_.add(pane);
+      const window_ = new THREE.Group(); pane = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.74), flurry); const sash = wood('y', PINE, 7), sx = wood('x', PINE, 8); window_.add(pane);
       for (const x of [-0.33, 0, 0.33]) window_.add(mesh(new THREE.BoxGeometry(x ? 0.07 : 0.022, 0.86, 0.05), sash, x, 0, 0.02)); for (const y of [-0.39, 0, 0.39]) window_.add(mesh(new THREE.BoxGeometry(0.72, y ? 0.07 : 0.022, 0.05), sx, 0, y, 0.02)); window_.add(mesh(new THREE.BoxGeometry(0.86, 0.035, 0.14), sx, 0, -0.44, 0.05));
       window_.scale.setScalar(L.tall ? 1.25 : 1.15);
       stand(window_, L.tall ? -0.62 : -1.60, L.bottom + L.h - (L.tall ? 0.62 : 0.53), wall.position.z + 0.06); bench.add(window_);
@@ -127,14 +127,15 @@ export function roundRoom(kit) {
         o.set.visible = o.open; const r = (o.d ? 0.42 + 0.58 * Math.min(1, o.level) : 1) * (1 + 0.05 * o.stir.value * Math.sin(now * 20));
         o.ball.scale.setScalar(r); o.ball.position.y = 0.03 + 0.142 * r;
         const run = c.pair.indexOf(o.d); if (run >= 0) o.ball.rotation.x += dt * 1.1;
+        kit.wake(o.ball, run >= 0 || o.pouring || o.stir.value > 0.01);
       }
       // each strand climbs from its ball to an eye, over, and down to the carriage
       c.pair.forEach((d, i) => {
         const e = eye[(dyes[d].set.position.x > 0 ? 2 : 0) + i], from = dyes[d].set.localToWorld(a3.set(0, 0.17, 0.05)), to = feed.getWorldPosition(b3), m = strands[i];
         m.material.color.copy(dyes[d].wool.value);
         const along = (t, out) => { if (t < 0.5) { out.lerpVectors(from, e, t * 2); out.x += Math.sin(t * TAU) * 0.05 * Math.sin(now * 2.3 + i); out.y -= Math.sin(t * TAU) * 0.03; } else { const u = t * 2 - 1; out.lerpVectors(e, to, u); out.y -= Math.sin(u * Math.PI) * 0.045; } return out; };
-        let prev = along(0, new THREE.Vector3());
-        for (let j = 0; j < BITS; j++) { const next = along((j + 1) / BITS, tmpC), len = prev.distanceTo(next); q.setFromUnitVectors(up, v.subVectors(next, prev).normalize()); m4.compose(new THREE.Vector3().addVectors(prev, next).multiplyScalar(0.5), q, new THREE.Vector3(1, len * 1.04, 1)); m.setMatrixAt(j, m4); prev.copy(next); }
+        along(0, prev);
+        for (let j = 0; j < BITS; j++) { const next = along((j + 1) / BITS, tmpC), len = prev.distanceTo(next); q.setFromUnitVectors(up, v.subVectors(next, prev).normalize()); long.y = len * 1.04; m4.compose(mid.addVectors(prev, next).multiplyScalar(0.5), q, long); m.setMatrixAt(j, m4); prev.copy(next); }
         m.instanceMatrix.needsUpdate = true;
       });
     },

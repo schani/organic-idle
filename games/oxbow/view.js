@@ -29,17 +29,18 @@ export function makeView(canvas, overlay) {
   };
   const labels = makeLabels(overlay, v);
   const ribbons = new Map(), lakes = new Map();
-  const mesh = { river: press.course(), bluff: press.stroke(), grid: press.stroke(), dykes: press.stroke(), wood: press.marks(), works: press.marks(), willow: press.marks(), plots: press.marks(), marsh: press.marks() };
-  const groundTex = new Uint8Array(NC * 4), floodNow = new Float32Array(NC), floodTex = new Uint8Array(NC), vegNow = new Float32Array(NC);
-  const edge = new Float32Array(NC), riseNow = new Float32Array(NC);
-  let edition = 0, first = true, simNow = null, slow = 0, slower = 0, stale = 0, plotFade = new Map();
+  const mesh = { river: press.channel(), spots: press.course(), boats: press.marks(), bluff: press.stroke(), grid: press.stroke(), dykes: press.stroke(true), wood: press.marks(), works: press.marks(), willow: press.marks(), plots: press.marks(), marsh: press.marks() };
+  const groundTex = new Uint8Array(NC * 4), groundNow = new Uint8Array(NC * 4), floodNow = new Float32Array(NC), floodTex = new Uint8Array(NC), vegNow = new Float32Array(NC);
+  const edge = new Float32Array(NC), edgeTex = new Float32Array(NC), riseNow = new Float32Array(NC);
+  // stale: the still sheet is out of date. all: something besides the moving water is. stirred: how far that has run since it was last printed, in pixels
+  let edition = 0, first = true, simNow = null, slow = 0, slower = 0, stale = 0, all = 0, stirred = 0, year = '', quality = 1, flooded = false, blanked = null, plotFade = new Map();
   let markBuf = new Float32Array(8 * 6000), markN = 0;
   const mark = (x, y, size, rot, glyph, ink, a) => { if (markN + 8 > markBuf.length) { const b = new Float32Array(markBuf.length * 2); b.set(markBuf); markBuf = b; } const m = markBuf; m[markN++] = x; m[markN++] = y; m[markN++] = size; m[markN++] = rot; m[markN++] = glyph; m[markN++] = ink; m[markN++] = a; m[markN++] = -1; };
-  const flush = (to) => { to.set(markBuf, markN); markN = 0; };
+  const flush = (to) => { const news = to.set(markBuf, markN); markN = 0; return news; };
 
   // ---- the parts that never change for a given valley ----
   function adopt(sim) {
-    simNow = sim; edition = sim.edition; first = true;
+    simNow = sim; edition = sim.edition; first = true; year = '';
     v.place = sim.kind; v.pal = PALETTES[sim.kind]; press.inks(v.pal, KIND[sim.kind]);
     for (let c = 0; c < NC; c++) riseNow[c] = sim.f.rise[c];
     for (const r of ribbons.values()) r.mesh.free();
@@ -64,10 +65,10 @@ export function makeView(canvas, overlay) {
   }
 
   // ---- camera ----
-  function layout(w, h, dpr, frame, turned) {
-    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+  function layout(w, h, dpr, frame, turned, share = quality) {
+    canvas.width = Math.round(w * dpr * share); canvas.height = Math.round(h * dpr * share);
     canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
-    v.dpr = dpr; v.turned = turned; v.frame = frame; v.w = w; v.h = h;
+    v.dpr = dpr * share; v.sharp = dpr; v.turned = turned; v.frame = frame; v.w = w; v.h = h;
     labels.size(w, h, dpr);
     aim();
   }
@@ -93,41 +94,47 @@ export function makeView(canvas, overlay) {
 
   // ---- the parts that change slowly ----
   function syncRibbons(sim, dt) {
-    const seen = new Set();
+    for (const q of ribbons.values()) q.on = false;
     for (const r of sim.s.ribbons) {
-      const id = r.k;
-      seen.add(id);
-      if (ribbons.has(id)) continue;
+      const id = r.k, q = ribbons.get(id);
+      if (q) { q.on = true; continue; }
       const p = r.p, g = course(p.length / 2, (i) => RIB(p[i * 2]), (i) => RIB(p[i * 2 + 1]), { reach: 1.12, ...(r.w && { wide: () => Math.max(r.w, 4.6), taper: 14 }) });
       const m = press.course(); m.set(g.data, g.floats);
-      ribbons.set(id, { mesh: m, t: r.t, k: r.k, a: 1 });
+      ribbons.set(id, { mesh: m, t: r.t, k: r.k, a: 1, seen: 1, on: true });
       stale = 1;
     }
-    for (const [id, r] of ribbons) if (!seen.has(id)) { r.a -= dt / 2.5; stale = 1; if (r.a <= 0) { r.mesh.free(); ribbons.delete(id); } }
+    for (const [id, r] of ribbons) if (!r.on) { r.a -= dt / 2.5; if (r.seen - r.a > 0.05) { r.seen = r.a; stale = 1; } if (r.a <= 0) { stale = 1; r.mesh.free(); ribbons.delete(id); } }
   }
   function syncLakes(sim, dt) {
-    const seen = new Set();
+    for (const q of lakes.values()) q.on = false;
     for (const l of sim.s.lakes) {
-      seen.add(l.id);
       let q = lakes.get(l.id);
       if (!q) {
-        q = { mesh: press.course(), a: sim.s.t - l.born > 3 ? 1 : 0.35, fill: l.fill, l };
+        q = { mesh: press.course(), a: sim.s.t - l.born > 3 ? 1 : 0.35, fill: l.fill, shown: -1, seen: 0, l };
         const g = course(l.p.length / 2, (i) => l.p[i * 2], (i) => l.p[i * 2 + 1], { reach: 1.12, taper: 26, ...(l.w && { wide: () => Math.max(l.w * 0.62, 3.6) }) });
         q.mesh.set(g.data, g.floats);
         lakes.set(l.id, q);
       }
-      q.l = l; q.a = Math.min(1, q.a + dt / 1.2); q.fill += (l.fill - q.fill) * Math.min(1, dt * 1.5);
+      q.l = l; q.on = true;
+      q.a = Math.min(1, q.a + dt / 1.2);
+      q.fill += (l.fill - q.fill) * Math.min(1, dt * 1.5);
+      if (Math.abs(q.fill - q.shown) > 0.003 || q.a - q.seen > (q.a < 1 ? 0.05 : 0)) { q.shown = q.fill; q.seen = q.a; all = 1; }
     }
-    for (const [id, q] of lakes) if (!seen.has(id)) { q.a -= dt / 2.5; if (q.a <= 0) { q.mesh.free(); lakes.delete(id); } }
+    for (const [id, q] of lakes) if (!q.on) { q.a -= dt / 2.5; if (q.seen - q.a > 0.05) { q.seen = q.a; all = 1; } if (q.a <= 0) { all = 1; q.mesh.free(); lakes.delete(id); } }
   }
 
+  // Whether the eye could tell the ground from what is printed: woods to one part in fifty, water and fields, the river's edge.
+  function differs() {
+    for (let o = 0; o < NC * 4; o += 4) if (Math.abs(groundNow[o] - groundTex[o]) > 4 || Math.abs(groundNow[o + 2] - groundTex[o + 2]) > 4 || Math.min(16, groundNow[o + 3]) !== Math.min(16, groundTex[o + 3])) return true;
+    return false;
+  }
   function ground(sim) {
     const { veg, farm, dist } = sim.f, { wet, scorch } = sim;
     for (let c = 0, o = 0; c < NC; c++) {
       vegNow[c] += (veg[c] / M - vegNow[c]) * 0.22;
-      groundTex[o++] = vegNow[c] * 255; groundTex[o++] = farm[c] >> 4; groundTex[o++] = Math.max(wet[c] >> 4, farm[c] >> 5); groundTex[o++] = Math.min(255, dist[c]);
+      groundNow[o++] = vegNow[c] * 255; groundNow[o++] = farm[c] >> 4; groundNow[o++] = Math.max(wet[c] >> 4, farm[c] >> 5); groundNow[o++] = Math.min(255, dist[c]);
     }
-    press.ground(groundTex);
+    if (first || differs()) { groundTex.set(groundNow); press.ground(groundTex); stale = 1; }
     cover(sim);
     // willows and burnt timber stand where the fields say
     const { willow } = sim.f, t = sim.s.t, z = v.sym;
@@ -140,14 +147,21 @@ export function makeView(canvas, overlay) {
       const b = t - scorch[c];
       if (b < 130) mark(((c % NX) + 0.2 + 0.6 * rnd(c, 21)) * CELL, (((c / NX) | 0) + 0.2 + 0.6 * rnd(c, 22)) * CELL, 4 * z, 0, G.burnt, b < 9 ? 2 : 0, (1 - b / 130) * (b < 9 ? 1 : 0.7));
     }
-    flush(mesh.willow);
+    if (flush(mesh.willow)) all = 1;
+  }
+
+  function shifted() { // the shore, by a tenth of a pixel or more
+    let news = first;
+    for (let c = 0; c < NC && !news; c++) news = Math.abs(edge[c] - edgeTex[c]) * v.k > 0.1 && Math.abs(edge[c]) < 150;
+    if (news) { edgeTex.set(edge); press.edge(edgeTex); }
+    return news;
   }
 
   // Signed distance to the shore of whatever lies over the ground, in map units, positive on land.
   function cover(sim) {
     const { kind, f, water } = sim;
     if (kind === 'valley') return;
-    if (kind === 'forks') { for (let c = 0; c < NC; c++) edge[c] = ((c % NX) + 0.5) * CELL - water.front((((c / NX) | 0) + 0.5) * CELL); press.edge(edge); return; }
+    if (kind === 'forks') { for (let c = 0; c < NC; c++) edge[c] = ((c % NX) + 0.5) * CELL - water.front((((c / NX) | 0) + 0.5) * CELL); if (shifted()) all = 1; return; }
     for (let c = 0; c < NC; c++) { riseNow[c] += (f.rise[c] - riseNow[c]) * 0.3; edge[c] = 1e3; }
     for (let c = 0; c < NC; c++) for (const d of [1, NX]) {
       const e = c + d;
@@ -162,13 +176,13 @@ export function makeView(canvas, overlay) {
     for (let c = 0; c < NC; c++) { const x = c % NX; if (x) low(c, c - 1, S); if (c >= NX) { low(c, c - NX, S); if (x) low(c, c - NX - 1, D); if (x < NX - 1) low(c, c - NX + 1, D); } }
     for (let c = NC - 1; c >= 0; c--) { const x = c % NX; if (x < NX - 1) low(c, c + 1, S); if (c < NC - NX) { low(c, c + NX, S); if (x < NX - 1) low(c, c + NX + 1, D); if (x) low(c, c + NX - 1, D); } }
     for (let c = 0; c < NC; c++) edge[c] = Math.min(400, edge[c]) * (riseNow[c] >= SEA ? 1 : -1);
-    press.edge(edge);
+    if (shifted()) stale = 1;
   }
 
   // The threads as one strip: each reach a thread has to itself, run a little way into the bed it joins.
   const wide = new Float32Array(1200);
   function threads(net, girth, f, tips) {
-    let at = 0, data = null;
+    let at = 0, data = pair;
     for (const t of net.list) for (const [a, b] of net.reaches(t, 1)) {
       const { x, y, ox, oy, n: len } = t.r, i0 = Math.max(0, a - 2), i1 = Math.min(len - 1, b + 2), n = i1 - i0 + 1;
       for (let i = 0; i < n; i++) wide[i] = girth(net.gq[t.at[i0 + i]]);
@@ -179,7 +193,23 @@ export function makeView(canvas, overlay) {
       const g = course(n, (i) => ox[i0 + i] + (x[i0 + i] - ox[i0 + i]) * f, (i) => oy[i0 + i] + (y[i0 + i] - oy[i0 + i]) * f, { wide: w, at, reach: 1.7 });
       at = g.floats; data = g.data;
     }
-    if (data) mesh.river.set(data, at);
+    return { data, floats: at };
+  }
+
+  // Where the water lies when the year begins and when it ends, corner by corner; the shader goes from the one to the other.
+  let pair = new Float32Array(1 << 17), shift = 0;
+  function channel(sim) {
+    const { river, net } = sim;
+    let n = 0;
+    for (const f of [0, 1]) {
+      const g = net ? threads(net, sim.water.girth, f, sim.kind === 'mouths') : course(river.n, (i) => (f ? river.x[i] : river.ox[i]), (i) => (f ? river.y[i] : river.oy[i]));
+      n = g.floats;
+      if (pair.length < n * 2) pair = new Float32Array(n * 3);
+      for (let i = 0; i < n; i += 8) for (let q = 0; q < 8; q++) pair[2 * i + 8 * f + q] = g.data[i + q];
+    }
+    shift = 0; // the furthest it goes
+    for (let i = 0; i < 2 * n; i += 16) shift = Math.max(shift, Math.hypot(pair[i + 8] - pair[i], pair[i + 9] - pair[i + 1]));
+    mesh.river.set(pair, 2 * n);
   }
 
   function plots(sim, dt) {
@@ -205,7 +235,7 @@ export function makeView(canvas, overlay) {
       }
     }
     for (const [key, p] of plotFade) { if (!live.has(key)) p.on = false; p.a = clamp(p.a + (p.on ? dt : -dt) / 2, 0, 1); if (!p.on && p.a <= 0) { plotFade.delete(key); continue; } mark(p.x, p.y, p.u * 0.48, p.v * 0.48, p.r, p.seed, p.a, 0); markBuf[markN - 1] = p.kind; }
-    flush(mesh.plots);
+    if (flush(mesh.plots)) stale = 1;
   }
 
   const dykes = strokes();
@@ -223,11 +253,11 @@ export function makeView(canvas, overlay) {
         for (let q = 0; q < l; q += 3.4) { const x = p[i] + (dx * q) / l, y = p[i + 1] + (dy * q) / l; for (const s of [-1, 1]) dykes.line([x + nx * s * 0.8, y + ny * s * 0.8, x + nx * s * 3.6 * z, y + ny * s * 3.6 * z], (f) => 0.36 * (1 - 0.7 * f), 0, Math.min(1, 0.2 + a)); }
       }
     }
-    mesh.dykes.set(dykes.data, dykes.floats);
+    if (mesh.dykes.set(dykes.data, dykes.floats)) all = 1;
   }
 
-  function works(sim, h, alpha, now) {
-    const { s, river } = sim, z = v.sym;
+  function works(sim, alpha) {
+    const { s } = sim, z = v.sym;
     for (const t of s.towns) {
       const a = (rnd(t.id, 1) - 0.5) * 1.5, sn = Math.sin(a), k = Math.cos(a), n = clamp(Math.round(t.pop / 17), 2, 60), grow = Math.min(1, (s.t + alpha - t.born) / 2);
       mark(t.x, t.y, (5 + Math.sqrt(n) * 1.9) * z * grow, 0, G.dot, 4, 0.55);
@@ -246,30 +276,31 @@ export function makeView(canvas, overlay) {
     for (const w of s.wrecks) mark(w.x, w.y, 7 * z, 0, G.wreck, 0, 0.95);
     for (const b of s.bridges) mark(b.x, b.y, 11 * z, b.a + (v.turned ? Math.PI : Math.PI / 2), G.bridge, 0, 1);
     for (const g of s.groves) { const n = 34; for (let i = 0; i < n; i++) { const a = (i / n) * 6.2832; mark(g.x + Math.cos(a) * g.r * CELL, g.y + Math.sin(a) * g.r * CELL, 1.9 * z, 0, G.dot, 2, 1); } }
-    if (s.party && s.owned.includes('party')) { const x = s.party.px + (s.party.x - s.party.px) * alpha, y = s.party.py + (s.party.y - s.party.py) * alpha; mark(x, y, 7 * z, 0, G.tent, 2, 1); }
-    flush(mesh.works);
+    if (flush(mesh.works)) all = 1;
   }
 
   function marsh(sim) {
     for (const [, q] of lakes) {
-      const f = q.fill, p = q.l.p;
+      const f = q.shown, p = q.l.p;
       if (f < 0.22) continue;
       const a = clamp((f - 0.22) * 4, 0, 1) * q.a * (f > 0.85 ? (1 - f) / 0.15 : 1), n = p.length / 2;
       for (let i = 1; i < n - 1; i += 1) if (rnd(q.l.id + i, 8) < Math.min(1, f * 1.3) * 0.72) mark(p[i * 2] + (rnd(q.l.id + i, 9) - 0.5) * 8, p[i * 2 + 1] + (rnd(q.l.id + i, 10) - 0.5) * 8, 4.2 * v.sym, 0, G.tuft + (i % 3), 1, a * 0.9);
     }
     // backswamp: the lowest open ground
-    flush(mesh.marsh);
+    if (flush(mesh.marsh)) all = 1;
   }
 
   function flood(sim, dt, alpha) {
     const age = sim.s.t + alpha - sim.s.flood.t, env = clamp(age / 1.2, 0, 1) * clamp(1.6 - age / 7, 0, 1), rate = Math.min(1, dt * 3.2);
-    let any = false;
+    if (env <= 0 && !flooded) return;
+    let any = false, news = false;
     for (let c = 0; c < NC; c++) {
       const want = env > 0 ? Math.min(1, sim.depth[c] / 9) * env : 0, d = floodNow[c] + (want - floodNow[c]) * rate;
-      floodNow[c] = d < 0.002 ? 0 : d; floodTex[c] = d * 255; any ||= d > 0.004;
+      floodNow[c] = d < 0.002 ? 0 : d; news ||= Math.abs(d * 255 - floodTex[c]) > 5; any ||= d > 0.004;
     }
-    if (any) press.flood(floodTex);
-    return any;
+    if (!news && any === flooded) return;
+    for (let c = 0; c < NC; c++) floodTex[c] = floodNow[c] * 255;
+    press.flood(floodTex); flooded = any; all = 1;
   }
 
   // ---- drawing ----
@@ -304,9 +335,9 @@ export function makeView(canvas, overlay) {
 
   // A proof: the same sheet at print size, its furniture lifted off and a cartouche engraved instead.
   function proof(h, f) {
-    const done = v.wantPrint, { dpr, w, h: tall, frame, turned, blanks } = v, { compass, extra, ghost } = labels, [fx, fy, fw, fh] = frame;
+    const done = v.wantPrint, { sharp, w, h: tall, frame, turned, blanks } = v, { compass, extra, ghost } = labels, [fx, fy, fw, fh] = frame;
     v.wantPrint = null;
-    layout(w, tall, Math.min(4, 4200 / Math.max(w, tall)), frame, turned);
+    layout(w, tall, Math.min(4, 4200 / Math.max(w, tall)), frame, turned, 1);
     const d = v.dpr, box = turned || fw < 700 ? null : [fx + 14, fy + 14, 322, 172];
     v.blanks = box ? [[box[0] - 3, box[1] - 3, box[2] + 6, box[3] + 6]] : [];
     const at = box && [box[0] + box[2] + 58, fy + 62, 36], busy = labels.busy(box ? [...v.blanks, [at[0] - 36, at[1] - 54, 72, 90]] : []);
@@ -318,53 +349,81 @@ export function makeView(canvas, overlay) {
     g.drawImage(canvas, 0, -top * d); g.drawImage(overlay, 0, -top * d);
     g.setTransform(d, 0, 0, d, 0, -top * d);
     labels.title(g, h.sim, box);
-    layout(w, tall, dpr, frame, turned);
+    layout(w, tall, sharp, frame, turned);
     v.blanks = blanks; labels.busy(busy); Object.assign(labels, { compass, extra, ghost });
     done(c);
   }
 
   v.draw = (h, { dt, alpha, now }) => {
     if (v.wantPrint) proof(h, { dt, alpha, now });
-    const sim = h.sim;
+    const sim = h.sim, { s } = sim;
     if (sim !== simNow || sim.edition !== edition) adopt(sim);
+    if (h.quality !== quality) { quality = h.quality; layout(v.w, v.h, v.sharp, v.frame, v.turned); }
     if (h.catchup) alpha = 1;
-    const { river } = sim, f = alpha;
-    if (sim.net) threads(sim.net, sim.water.girth, (((sim.s.t % YEARS) + YEARS) % YEARS + f) / YEARS, sim.kind === 'mouths');
-    else { const g = course(river.n, (i) => river.ox[i] + (river.x[i] - river.ox[i]) * f, (i) => river.oy[i] + (river.y[i] - river.oy[i]) * f); mesh.river.set(g.data, g.floats); }
+    const today = `${s.t} ${s.stage} ${sim.net ? sim.net.m : sim.river.n} ${sim.length}`, turn = today !== year;
+    if (turn) { year = today; channel(sim); all = 1; }
     const gone = h.catchup ? 9 : dt; // no slow fades while years fly past
     syncRibbons(sim, gone); syncLakes(sim, gone);
     slow -= dt; slower -= dt;
-    if (slow <= 0) { slow = 0.12; ground(sim); stale = 1; }
+    if (slow <= 0) { slow = 0.12; ground(sim); works(sim, alpha); first = false; } else if (turn || stale || s.towns.some((t) => s.t - t.born < 2)) works(sim, alpha);
     if (slower <= 0) { slower = 0.4; plots(sim, 0.4); lines(sim); marsh(sim); }
-    works(sim, h, alpha, now);
-    if (stale) { drawStill(sim); stale = 0; }
+    flood(sim, dt, alpha);
+    if (v.blanks !== blanked) { blanked = v.blanks; all = 1; }
+    all ||= stale;
 
-    press.begin('wet', cam, false);
-    if (flood(sim, dt, alpha)) { press.print(); press.use('flood'); press.sheet(); }
-    const slim = Math.max(1, 0.62 / v.k);
-    press.over(); let u = press.use('water'); gl.uniform1f(u.u_core, 0); gl.uniform1f(u.u_time, now); water(u, sim, now, slim);
-    press.print(); press.use('mark'); mesh.marsh.quads();
-    u = press.use('stroke'); gl.uniform1f(u.u_alpha, 1); mesh.dykes.triangles();
-    u = press.use('mark'); mesh.willow.quads();
-    press.over(); u = press.use('water'); gl.uniform1f(u.u_time, now * (0.4 + 0.6 * Math.min(4, h.speed)) * 1); gl.uniform1f(u.u_live, 1); gl.uniform1f(u.u_fill, 0); gl.uniform1f(u.u_alpha, 1); gl.uniform1f(u.u_slim, slim);
-    gl.uniform1f(u.u_core, 0); mesh.river.strip();
-    if (sim.net) { gl.uniform1f(u.u_core, 1); mesh.river.strip(); gl.uniform1f(u.u_core, 0); }
-    if (sim.kind === 'forks') { press.use('cover'); press.sheet(); }
-    press.print(); press.use('mark'); mesh.works.quads();
-    boats(sim, h, alpha, now);
-    if (v.chrome) for (const b of v.blanks) press.blank(b.map((q) => Math.round(q * v.dpr)));
-    press.lay(v.dpr);
+    const pace = 0.4 + 0.6 * Math.min(4, h.speed);
+    stirred += dt * v.k * Math.max(15 * pace, h.speed * (s.boats.length ? 22 : mesh.boats.count ? 9 : 0));
+    if (all || stirred >= 0.5) print(sim, alpha, now, now * pace);
     labels.draw(h, dt, now, alpha);
   };
 
-  const boatMesh = press.marks();
-  function boats(sim, h, alpha, now) {
-    const { s, river } = sim;
-    if (!s.boats.length) return;
-    const at = (u) => { const i = clamp(u / (river.length / river.n), 0, river.n - 1.01), q = i | 0, g = i - q; return [river.x[q] + (river.x[q + 1] - river.x[q]) * g, river.y[q] + (river.y[q + 1] - river.y[q]) * g]; };
-    for (const b of s.boats) { const [x, y] = at(b.pu + (b.u - b.pu) * alpha); mark(x, y - 1, 7.5 * v.sym, 0, G.boat, 0, 1); for (let i = 0; i < 3; i++) { const q = (now * 0.5 + i / 3) % 1; mark(x + 1 + q * 7, y - 6 - q * 9, (1 + q * 2) * v.sym, 0, G.ring, 0, 0.6 * (1 - q)); } }
-    flush(boatMesh);
-    press.print(); press.use('mark'); boatMesh.quads();
+  // Everything, or only where the water and what travels on it may have moved.
+  function print(sim, alpha, now, time) {
+    const slim = Math.max(1, 0.62 / v.k), part = sim.net ? (((sim.s.t % YEARS) + YEARS) % YEARS + alpha) / YEARS : alpha;
+    travellers(sim, alpha, now);
+    const moving = (grow) => (u) => {
+      gl.uniform1f(u.u_grow, grow);
+      gl.uniform1f(u.u_part, part); gl.uniform1f(u.u_slim, slim); mesh.river.strip();
+      gl.uniform1f(u.u_part, 0); gl.uniform1f(u.u_slim, 1); mesh.spots.strip();
+    };
+    if (stale) drawStill(sim);
+    press.begin('wet', cam, false, all ? null : moving(shift));
+    if (flooded) { press.print(); press.use('flood'); press.sheet(); }
+    press.over(); let u = press.use('water'); gl.uniform1f(u.u_part, 0); gl.uniform1f(u.u_core, 0); gl.uniform1f(u.u_time, now); water(u, sim, now, slim);
+    press.print(); press.use('mark'); mesh.marsh.quads();
+    u = press.use('stroke'); gl.uniform1f(u.u_alpha, 1); mesh.dykes.triangles();
+    u = press.use('mark'); mesh.willow.quads();
+    press.over(); u = press.use('water'); gl.uniform1f(u.u_part, part); gl.uniform1f(u.u_time, time); gl.uniform1f(u.u_live, 1); gl.uniform1f(u.u_fill, 0); gl.uniform1f(u.u_alpha, 1); gl.uniform1f(u.u_slim, slim);
+    gl.uniform1f(u.u_core, 0); mesh.river.strip();
+    if (sim.net) { gl.uniform1f(u.u_core, 1); mesh.river.strip(); gl.uniform1f(u.u_core, 0); }
+    if (sim.kind === 'forks') { press.use('cover'); press.sheet(); }
+    press.print(); press.use('mark'); mesh.works.quads(); mesh.boats.quads();
+    if (v.chrome) for (const b of v.blanks) press.blank(b.map((q) => Math.round(q * v.dpr)));
+    press.lay(v.dpr, all ? null : moving(shift + 3 / v.k)); // the inks lie up to three pixels off
+    stale = all = stirred = 0;
+  }
+
+  // Boats and the field party, and the ground each covers now or did when it was last printed.
+  let stood = [];
+  const spots = new Float32Array(12 * 48);
+  function travellers(sim, alpha, now) {
+    const { s, river } = sim, z = v.sym, at = [];
+    if (s.boats.length) {
+      const along = (u) => { const i = clamp(u / (river.length / river.n), 0, river.n - 1.01), q = i | 0, g = i - q; return [river.x[q] + (river.x[q + 1] - river.x[q]) * g, river.y[q] + (river.y[q + 1] - river.y[q]) * g]; };
+      for (const b of s.boats) { const [x, y] = along(b.pu + (b.u - b.pu) * alpha); at.push([x - 8 * z, y - 16 - 3 * z, x + 8 + 8 * z, y + 8 * z]); mark(x, y - 1, 7.5 * z, 0, G.boat, 0, 1); for (let i = 0; i < 3; i++) { const q = (now * 0.5 + i / 3) % 1; mark(x + 1 + q * 7, y - 6 - q * 9, (1 + q * 2) * z, 0, G.ring, 0, 0.6 * (1 - q)); } }
+    }
+    if (s.party && s.owned.includes('party')) { const x = s.party.px + (s.party.x - s.party.px) * alpha, y = s.party.py + (s.party.y - s.party.py) * alpha; at.push([x - 7 * z, y - 7 * z, x + 7 * z, y + 7 * z]); mark(x, y, 7 * z, 0, G.tent, 2, 1); }
+    flush(mesh.boats);
+    let n = 0;
+    const pad = 4 / v.k, corner = (x, y, side, half) => { spots[n] = x; spots[n + 1] = y; spots[n + 2] = 0; spots[n + 3] = 1; spots[n + 4] = side; spots[n + 7] = half; n += 8; };
+    for (const [x0, y0, x1, y1] of [...at, ...stood]) { // one strip, with empty triangles from box to box
+      const y = (y0 + y1) / 2, half = (y1 - y0) / 2;
+      if (n) corner(x0 - pad, y, -1, half);
+      corner(x0 - pad, y, -1, half); corner(x0 - pad, y, 1, half); corner(x1 + pad, y, -1, half); corner(x1 + pad, y, 1, half);
+      corner(x1 + pad, y, 1, half);
+    }
+    mesh.spots.set(spots, n);
+    stood = at;
   }
 
   v.layout = layout; v.aim = aim; v.labels = labels; v.touch = () => { stale = 1; };

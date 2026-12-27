@@ -14,7 +14,8 @@ export const album = {
   },
   put(key, canvas, keep) {
     canvas.toBlob((blob) => {
-      if (!blob) return; live.set(key, URL.createObjectURL(blob));
+      if (!blob) return; URL.revokeObjectURL(live.get(key)); live.set(key, URL.createObjectURL(blob));
+      for (const [k, u] of live) if (live.size > MAX && !k.includes(':f:')) { URL.revokeObjectURL(u); live.delete(k); }
       if (!keep || !db) return;
       const s = store('readwrite'); s.put({ blob, at: Date.now() }, key);
       const all = s.getAllKeys(); all.onsuccess = () => { for (const k of all.result.filter((k) => !k.includes(':f:')).slice(0, Math.max(0, all.result.length - MAX))) s.delete(k); };

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { COMMON, LIGHT, NOISE } from './glsl.js';
 import { DEPTH_FS } from './flora.js';
+import { send } from './send.js';
 import { grid, icosphere } from '../globe.js';
 
 const MAX = 90, PUFFS = 13, SMOKE = 150;
@@ -57,7 +58,6 @@ export function makeClouds({ ground, scene, shadowScene, uniforms, defines, sim 
   const hi = build(2), lo = build(1);
   const attr = { iPos: new THREE.InstancedBufferAttribute(pos, 4), iMid: new THREE.InstancedBufferAttribute(mid, 4), iTone: new THREE.InstancedBufferAttribute(tone, 4) };
   for (const k in attr) { attr[k].setUsage(THREE.DynamicDrawUsage); hi.setAttribute(k, attr[k]); lo.setAttribute(k, attr[k]); }
-  hi.instanceCount = lo.instanceCount = total;
   const mk = (geo, fs, extra, s) => { const m = new THREE.Mesh(geo, new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, defines, vertexShader: VS, fragmentShader: fs, uniforms, ...extra })); m.frustumCulled = false; m.renderOrder = 1; s.add(m); return m; };
   mk(hi, FS, { alphaToCoverage: true }, scene); mk(lo, DEPTH_FS, { defines: { ...defines, DEPTH: 1 } }, shadowScene);
 
@@ -75,8 +75,8 @@ export function makeClouds({ ground, scene, shadowScene, uniforms, defines, sim 
   return {
     // vents: [{ dir, r, hot 0..1, idle }]
     update(dt, near, vents) {
-      dt = Math.min(dt, 0.1);
-      clouds.forEach((c, i) => {
+      dt = Math.min(dt, 0.1); let n = 0;
+      clouds.forEach((c) => {
         c.age += dt;
         const lat = Math.asin(c.y), lon = Math.atan2(c.x, c.z);
         const e = -Math.cos(3 * lat) * 1.2, m = 0.5 * Math.sin(6 * lat) + 0.35 * Math.sin(3 * lon + 4 * lat);
@@ -89,10 +89,10 @@ export function makeClouds({ ground, scene, shadowScene, uniforms, defines, sim 
         if (c.size < 0.02 && c.age > 4) place(c);
         const grown = Math.min(1, Math.max(0, (c.size - 0.22) / 0.5)), s = !grown ? 0 : c.big * grown * (1 - Math.min(1, near * 1.6) * 0.8), ca = Math.cos(c.turn), sa = Math.sin(c.turn);
         // tangent frame
+        if (!s) return;
         const tx = ex * ca + nx * sa, ty = ny * sa, tz = ez * ca + nz * sa, bx = -ex * sa + nx * ca, by = ny * ca, bz = -ez * sa + nz * ca;
         for (let k = 0; k < PUFFS; k++) {
-          const p = c.puffs[k], o = (i * PUFFS + k) * 4;
-          if (!p || !s) { pos[o + 3] = 0; continue; }
+          const p = c.puffs[k], o = n * 4; if (!p) continue; n++;
           const u = p.u * s * c.stretch, v = p.v * s, h = c.alt + p.w * s;
           pos[o] = c.x * h + tx * u + bx * v; pos[o + 1] = c.y * h + ty * u + by * v; pos[o + 2] = c.z * h + tz * u + bz * v; pos[o + 3] = s * p.s;
           mid[o] = c.x * c.alt; mid[o + 1] = c.y * c.alt; mid[o + 2] = c.z * c.alt; mid[o + 3] = s;
@@ -100,21 +100,20 @@ export function makeClouds({ ground, scene, shadowScene, uniforms, defines, sim 
         }
       });
       // breath of the volcanoes: a wisp at rest, a column when they speak
-      smoke.forEach((p, i) => {
-        const o = (MAX * PUFFS + i) * 4;
+      smoke.forEach((p) => {
         if (p.life <= 0) {
           const v = Math.floor(Math.random() * vents.length), hot = vents[v]?.hot ?? 0;
-          if (!hot && !(vents[v]?.idle)) { pos[o + 3] = 0; return; }
-          if (Math.random() > dt * (0.05 + hot * 5)) { pos[o + 3] = 0; return; }
+          if (!hot && !(vents[v]?.idle)) return;
+          if (Math.random() > dt * (0.05 + hot * 5)) return;
           Object.assign(p, { life: 1, span: 5 + 5 * Math.random() + 5 * hot, hot, d: vents[v].dir, r: vents[v].r, j: [(Math.random() - 0.5) * 0.03, (Math.random() - 0.5) * 0.03, (Math.random() - 0.5) * 0.03], t: Math.random() });
         }
         p.life -= dt / p.span;
-        const a = 1 - p.life, rise = 1 - (1 - a) ** 2.2, h = p.r + rise * (0.05 + 0.27 * p.hot), dr = a * a * (0.10 + 0.22 * p.hot), d = p.d, l = Math.hypot(d[0], d[2]) || 1, e = -Math.cos(3 * Math.asin(d[1])) || 1, fan = 1 + a * (3 + 4 * p.hot);
+        const o = n++ * 4, a = 1 - p.life, rise = 1 - (1 - a) ** 2.2, h = p.r + rise * (0.05 + 0.27 * p.hot), dr = a * a * (0.10 + 0.22 * p.hot), d = p.d, l = Math.hypot(d[0], d[2]) || 1, e = -Math.cos(3 * Math.asin(d[1])) || 1, fan = 1 + a * (3 + 4 * p.hot);
         pos[o] = d[0] * h + p.j[0] * fan + (d[2] / l) * e * dr; pos[o + 1] = d[1] * h + p.j[1] * fan; pos[o + 2] = d[2] * h + p.j[2] * fan - (d[0] / l) * e * dr;
         pos[o + 3] = (0.007 + a * (0.018 + 0.085 * p.hot)) * Math.min(1, p.life * 3);
         mid[o] = pos[o] * 0.97; mid[o + 1] = pos[o + 1] * 0.97; mid[o + 2] = pos[o + 2] * 0.97; mid[o + 3] = 0.03; tone[o] = p.t; tone[o + 1] = 0.94 - 0.5 * p.hot * (1 - 0.5 * a); tone[o + 2] = p.hot * (0.95 - a * 0.5); tone[o + 3] = 1;
       });
-      for (const k in attr) attr[k].needsUpdate = true;
+      send(hi, ['iPos', 'iMid', 'iTone'], n); lo.instanceCount = n;
     },
   };
 }

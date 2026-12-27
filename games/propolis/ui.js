@@ -267,17 +267,21 @@ export function createUI(h, view, sound) {
     g.fillStyle = '#ecd9b0'; g.textAlign = 'right'; g.font = `700 ${small ? 24 : 38}px Stencil`; g.fillText(String(s.purse), w - 4, base - (small ? 14 : 22)); g.font = `700 ${small ? 8.5 : 10.5}px Stencil`; g.fillStyle = 'rgba(236,217,176,.75)'; g.fillText(s.purse === 1 ? 'JAR TO TRADE' : 'JARS TO TRADE', w - 4, base - (small ? 4 : 7));
   }
   const smokeSprite = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); for (let k = 0; k < 34; k++) { const a = k * 2.4 + Math.sin(k * 7), r = 44 * Math.sqrt((k + 1) / 34), z = 9 + 15 * Math.abs(Math.sin(k * 3.7)), x = 64 + Math.cos(a) * r * 0.9, y = 64 + Math.sin(a) * r * 0.9, q = g.createRadialGradient(x, y, 0, x, y, Math.min(z, 62 - r)); q.addColorStop(0, `rgba(${k % 3 ? '222,218,208' : '196,196,196'},.13)`); q.addColorStop(1, 'rgba(222,218,208,0)'); g.fillStyle = q; g.fillRect(0, 0, 128, 128); } return c; })();
+  let blank = false; // nothing on the sheet over the picture: put it away
   function effects(dt) {
+    const B = h.sim.bees, P = h.sim.s.patches, hi = h.sim.s.hi, dancing = (i) => B.st[i] === S.DANCE && B.kind[i] === S.WORKER && P[B.patch[i]], ringed = (i) => B.paint[i] && B.kind[i] !== S.NOBEE && B.st[i] !== S.OUT;
+    let busy = drops.length || puffs.length || trails.size || tagged || blade || drag?.lift || carry?.on || (mouse && tool); for (let i = 0; i < hi && !busy; i++) busy = dancing(i) || (view.cam.z < 2 && ringed(i));
+    if (blank !== (hidden || !busy)) { blank = !blank; fx.style.display = blank ? 'none' : ''; } if (blank) return;
     const d = Math.min(2, devicePixelRatio || 1), w = innerWidth, H = innerHeight; if (fx.width !== Math.round(w * d) || fx.height !== Math.round(H * d)) { fx.width = Math.round(w * d); fx.height = Math.round(H * d); } c2.setTransform(d, 0, 0, d, 0, 0); c2.clearRect(0, 0, w, H);
-    const k = view.scale(), f = view.frame; if (hidden) return; c2.save(); c2.beginPath(); c2.rect(f.l, f.t, w - f.l - f.r, H - f.t - f.b); c2.clip();
+    const k = view.scale(), f = view.frame, [x0, y0] = view.toScreen(0, 0); c2.save(); c2.beginPath(); c2.rect(f.l, f.t, w - f.l - f.r, H - f.t - f.b); c2.clip();
     for (let i = drops.length - 1; i >= 0; i--) { const o = drops[i]; o.t += dt; if (o.t > o.hang) { o.v += 16 * dt; o.y += o.v * dt; } const [x, y] = view.toScreen(o.x, o.y); if (y > H - f.b + 20) { drops.splice(i, 1); continue; } const r = o.r * k, l = r * (1 + Math.min(3, o.v * 0.25)); const c = o.c.map((v) => (v * 235) | 0).join(','); c2.fillStyle = `rgba(${c},.85)`; c2.beginPath(); c2.ellipse(x, y, r * 0.8, l, 0, 0, 7); c2.fill(); c2.fillStyle = 'rgba(255,250,225,.8)'; c2.beginPath(); c2.arc(x - r * 0.25, y - l * 0.3, r * 0.22, 0, 7); c2.fill(); }
     for (let i = puffs.length - 1; i >= 0; i--) { const o = puffs[i]; o.t += dt; if (o.t > o.life) { puffs.splice(i, 1); continue; } if (o.t < 0) continue; o.x += o.vx * dt; o.y += o.vy * dt; o.vx *= 1 - dt * 0.6; const u = o.t / o.life, [x, y] = view.toScreen(o.x, o.y), r = o.r * k * (1.6 + 3 * u); c2.save(); c2.globalAlpha = Math.min(1, u * 9) * (1 - u) * 0.8; c2.translate(x, y); c2.rotate(o.a + u); c2.drawImage(smokeSprite, -r, -r, 2 * r, 2 * r); c2.restore(); c2.globalAlpha = 1; }
     // a dancer leaves a trail of light in the colour of her flower
-    const B = h.sim.bees, P = h.sim.s.patches, col = (o) => FLORA[o.sp].petal.map((v) => (v * 255) | 0).join(',');
+    const col = (o) => FLORA[o.sp].petal.map((v) => (v * 255) | 0).join(',');
     for (const [i, t] of trails) if (B.st[i] !== S.DANCE || B.serial[i] !== t.serial) { t.fade -= dt * 1.5; if (t.fade <= 0) trails.delete(i); }
-    for (let i = 0; i < h.sim.s.hi; i++) if (B.st[i] === S.DANCE && B.kind[i] === S.WORKER && P[B.patch[i]]) { let t = trails.get(i); if (!t || t.serial !== B.serial[i]) trails.set(i, t = { serial: B.serial[i], c: col(P[B.patch[i]]), p: [], fade: 1, skip: 6 }); const [x, y] = view.beePos(i), a = view.beeAngle(i); if (t.skip-- > 0) continue; t.p.push(x - Math.cos(a) * 0.8, y - Math.sin(a) * 0.8); if (t.p.length > 220) t.p.splice(0, 2); }
+    for (let i = 0; i < hi; i++) if (dancing(i)) { let t = trails.get(i); if (!t || t.serial !== B.serial[i]) trails.set(i, t = { serial: B.serial[i], c: col(P[B.patch[i]]), p: [], fade: 1, skip: 6 }); const [x, y] = view.beePos(i), a = view.beeAngle(i); if (t.skip-- > 0) continue; t.p.push(x - Math.cos(a) * 0.8, y - Math.sin(a) * 0.8); while (t.p.length > 220 * Math.min(1, h.stats.fps / 60)) t.p.splice(0, 2); }
     c2.lineCap = c2.lineJoin = 'round';
-    for (const [, t] of trails) for (let j = 0, n = t.p.length / 2; j < n - 8; j += 7) { c2.strokeStyle = `rgba(${t.c},${(0.62 * (j / n) * t.fade).toFixed(3)})`; c2.lineWidth = clamp(k * 0.055, 0.9, 2.6); c2.beginPath(); for (let e = j; e <= j + 7 && e < n; e++) { const [x, y] = view.toScreen(t.p[e * 2], t.p[e * 2 + 1]); e === j ? c2.moveTo(x, y) : c2.lineTo(x, y); } c2.stroke(); }
+    for (const [, t] of trails) for (let j = 0, n = t.p.length / 2; j < n - 8; j += 7) { c2.strokeStyle = `rgba(${t.c},${(0.62 * (j / n) * t.fade).toFixed(3)})`; c2.lineWidth = clamp(k * 0.055, 0.9, 2.6); c2.beginPath(); for (let e = j; e <= j + 7 && e < n; e++) { const x = x0 + t.p[e * 2] * k, y = y0 + t.p[e * 2 + 1] * k; e === j ? c2.moveTo(x, y) : c2.lineTo(x, y); } c2.stroke(); }
     const d0 = tagged?.kind === 'bee' && B.st[tagged.i] === S.DANCE ? P[B.patch[tagged.i]] : null;
     if (d0) { // the dance, read out loud: up is the sun
       const a = -Math.PI / 2 + (d0.x - h.sim.s.sun) * Math.PI, [x, y] = view.toScreen(S.PX[B.c[tagged.i]], S.PY[B.c[tagged.i]]), L = k * 2.6; c2.lineWidth = 1.6; c2.setLineDash([2, 5]); c2.strokeStyle = '#fff3d0'; c2.beginPath(); c2.moveTo(x, y); c2.lineTo(x, y - L); c2.stroke(); c2.setLineDash([]);
@@ -288,7 +292,7 @@ export function createUI(h, view, sound) {
     if (drag?.lift && mouse) { const hexes = (cx, cy, a) => { c2.strokeStyle = `rgba(255,214,130,${a})`; c2.lineWidth = 1.5; const [x, y] = view.toScreen(cx, cy); c2.beginPath(); c2.arc(x, y, 3.3 * k, 0, 7); c2.stroke(); }; hexes(...drag.lift, 0.5); hexes(...view.toWorld(...mouse), 1); }
     else if (mouse && tool && ['smoke', 'sheet', 'trap', 'paint', 'harvest', 'lift'].includes(tool) && !blade && mouse[1] > f.t && mouse[1] < H - f.b && matchMedia('(hover:hover)').matches) { const r = { smoke: 9, sheet: 3.6, trap: 3.6, paint: 1, harvest: 1.35, lift: 3.3 }[tool] * k; c2.setLineDash([4, 5]); c2.strokeStyle = 'rgba(40,16,2,.6)'; c2.lineWidth = 3; c2.beginPath(); c2.arc(mouse[0], mouse[1], r, 0, 7); c2.stroke(); c2.strokeStyle = 'rgba(255,240,205,.95)'; c2.lineWidth = 1.3; c2.stroke(); c2.setLineDash([]); }
     // marked bees are ringed when the comb is seen whole
-    const b = h.sim.bees; if (view.cam.z < 2) for (let i = 0; i < h.sim.s.hi; i++) if (b.paint[i] && b.kind[i] !== S.NOBEE && b.st[i] !== S.OUT) { const [x, y] = view.toScreen(...view.beePos(i)); c2.strokeStyle = ['', '#fff', '#ffd23a', '#ff5a44', '#59d06f', '#6aa6ff'][b.paint[i]]; c2.lineWidth = 1.6; c2.beginPath(); c2.arc(x, y, k * 1.25, 0, 7); c2.stroke(); }
+    if (view.cam.z < 2) for (let i = 0; i < hi; i++) if (ringed(i)) { const [x, y] = view.toScreen(...view.beePos(i)); c2.strokeStyle = ['', '#fff', '#ffd23a', '#ff5a44', '#59d06f', '#6aa6ff'][B.paint[i]]; c2.lineWidth = 1.6; c2.beginPath(); c2.arc(x, y, k * 1.25, 0, 7); c2.stroke(); }
     c2.restore();
     if (carry?.on) { const j = h.sim.s.jars[carry.n]; if (j) { c2.save(); c2.translate(carry.x, carry.y); c2.rotate(0.12); drawJar(c2, -26, -50, 52, 72, j.col, 1, ''); c2.restore(); } }
   }
@@ -310,26 +314,27 @@ export function createUI(h, view, sound) {
     const sim = h.sim, s = sim.s, p = sim.season();
     if (sim.land !== land) { if (land) { view.reset(); tool = null; } land = sim.land; document.body.dataset.land = land; trayOn = false; tagged = null; slowAt = -9; trails.clear(); setGauges(land); }
     if (now - slowAt > 0.45) {
+      const put = (e, k, v) => { if (e['_' + k] !== v) e[k] = e['_' + k] = v; }; // leave the page alone when nothing is new
       slowAt = now; const m = metrics = sim.census(); let q = 0, n = 0; const b = sim.bees; for (let i = 0; i < s.hi; i++) if (b.kind[i] === S.WORKER && b.st[i] !== S.OUT) { q += b.qmp[i]; n++; } m.itch = clamp(1.15 - (n ? q / n : 0) * 2.6, 0, 1);
-      const o = reigning(s); who.innerHTML = `<b class="st">${s.queen >= 0 ? 'Queen ' + o.name : 'No queen'}</b><i>${nth(sim.year() || 1)} year · ${MONTH[Math.floor(p * 12)]} · ${plural(m.bees, 'bee')}</i>`;
+      const o = reigning(s); put(who, 'innerHTML', `<b class="st">${s.queen >= 0 ? 'Queen ' + o.name : 'No queen'}</b><i>${nth(sim.year() || 1)} year · ${MONTH[Math.floor(p * 12)]} · ${plural(m.bees, 'bee')}</i>`);
       const acts = Object.fromEntries(sim.actions().map((a) => [a.id, a])), can = (id) => acts[id] || acts['get:' + id];
       for (const id of RACK) {
         const e = tb[id], key = id === 'sheet' && wax === 'trap' && land !== 'hollow' ? 'trap' : id, seedy = id === 'seed', own = seedy ? s.owned.includes('smoke') && land === 'home' : owns(id) && can(id) && (id !== 'wrap' || s.wrap > 0 || (p > 0.45 && p < 0.8));
         const next = seedy ? TOOLS.find((t) => isSeed(t.id) && !s.owned.includes(t.id)) : null, ready = next && s.purse >= next.cost;
         if (e.k !== key) { e.k = key; e.innerHTML = thing(key) + '<u></u>'; }
         e.className = `t${own ? '' : ' gone'}${ready ? ' can' : ''}${tool === key || (seedy && (trayOn || isSeed(tool))) ? ' sel' : ''}${own && acts[key] && !acts[key].ready && tool !== key ? ' busy' : ''}${id === 'wrap' && s.wrap > 0 ? ' busy' : ''}${id === 'harvest' && s.alarm > 0.15 ? ' wait' : ''}`;
-        e.style.setProperty('--w', `${Math.round(s.alarm * 100)}%`); e.lastChild.className = next && !s.owned.some(isSeed) ? 'price' : ''; e.lastChild.textContent = next && !s.owned.some(isSeed) ? next.cost : '';
+        e.style.setProperty('--w', `${Math.round(s.alarm * 100)}%`); e.lastChild.className = next && !s.owned.some(isSeed) ? 'price' : ''; put(e.lastChild, 'textContent', next && !s.owned.some(isSeed) ? next.cost : '');
       }
       { const t = TOOLS.find((e) => !isSeed(e.id) && !s.owned.includes(e.id) && can(e.id)), e = tb.next; if ((t?.id ?? null) !== e.id_) { e.id_ = t?.id ?? null; e.innerHTML = t ? `${thing(t.id)}<u class="price">${t.cost}</u>` : ''; if (t) e.setAttribute('aria-label', t.label); } e.className = `t lock${t ? '' : ' gone'}${t && s.purse >= t.cost ? ' can' : ''}`; }
       trayDraw(s, acts);
       spd.forEach((e, i) => e.classList.toggle('on', i < 4 && h.speed === [0, 1, 4, 16][i])); season(p, m); shelfDraw(); sound.update(sim, m); M = gs.map((e) => clamp(e.d.v(m, s), 0.02, 0.98));
     }
-    gs.forEach((e, i) => { const v = e.v = (e.v ?? M[i]) + ((M[i] ?? 0.5) - (e.v ?? 0.5)) * Math.min(1, dt * 3); e.lastChild.style.left = `${4 + v * 92}%`; e.classList.toggle('on', lensI === i); });
+    gs.forEach((e, i) => { const v = e.v = (e.v ?? M[i]) + ((M[i] ?? 0.5) - (e.v ?? 0.5)) * Math.min(1, dt * 3); const left = `${(4 + v * 92).toFixed(1)}%`; if (left !== e.left) e.lastChild.style.left = e.left = left; e.classList.toggle('on', lensI === i); });
     const g = guide(s), k = g ? g.join('|') : ''; if (k !== what.k) { what.k = k; if (g) what.innerHTML = `<em>${g[0]}</em>${g[1] ? '<br>' + g[1] : ''}`; what.classList.toggle('on', !!g); }
     if (tagged) {
-      const t = tagText(); if (t === null) tagged = null; else { if (t !== tag.k) { tag.k = t; tag.innerHTML = t; }
+      const t = tagText(); if (t === null) tagged = null; else { if (t !== tag.k) { tag.k = t; tag.innerHTML = t; tag.w = tag.offsetWidth; tag.h = tag.offsetHeight; }
         let x, y; if (tagged.kind === 'bee') [x, y] = view.toScreen(...view.beePos(tagged.i)); else if (tagged.kind === 'cell') [x, y] = view.toScreen(S.PX[tagged.c], S.PY[tagged.c]); else { const [a, b, c, d] = view.frame.slit; x = a + (c - a) * tagged.o.x; y = b + (d - b) * 0.2; }
-        const w = tag.offsetWidth, H = tag.offsetHeight, r = tagged.kind === 'patch' ? 8 : view.scale() * (tagged.kind === 'bee' ? 1.2 : 0.6); const left = x + r + w + 14 < innerWidth, tx = left ? x + r : Math.max(6, x - w - r), ty = clamp(tagged.kind === 'patch' ? y - H - 12 : y - H / 2, view.frame.t + 6, innerHeight - H - 8);
+        const w = tag.w, H = tag.h, r = tagged.kind === 'patch' ? 8 : view.scale() * (tagged.kind === 'bee' ? 1.2 : 0.6); const left = x + r + w + 14 < innerWidth, tx = left ? x + r : Math.max(6, x - w - r), ty = clamp(tagged.kind === 'patch' ? y - H - 12 : y - H / 2, view.frame.t + 6, innerHeight - H - 8);
         tagw.style.transform = `translate(${tx.toFixed(1)}px,${ty.toFixed(1)}px)`; }
     }
     tag.classList.toggle('on', !!tagged);

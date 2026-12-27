@@ -34,3 +34,9 @@ Keys: `Space` `1` `2` `3` `H` `M`, `C` chart, `G` guide, `T` elsewhere, `Esc` ri
 - White cell girth keeps them from stacking.
 - Leaf: friends need the wider refuge from poison, or the air spaces fall to invaders for good.
 - Shaders index families by number: append to `palette.js`, never reorder.
+
+## Painting
+- A still eye from afar: the tissue goes on a sheet of its own, a third or a half a frame in turn, and each frame lays blood, germs and white cells over a copy. A moving or close eye: everything straight into the scene, every frame.
+- The sheet's alpha says how much shows of what runs beneath the linings (sap, sea). Depth lets the front hide the back: cells before ground, white cells before all else.
+- Static molecules are sorted by height, so a band can be drawn alone. White cells' filling hangs from their outlines in the vertex shader; it is sent only when one comes or goes.
+- What belongs to one body is made between `G.hold(list)` and `G.hold(null)`, and `G.drop(list)` frees it on travel.

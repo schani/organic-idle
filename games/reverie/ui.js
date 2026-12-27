@@ -46,7 +46,10 @@ export function createUI(view) {
   const panel = document.getElementById('panel');
 
   function size(m, w, hh) { const d = view.dpr; m.canvas.width = Math.max(1, Math.round(w * d)); m.canvas.height = Math.max(1, Math.round(hh * d)); m.c.setTransform(d, 0, 0, d, 0, 0); m.c.lineCap = m.c.lineJoin = 'round'; m.c.globalCompositeOperation = 'lighter'; }
-  view.onLayout = () => { size(hud, ...view.css); wave.length = 0; last = ''; place(); };
+  // the lettering keeps to the foot until a plate opens
+  let whole = false;
+  function sheet() { const [w, hh] = view.css, d = view.dpr, H = Math.round(hh * d), n = whole ? H : Math.min(H, Math.ceil(view.mount.b * d)), y = (H - n) / d; size(hud, w, n / d); hud.c.translate(0, -y); hud.rect = [0, y, hud.canvas.width / d, n / d]; }
+  view.onLayout = () => { sheet(); wave.length = 0; last = ''; place(); };
   const slim = () => view.mount.b > 90, tight = () => view.css[0] < 1000;
   const owned = () => ['draw', ...['soothe', 'hum', 'lull', 'blood', 'graft', 'whisper', 'tract', 'gild'].filter((g) => h.sim.mind.s.owned.includes(g))];
   const free = () => h.sim.mind.s.owned.includes('drift');
@@ -89,6 +92,7 @@ export function createUI(view) {
 
   function draw() {
     const c = hud.c, [w, hh] = view.css, s = h.sim.mind.s;
+    if (whole !== (!!plate && !hidden)) { whole = !whole; sheet(); }
     c.save(); c.globalCompositeOperation = 'source-over'; c.fillStyle = '#000'; c.fillRect(0, 0, w, hh); c.restore();
     spots = [];
     hud.dirty = true; view.veil = !!plate;

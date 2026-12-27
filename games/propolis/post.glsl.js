@@ -1,6 +1,5 @@
 // Depth of field, bloom, film response, and the wooden window everything is seen through.
 export const POST = {
-  copy: `in vec2 uv;out vec4 o;uniform sampler2D uT;void main(){o=vec4(texture(uT,uv).rgb,1.);}`,
   down: `in vec2 uv;out vec4 o;uniform sampler2D uT;uniform vec2 uPx;void main(){vec3 s=vec3(0);s+=texture(uT,uv+uPx*vec2(-1,-1)).rgb+texture(uT,uv+uPx*vec2(1,-1)).rgb+texture(uT,uv+uPx*vec2(-1,1)).rgb+texture(uT,uv+uPx*vec2(1,1)).rgb;o=vec4(min(s*.25,vec3(8.)),1.);}`,
   blur: `in vec2 uv;out vec4 o;uniform sampler2D uT;uniform vec2 uD;void main(){vec3 s=texture(uT,uv).rgb*.28;s+=(texture(uT,uv+uD).rgb+texture(uT,uv-uD).rgb)*.23;s+=(texture(uT,uv+uD*2.2).rgb+texture(uT,uv-uD*2.2).rgb)*.13;o=vec4(s,1.);}`,
   dof: `in vec2 uv;out vec4 o;uniform sampler2D uT;uniform vec2 uRes,uFocus;uniform float uDof,uDpr;

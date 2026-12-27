@@ -106,16 +106,24 @@ export function createUI({ view, audio, game }) {
       // Within a kind, height is where in the pond he sits: a wave slants, a unison stands upright.
       const y = staff(m.p) + (m.x - 0.5) * 30, r = (1.3 + 1.7 * m.loud) * (sw < 600 ? 0.75 : 1);
       note(g2, x, y, m.hue, r, m.hide, a, dark);
-      if (m.n > 1) { g2.strokeStyle = dark ? ink(m.hue, a * 0.55) : `rgba(24,66,72,${a * 0.5})`; g2.lineWidth = 1.1; g2.setLineDash([1.5, 0.105 * px - 1.5]); g2.beginPath(); g2.moveTo(x + 0.105 * px, y); g2.lineTo(x + (m.n - 0.9) * 0.105 * px, y); g2.stroke(); g2.setLineDash([]); }
+      if (m.n > 1) { g2.fillStyle = dark ? ink(m.hue, a * 0.55) : `rgba(24,66,72,${a * 0.5})`; for (let k = 1; k < m.n; k++) g2.fillRect(x + k * 0.105 * px, y - 0.55, Math.min(1.5, (m.n - 0.9 - k) * 0.105 * px), 1.1); }
     }
     // who they are, each at its own height
     if (clock - nameAt > 1) { nameAt = clock; names = census().sort((a, b) => b.count + 2 * b.on - a.count - 2 * a.on).slice(0, sw < 600 ? 5 : 8).sort((a, b) => a.pitch - b.pitch); }
-    g2.shadowColor = dark ? 'rgba(3,18,22,.9)' : 'rgba(236,240,232,.95)'; g2.shadowBlur = 7 * sd; g2.textBaseline = 'middle'; g2.font = `italic ${sw < 600 ? 12 : 14}px Goudy`;
+    if (!sw || !sh) return;
+    const k = sky.width / sw, x0 = Math.floor((right - 14) * k), lift = lum > 0.09, sig = [nameAt, dark, lift, pick?.kind, x0, sky.width, sky.height].join();
+    if (sig !== plateSig) { plateSig = sig; drawNames(right, k, x0, dark, lift); }
+    g2.drawImage(plate, x0 / k, 0, plate.width / k, sh);
+  }
+  // The names stand on a sheet of their own, as they seldom change; within the sky, to share its style of type.
+  const plate = $('canvas'), g3 = plate.getContext('2d'); let plateSig = ''; sky.append(plate);
+  function drawNames(right, k, x0, dark, lift) {
+    plate.width = sky.width - x0; plate.height = sky.height; g3.setTransform(k, 0, 0, k, -x0, 0);
+    g3.shadowColor = dark ? 'rgba(3,18,22,.9)' : 'rgba(236,240,232,.95)'; g3.shadowBlur = 7 * sd; g3.textBaseline = 'middle'; g3.font = `italic ${sw < 600 ? 12 : 14}px Goudy`;
     let last = 1e9;
     for (const n of names) last = n.y = Math.min(staff(n.pitch), last - 15);
     last = -7; for (const n of names.slice().reverse()) last = n.y = Math.max(n.y, last + 15);
-    for (const n of names) { const y = n.y, on = pick?.kind === n.k; const words = n.name + (sw < 600 ? '' : `  ${n.count}`), lift = lum > 0.09; g2.globalAlpha = n.on || lift ? 1 : 0.65; g2.fillStyle = !dark ? '#12383f' : lift ? '#f6ecd2' : ink(n.hue); g2.fillText(words, right + 12, y); if (lift) g2.fillText(words, right + 12, y); if (on) g2.fillRect(right + 12, y + 9, g2.measureText(n.name).width, 1); if (n.mould > 0.45) { g2.globalAlpha *= 0.8; for (let i = 0; i < 3; i++) { g2.beginPath(); g2.arc(right + 4 - i * 1.5, y - 4 + i * 4, 1, 0, 7); g2.fill(); } } }
-    g2.globalAlpha = 1; g2.shadowBlur = 0;
+    for (const n of names) { const y = n.y, on = pick?.kind === n.k; const words = n.name + (sw < 600 ? '' : `  ${n.count}`); g3.globalAlpha = n.on || lift ? 1 : 0.65; g3.fillStyle = !dark ? '#12383f' : lift ? '#f6ecd2' : ink(n.hue); g3.fillText(words, right + 12, y); if (lift) g3.fillText(words, right + 12, y); if (on) g3.fillRect(right + 12, y + 9, g3.measureText(n.name).width, 1); if (n.mould > 0.45) { g3.globalAlpha *= 0.8; for (let i = 0; i < 3; i++) { g3.beginPath(); g3.arc(right + 4 - i * 1.5, y - 4 + i * 4, 1, 0, 7); g3.fill(); } } }
   }
   let names = [], nameAt = -9, day = false, lum = 0;
   function census() {
@@ -368,9 +376,9 @@ export function createUI({ view, audio, game }) {
   // ---------------- knobs and keys
   const speeds = [1, 2, 3].map((n) => { const b = $('button', '', `${n}`); b.setAttribute('aria-label', `Speed ${n}`); b.onclick = () => pace(n); return b; });
   const loud = $('button', 'loud', icon('sound')); loud.setAttribute('aria-label', 'Sound'); loud.onclick = () => { audio.start(); audio.mute(); dressKnobs(); };
-  knobs.append(...speeds, loud); let kept = 1; const RATE = { 1: 1, 2: 3, 3: 10 };
+  knobs.append(...speeds, loud); let kept = 1, hushed = false; const RATE = { 1: 1, 2: 3, 3: 10 };
   function pace(n) { const v = RATE[n]; if (h.speed === v) { kept = v; h.setSpeed(0); } else h.setSpeed(v); dressKnobs(); }
-  function dressKnobs() { speeds.forEach((b, i) => b.classList.toggle('on', h.speed === RATE[i + 1])); loud.innerHTML = icon(audio.muted ? 'mute' : 'sound'); document.body.classList.toggle('still', !h.speed); }
+  function dressKnobs() { speeds.forEach((b, i) => b.classList.toggle('on', h.speed === RATE[i + 1])); if (hushed !== audio.muted) { hushed = audio.muted; loud.innerHTML = icon(hushed ? 'mute' : 'sound'); } document.body.classList.toggle('still', !h.speed); }
   addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return; const k = e.key.toLowerCase();
     if (k === ' ') { e.preventDefault(); if (h.speed) { kept = h.speed; h.setSpeed(0); } else h.setSpeed(kept || 1); dressKnobs(); } else if ('123'.includes(k)) { h.setSpeed(RATE[k]); dressKnobs(); } else if (k === 'h') document.body.classList.toggle('bare'); else if (k === 'm') { audio.start(); audio.mute(); dressKnobs(); } else if (k === 'b') openBook(book.hidden); else if (k === 'escape') { if (!book.hidden) openBook(false); else if (tool) take(tool); else choose(null); } else return;

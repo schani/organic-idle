@@ -15,7 +15,7 @@ Tap anything: what it is. Knife: drag through capped honey, or tap a closed pot.
 
 ## Files
 `sim.js` home and cliff, travel shell, `meta`. `lands.js` shape, weather, constants per nest. `country.js` weather, flowers, twelve-month means. `kin.js` queens. `cellar.js` jars, tools. `state.js` arrays, saves. `flora.js` flowers, honey names.
-`view.js` passes: cells → shadow → comb or log → bees (MSAA) → focus → frame. `comb.glsl.js` traces each pixel into its cell; `hollow.glsl.js` a lit height field; `bee.js` one mesh posed in the vertex shader. `meadow.js` the slit and postcards. `ui.js`, `words.js`, `objects.js`, `jar.js`, `icons.js`, `sound.js`.
+`view.js` passes: cells → shadow → comb or log, unshaded, an eighth a frame unless the camera moves → bees over it with their shadows (MSAA) → focus → frame. `comb.glsl.js` traces each pixel into its cell; `hollow.glsl.js` a lit height field; `bee.js` one mesh posed in the vertex shader. `meadow.js` the slit and postcards. `ui.js`, `words.js`, `objects.js`, `jar.js`, `icons.js`, `sound.js`.
 
 ## Tuning
 - Year 1440 s, 2 ticks/s. Bee ages are shown as seconds / 8.

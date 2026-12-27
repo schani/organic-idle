@@ -1,6 +1,6 @@
 // The air: colour of sun, sky and stars at any hour.
 import * as THREE from 'three';
-import { pass, draw, target } from './passes.js';
+import { pass, draw, target, FILL } from './passes.js';
 import { NOISE } from './glsl.js';
 
 const R = 6360, TOP = 6440;
@@ -86,6 +86,7 @@ export function makeSky(U) {
   const mat = pass(SKY, { uDir: { value: new THREE.Vector3() }, uDust: { value: 1 }, uNight: { value: new THREE.Vector3() }, uVeil: { value: 0 }, uVeilCol: { value: new THREE.Vector3() } });
   U.uSkyMap = { value: map.texture };
   const dome = pass(DOME, { uSkyMap: U.uSkyMap, uInv: { value: new THREE.Matrix4() }, uSun: U.uSun, uDisc: { value: new THREE.Vector3() }, uMoonDir: U.uMoonDir, uStars: { value: 0 }, uTurn: { value: 0 }, uMoonLit: { value: 0 }, uCloud: { value: 0 } });
-  dome.vertexShader = 'precision highp float; in vec3 position; out vec2 uv; void main() { uv = position.xy * .5 + .5; gl_Position = vec4(position.xy, 1., 1.); }'; dome.depthTest = true; dome.depthFunc = THREE.LessEqualDepth;
-  return { map, mat, dome, update(gl) { draw(gl, mat, map); } };
+  dome.vertexShader = 'precision highp float; in vec3 position; out vec2 uv; void main() { uv = position.xy * .5 + .5; gl_Position = vec4(position.xy, 1., 1.); }'; Object.assign(dome, { depthTest: true, depthFunc: THREE.LessEqualDepth, transparent: true, blending: THREE.NoBlending });
+  const mesh = new THREE.Mesh(FILL, dome); mesh.frustumCulled = false; mesh.renderOrder = 11; // last, over the dust
+  return { map, mat, dome, mesh, update(gl) { draw(gl, mat, map); } };
 }

@@ -23,9 +23,12 @@ export function createSound() {
   }
   const pitch = (root, k) => { const n = Math.round((1 - k / 56) * 14); return root * 2 * 2 ** Math.floor(n / 5) * STEPS[n % 5]; };
   const near = (v, param, tau = 1.5) => param.setTargetAtTime(v, ctx.currentTime, tau);
+  let rest = 0; // the instrument stops altogether while nobody listens
+  const wake = () => { clearTimeout(rest); if (on && !document.hidden) ctx.resume(); else rest = setTimeout(() => ctx.suspend(), document.hidden ? 0 : 2000); };
+  document.addEventListener('visibilitychange', () => { if (ctx) wake(); });
   return {
     get on() { return on; },
-    toggle() { if (!ctx) build(); on = !on; ctx.resume(); near(on ? 0.5 : 0, out.gain, on ? 1.2 : 0.25); return on; },
+    toggle() { if (!ctx) build(); on = !on; wake(); near(on ? 0.5 : 0, out.gain, on ? 1.2 : 0.25); return on; },
     // The clusters born since the last call, thinned to a handful a second.
     frame(s, sim, view) {
       if (!on || s.t === last) return;

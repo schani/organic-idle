@@ -45,7 +45,7 @@ export function viewAt(world, cam) {
 
 export function createScenery(press, brush) {
   const { beast, mist, glow, stamp, quadXY, limb, sx, sy, sr } = brush;
-  const flush = (sc, L) => press.ink({ light: [1, 1, 1], dpr: L.dpr, time: sc.time });
+  const flush = (sc, L, runs) => press.ink({ light: [1, 1, 1], dpr: L.dpr, time: sc.time }, runs);
   let summits = [];
 
   // Where sun or moon stands, worked out once for the sky, the water and the lit side of every tree.
@@ -105,8 +105,7 @@ export function createScenery(press, brush) {
       if (I.night > 0.1) for (const at of [380, 1240, 1290, 1345]) for (let n = -1; n < 4; n++) { const x = (at / 2048 + n - (map[1] % 1)) * sw; if (x < 0 || x > W) continue; const y = hz - sh * 0.09, k = I.night * D.shore; glow(x, y, H * 0.03, H * 0.022, [255, 178, 84], 0.7 * k); quadXY(x - H * 0.0022, y - H * 0.0035, x + H * 0.0022, y + H * 0.002, 5, rgba([255, 226, 150], k), 0, 0, raw(5, 0, 0, 0)); glow(x, hz + H * 0.02, H * 0.006, H * 0.03, [255, 178, 84], 0.5 * k); }
     }
     if (D.stacks > 0.02) { const t = press.tex.stacks, hh = H * 0.24, wu = hh * t.w / t.h, map = [W / wu, cam * L.U * 0.2 / wu + 0.36, 0, 0], y = hz + H * 0.035, k = mix([78, 74, 78], [20, 34, 58], I.night * 0.85), s = { tex: t, map, dark: mix(k, I.low, 0.12), pale: mix(mix([164, 148, 130], [54, 84, 120], I.night * 0.9), I.low, 0.15), foot: k, cap: mix([116, 142, 104], [90, 120, 150], I.night), grain: 0.6, a: D.stacks }; one({ ...s, box: [0, y - hh, W, hh], opt: [0.8, 0.985, 0.9, 0] }); one({ ...s, box: [0, y, W, hh * 0.6], opt: [0, 0.985, 0, 0.3] }); }
-    boats(sc, L);
-    if (L.world === 'iso') swell(sc, L);
+    flush(sc, L);
     void dpr;
   }
 
@@ -169,5 +168,6 @@ export function createScenery(press, brush) {
     const { W, H, D } = L, foam = mix(WHITE, [120, 156, 196], sc.inks.night * 0.8), n = Math.round(40 + 90 * clamp01(Math.abs(sc.wind) * 0.6 + sc.surge));
     for (let i = 0; i < n; i++) { const h = hash(i * 3 + 1), h2 = hash(i * 5 + 2), u = h * h, y = H * (D.hz + 0.02 + (0.93 - D.hz) * u), per = W * 1.3, x = ((h2 * per * 5 + sc.time * (4 + 20 * u) * L.dpr - sc.cam * L.U * (0.3 + 0.6 * u)) % per + per) % per - W * 0.15, w = H * (0.006 + 0.04 * u) * (0.6 + 0.8 * hash(i)), a = 0.5 + 0.5 * Math.sin(sc.time * 0.9 + i * 2.1); if (a > 0.25) { for (let z = 0; z < 5; z++) { const t = z / 2 - 1; sx[z] = x + t * w; sy[z] = y - (1 - t * t) * w * 0.16; sr[z] = Math.max(0.5, (1 - Math.abs(t)) * w * 0.07 + 0.4); } limb(5, 2, rgba(foam, a * 0.8), rgba(foam, 0.2), 0, raw(2, 0, 0, 3), w); } }
   }
-  return { lamp, sky, land, birds, crane, flush };
+  const afloat = (sc, L) => { boats(sc, L); if (L.world === 'iso') swell(sc, L); };
+  return { lamp, sky, land, afloat, birds, crane, flush };
 }

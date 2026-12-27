@@ -7,7 +7,6 @@ import { makeThings } from './gl/things.js';
 import { makeDust } from './gl/dust.js';
 import { makeRig } from './camera.js';
 import { makeScenes } from './scenes.js';
-import { draw } from './gl/passes.js';
 import { LOOKS } from './look.js';
 
 const N = 256, DAY = 460, params = new URLSearchParams(location.search);
@@ -15,7 +14,7 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
 export function makeView(canvas, h) {
-  const gl = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', alpha: false });
+  const gl = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, powerPreference: 'high-performance', alpha: false });
   gl.outputColorSpace = THREE.LinearSRGBColorSpace; gl.toneMapping = THREE.NoToneMapping; gl.autoClear = false; gl.debug.checkShaderErrors = params.has('check');
   const U = {
     uCam: { value: V() }, uVP: { value: new THREE.Matrix4() }, uTime: { value: 0 }, uSun: { value: V(0, 1, 0) }, uSunCol: { value: V() }, uSkyUp: { value: V() }, uMoonDir: { value: V(0, -1, 0) },
@@ -26,12 +25,12 @@ export function makeView(canvas, h) {
   let look = LOOKS.home, here = null;
   const blank = new THREE.DataTexture(new Uint8Array(4), 1, 1); blank.needsUpdate = true; U.uTrack.value = blank; U.uCast.value = blank;
   const sky = makeSky(U), post = makePost(gl), land = makeTerrain(gl, U, () => h.sim.state);
-  const things = makeThings(gl, U, () => h.sim.state, land), scene = things.scene; scene.add(land.mesh);
+  const things = makeThings(gl, U, () => h.sim.state, land), scene = things.scene; scene.add(land.mesh, sky.mesh);
   const cam = new THREE.PerspectiveCamera(42, 1, 0.05, 4000);
 
   const eye = { x: 128, z: 128, yaw: 0.6, tilt: 0.32, dist: 46, y: 4, hour: params.has('hour') ? Number(params.get('hour')) : null };
   const posed = params.has('x'); for (const k of ['x', 'z', 'yaw', 'tilt', 'dist']) if (params.has(k)) eye[k] = Number(params.get(k));
-  const dust = makeDust(U, () => h.sim.state, land); scene.add(dust.mesh);
+  const dust = makeDust(U, () => h.sim.state, land); scene.add(dust.mesh); for (const s of [scene, things.castScene]) gl.compile(s, cam); // all of it now, not when the first tent is pitched
   const self = { eye, U, land, things }, scenes = makeScenes(h, self), rig = makeRig(eye, cam, land, scenes);
 
   function placeCamera(dt, busy) {
@@ -52,14 +51,21 @@ export function makeView(canvas, h) {
   }
 
   // ——— light
-  const wind = { x: 1, z: 0, p: 0.8, rip: 0, bin: 0 }, light = { hour: 0, elev: 0, night: 0, exposure: 1 };
+  const wind = { x: 1, z: 0, p: 0.8, rip: 0, bin: 0 }, light = { hour: -1, elev: 0, night: 0, noon: 0, storm: 0, exposure: 1 };
   function hour() { return eye.hour != null ? eye.hour / 24 : (((h.sim.state.t / 2 - 1200) / DAY + 0.285) % 1 + 1) % 1; }
   function daylight(dt) {
-    const d = hour(), a = (d - 0.25) * 2 * Math.PI, storm = light.storm = mix(light.storm ?? 0, h.sim.state.storm > 0 ? 1 : 0, 1 - Math.exp(-dt * 0.4));
+    const d = hour(), blow = h.sim.state.storm > 0 ? 1 : 0; let storm = mix(light.storm, blow, 1 - Math.exp(-dt * 0.4)); if (Math.abs(storm - blow) < 0.001) storm = blow;
+    if (light.jump || d !== light.hour || storm !== light.storm) { relight(d, storm); sky.update(gl); }
+    // exposure follows the light, as an eye would, but not all the way
+    const lum = 0.3 * U.uKey.value.x * Math.max(0.15, U.uKeyDir.value.y) + 0.55 * U.uKey.value.y * Math.max(0.15, U.uKeyDir.value.y) + U.uSkyUp.value.y * 0.9;
+    light.exposure = mix(light.exposure, clamp(0.60 / Math.pow(lum + 0.004, 0.74), 0.08, 4) * (1 - 0.42 * light.night) * (1 + 0.14 * light.noon), dt > 0 && !light.jump ? 1 - Math.exp(-dt * 1.5) : 1); light.jump = false;
+  }
+  function relight(d, storm) {
+    const a = (d - 0.25) * 2 * Math.PI;
     // the sun lingers near the horizon and never climbs overhead
     const e = Math.sin(a) > 0 ? Math.asin(Math.sin(a) * 0.57) : Math.asin(Math.sin(a) * 0.86) * 0.8, az = 0.5 + (d - 0.25) * 2 * Math.PI * 0.86, s = V(Math.cos(e) * Math.cos(az), Math.sin(e), Math.cos(e) * Math.sin(az));
-    light.hour = d; light.elev = e; U.uSun.value.copy(s);
-    const dust = look.dust + 2.2 * storm, noon = smooth(0.2, 0.55, e), sc = sunColour(Math.max(e, -0.03), dust), white = (sc[0] + sc[1] + sc[2]) / 3; sc.forEach((v, i) => { sc[i] = mix(v, white, 0.5 * noon); }); const dim = smooth(-0.04, 0.03, e) * (1 - 0.72 * storm);
+    light.hour = d; light.elev = e; light.storm = storm; U.uSun.value.copy(s);
+    const dust = look.dust + 2.2 * storm, noon = light.noon = smooth(0.2, 0.55, e), sc = sunColour(Math.max(e, -0.03), dust), white = (sc[0] + sc[1] + sc[2]) / 3; sc.forEach((v, i) => { sc[i] = mix(v, white, 0.5 * noon); }); const dim = smooth(-0.04, 0.03, e) * (1 - 0.72 * storm);
     U.uSunCol.value.set(sc[0], sc[1], sc[2]).multiplyScalar(20 * dim);
     const me = 0.62 + 0.25 * Math.sin(a * 0.5), ma = az + Math.PI * 0.8; U.uMoonDir.value.set(Math.cos(me) * Math.cos(ma), Math.sin(me) * smooth(0.12, -0.2, e) - 0.3 * smooth(-0.1, 0.2, e), Math.cos(me) * Math.sin(ma)).normalize();
     const night = light.night = smooth(-0.06, -0.26, e), moon = night * (1 - 0.6 * storm) * 0.62;
@@ -75,9 +81,6 @@ export function makeView(canvas, h) {
     U.uSkyUp.value.set(...up).multiplyScalar(1.9 - 0.75 * smooth(0.25, 0.8, e));
     const day = Math.max(0, Math.sin(Math.max(e, 0))); m.uVeilCol.value.set(0.9, 0.5, 0.22).multiplyScalar(0.05 + 2.2 * day);
     const u = sky.dome.uniforms; u.uDisc.value.set(sc[0], sc[1], sc[2]).multiplyScalar(900 * (1 - 0.985 * storm)); u.uStars.value = 2.4 * smooth(-0.05, -0.2, e) * (1 - storm); u.uTurn.value = d * 6.283; u.uMoonLit.value = smooth(-0.02, -0.15, e) * (1 - storm) * 1.5;
-    // exposure follows the light, as an eye would, but not all the way
-    const lum = 0.3 * U.uKey.value.x * Math.max(0.15, U.uKeyDir.value.y) + 0.55 * U.uKey.value.y * Math.max(0.15, U.uKeyDir.value.y) + U.uSkyUp.value.y * 0.9;
-    light.exposure = mix(light.exposure, clamp(0.60 / Math.pow(lum + 0.004, 0.74), 0.08, 4) * (1 - 0.42 * night) * (1 + 0.14 * noon), dt > 0 && !light.jump ? 1 - Math.exp(-dt * 1.5) : 1); light.jump = false;
   }
   function weather(dt, now) {
     const s = h.sim.state, k = 1 - Math.exp(-dt / 5); wind.x = mix(wind.x, s.cos, k); wind.z = mix(wind.z, s.sin, k); wind.p = mix(wind.p, s.power, k);
@@ -92,14 +95,10 @@ export function makeView(canvas, h) {
     look.sand.forEach((v, i) => c(U.uSand.value[i], v)); look.stone.forEach((v, i) => c(U.uStone.value[i], v)); look.crag.forEach((v, i) => c(U.uCrag.value[i], v)); c(U.uPebble.value, look.pebble); U.uVeiled.value = look.veil; U.uSandB.value.set(...look.sand[1]).multiplyScalar(0.92);
     land.restart(); things.restart(look, s.world); light.jump = true;
   }
-  const fixed = Number(params.get('res') ?? 0), most = Math.min(devicePixelRatio || 1, 2); let scale = fixed || Math.min(most, 1.6), W = 0, H = 0, drawn = 0, first = true, pace = 60, held = 0, ceiling = most;
-  function adapt(dt) { // give up pixels before frames
-    if (fixed || dt <= 0) return; pace += (1 / Math.max(dt, 0.004) - pace) * 0.03; held += dt; if (held < 2.5) return;
-    if (pace < 50 && scale > 0.8) { ceiling = scale * 0.93; scale = Math.max(0.75, scale * 0.86); held = 0; pace = 60; } else if (pace > 57 && scale < ceiling - 0.02 && held > 9) { scale = Math.min(ceiling, scale * 1.12); held = 0; } else if (held > 90) { ceiling = most; held = 3; }
-  }
+  const fixed = Number(params.get('res') ?? 0), most = Math.min(devicePixelRatio || 1, 2); let scale = fixed || most, W = 0, H = 0, drawn = 0, first = true;
   function size() {
-    const w = innerWidth, q = innerHeight; if (w === W && q === H && drawn === scale) return; W = w; H = q; drawn = scale; canvas.style.width = w + 'px'; canvas.style.height = q + 'px';
-    gl.setPixelRatio(1); gl.setSize(Math.round(w * scale), Math.round(q * scale), false); post.resize(Math.round(w * scale), Math.round(q * scale)); cam.aspect = w / q; cam.fov = w < q ? 56 : 42; cam.updateProjectionMatrix();
+    const w = innerWidth, q = innerHeight; scale = (fixed || most) * h.quality; if (w === W && q === H && drawn === scale) return; W = w; H = q; drawn = scale; canvas.style.width = w + 'px'; canvas.style.height = q + 'px';
+    gl.setPixelRatio(1); const a = Math.round(w * scale), b = Math.round(q * scale); gl.setSize(a, b, false); post.resize(a, b); land.resize(a, b); cam.aspect = w / q; cam.fov = w < q ? 56 : 42; cam.updateProjectionMatrix();
   }
 
   const mark = { // a ring on the sand
@@ -112,16 +111,16 @@ export function makeView(canvas, h) {
     mark, line, water: 0, get scale() { return scale; }, eye, light, U, land, cam, gl, scene, things, rig, posed, busy: false,
     visit(x, z, dist, high) { rig.fly({ x, z, ...scenes.view(x, z, dist, high) }, 3); }, heard(ev) { if (scenes.heard(ev)) rig.hurry(); },
     frame({ dt, now, alpha }) {
-      const s = h.sim.state, fresh = s !== here; if (fresh) arrive(s); adapt(dt); size(); if (fresh) land.update(0); mark.step(dt); U.uWaterView.value += (this.water - U.uWaterView.value) * (1 - Math.exp(-dt * 3));
+      const s = h.sim.state, fresh = s !== here; if (fresh) arrive(s); size(); if (fresh) land.update(0); mark.step(dt); U.uWaterView.value += (this.water - U.uWaterView.value) * (1 - Math.exp(-dt * 3));
       weather(fresh ? 1e9 : dt, now); daylight(first ? 0 : dt);
       if (fresh && !(first && posed)) rig.begin(scenes.opening());
       placeCamera(fresh ? 0 : dt, this.busy);
-      sky.update(gl); land.update(dt * Math.max(1, h.speed));
+      land.update(dt * Math.max(1, h.speed));
       things.update({ dt, speed: h.speed, alpha, now, cam, dist: eye.dist, night: light.night, first: fresh });
       dust.update(dt, things.smokes, eye.dist);
+      land.light(cam); sky.dome.uniforms.uInv.value.copy(U.uVP.value).invert();
       gl.setRenderTarget(post.target); gl.clear(true, true, false);
       gl.render(scene, cam);
-      const u = sky.dome.uniforms; u.uInv.value.copy(U.uVP.value).invert(); draw(gl, sky.dome, post.target);
       const p = post.last.uniforms; p.uExposure.value = light.exposure; p.uTime.value = now % 61; p.uNightly.value = light.night; p.uHeat.value = U.uHeat.value = smooth(0.3, 0.55, light.elev) * (1 - light.storm);
       const hz = V(cam.position.x + Math.cos(eye.yaw) * 900, cam.position.y, cam.position.z + Math.sin(eye.yaw) * 900).project(cam); p.uHorizon.value = hz.y * 0.5 + 0.5;
       post.finish(6 / light.exposure * 0.3);

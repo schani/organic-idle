@@ -19,9 +19,13 @@ export function makeGL(canvas) {
     for (let i = 0; i < n; i++) { const q = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[q] = gl.getUniformLocation(p, q); }
     return { p, u };
   }
+  // What is made while a list is held is noted there, to be dropped together.
+  let kept = null;
+  const hold = (list) => { kept = list; }, drop = (list) => { for (const [kind, o] of list) gl['delete' + kind](o); };
+  const make = (kind) => { const o = gl['create' + kind](); kept?.push([kind, o]); return o; };
   // Instanced buffer of `stride` floats, laid out as vec4s at attributes 0..n.
   function instances(stride, max) {
-    const vao = gl.createVertexArray(), buf = gl.createBuffer(), data = new Float32Array(stride * max);
+    const vao = make('VertexArray'), buf = make('Buffer'), data = new Float32Array(stride * max);
     gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, data.byteLength, gl.DYNAMIC_DRAW);
     for (let a = 0, o = 0; o < stride; a++, o += 4) {
       gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, Math.min(4, stride - o), gl.FLOAT, false, stride * 4, o * 4); gl.vertexAttribDivisor(a, 1);
@@ -29,7 +33,7 @@ export function makeGL(canvas) {
     gl.bindVertexArray(null);
     return {
       data, n: 0, stride, max,
-      upload() { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, this.n * stride); },
+      upload() { gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data, 0, this.n * stride); },
       range(from, n) { // draw part of the buffer
         if (n <= 0) return;
         gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -39,8 +43,8 @@ export function makeGL(canvas) {
       draw(verts, mode = gl.TRIANGLE_STRIP) { if (!this.n) return; gl.bindVertexArray(vao); gl.drawArraysInstanced(mode, 0, verts, this.n); },
     };
   }
-  function texture(w, h, internal, format, type, data, { linear = true, wrap = false, mips = false } = {}) {
-    const t = gl.createTexture();
+  function texture(w, h, internal, format, type, data, { linear = true, wrap = false, mips = 0 } = {}) {
+    const t = make('Texture');
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, data);
@@ -48,9 +52,9 @@ export function makeGL(canvas) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, linear ? gl.LINEAR : gl.NEAREST);
     const m = wrap ? gl.REPEAT : gl.CLAMP_TO_EDGE;
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, m); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, m);
-    if (mips) gl.generateMipmap(gl.TEXTURE_2D);
+    if (mips) { gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, mips); gl.generateMipmap(gl.TEXTURE_2D); }
     return { t, w, h, internal, format, type, set(d) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, format, type, d); } };
   }
   const bind = (unit, t, target = gl.TEXTURE_2D) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(target, t.t ?? t); };
-  return { gl, program, instances, texture, bind };
+  return { gl, program, instances, texture, bind, hold, drop, make };
 }

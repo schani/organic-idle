@@ -39,18 +39,18 @@ export function skyOf(s, p) {
 export function makeMeadow(G) {
   const { gl } = G;
   const cv = document.createElement('canvas'), g = cv.getContext('2d');
-  const land = document.createElement('canvas'); let lg = land.getContext('2d');
-  let tex = null, landAt = -9, snow = 0, spots = [], h0 = 0;
+  let land = document.createElement('canvas'), next = document.createElement('canvas'), lg = land.getContext('2d'), painting = null, was = null; // the ground is painted a little at a time on `next`
+  let tex = null, landAt = -9, drawnAt = -9, snow = 0, spots = [], h0 = 0;
 
   // d 0 near … 1 at the horizon
   const HZ = 0.44, ground = (d, H) => H * (HZ + (0.95 - HZ) * (1 - d) ** 1.25);
   const near = (d) => 0.2 + 0.8 * (1 - d) ** 1.2;
 
-  function paintLand(sim, W, H, Y) {
+  function* paintLand(sim, W, H) {
     const s = sim.s, p = sim.season(), at = s.world ?? 'home', [fn, ff, leaf] = field(p, at), hz = H * HZ, r = dice(77);
     const wet = 0.30 * s.cloud, { top, hzc } = skyOf(s, p);
     const sky = lg.createLinearGradient(0, 0, 0, hz * 1.1); sky.addColorStop(0, css(top)); sky.addColorStop(1, css(hzc));
-    lg.fillStyle = sky; lg.fillRect(0, 0, W, H);
+    lg.lineCap = 'round'; lg.fillStyle = sky; lg.fillRect(0, 0, W, H);
     const sx = lerp(-0.04, 1.04, s.sun) * W, sy = hz * (0.98 - 0.86 * Math.sin(Math.PI * s.sun)), vis = clamp(1.15 - s.cloud * 1.2, 0, 1);
     const halo = lg.createRadialGradient(sx, sy, 0, sx, sy, H * 1.5); halo.addColorStop(0, `rgba(255,240,200,${0.85 * vis})`); halo.addColorStop(0.07, `rgba(255,232,180,${0.55 * vis})`); halo.addColorStop(1, 'rgba(255,220,170,0)');
     lg.fillStyle = halo; lg.fillRect(0, 0, W, H);
@@ -80,13 +80,14 @@ export function makeMeadow(G) {
     }
     const lean = 0.25 + 0.5 * Math.min(1, s.rain);
     for (let k = 0; k < 2600; k++) {
+      if (k % 200 === 0) yield;
       const d = r() ** 1.2, y = ground(d, H) + H * 0.02, z = near(d), x = r() * W, u = r(), c = mix(mix(fn, ff, d * 0.8), u < 0.45 ? [0.10, 0.18, 0.06] : u < 0.8 ? [0.62, 0.68, 0.28] : [0.86, 0.80, 0.50], 0.45 * r());
       lg.strokeStyle = tone(c, 1, 0.55); lg.lineWidth = Math.max(0.6, H * 0.012 * z); lg.beginPath(); lg.moveTo(x, y); lg.quadraticCurveTo(x, y - H * 0.06 * z, x + (r() - 0.5 + lean) * H * 0.09 * z, y - H * (0.05 + 0.13 * r()) * z); lg.stroke();
     }
     lg.fillStyle = `rgba(50,55,65,${wet * 0.35})`; lg.fillRect(0, 0, W, H);
     // patches, far ones first
     spots = s.patches.map((o, i) => ({ o, i })).sort((a, b) => b.o.d - a.o.d);
-    for (const { o } of spots) patch(o, W, H, leaf, ff, hzc, sn, p);
+    for (const { o } of spots) { yield; patch(o, W, H, leaf, ff, hzc, sn, p); }
     if (at === 'home') {
       // the landing board, and grass so close to the hive that it is only shade
       const w = mix([0.46, 0.31, 0.18], white, sn * 0.7), q = lg.createLinearGradient(0, H * 0.9, 0, H); q.addColorStop(0, css(mix(w, [1, 0.8, 0.5], 0.25))); q.addColorStop(1, css(w, 1, 0.6));
@@ -132,7 +133,7 @@ export function makeMeadow(G) {
   function postcard(at, c) {
     const keep = lg, W = c.width, H = c.height, was = [snow, leafSeason]; lg = c.getContext('2d'); lg.setTransform(1, 0, 0, 1, 0, 0); snow = 0; leafSeason = 0.3;
     const p = { home: 0.32, cliff: 0.08, hollow: 0.62 }[at], land = { home: ['clover', 'lime', 'borage'], cliff: ['rhododendron', 'sal', 'mustard'], hollow: ['grevillea', 'bottlebrush', 'paperbark'] }[at];
-    paintLand({ season: () => p, s: { world: at, owned: [], sun: 0.3, cloud: 0.22, rain: 0, t: 0, patches: land.map((id, i) => ({ sp: F[id], x: 0.18 + 0.3 * i, d: 0.5 - 0.14 * i, size: 1.1, grown: 1, open: 1, s: 20, h: i * 77 + 5 })) } }, W, H);
+    for (const _ of paintLand({ season: () => p, s: { world: at, owned: [], sun: 0.3, cloud: 0.22, rain: 0, t: 0, patches: land.map((id, i) => ({ sp: F[id], x: 0.18 + 0.3 * i, d: 0.5 - 0.14 * i, size: 1.1, grown: 1, open: 1, s: 20, h: i * 77 + 5 })) } }, W, H));
     const r = dice(5); lg.lineCap = 'round';
     if (at === 'cliff') {
       const q = lg.createLinearGradient(W * 0.45, 0, W, 0); q.addColorStop(0, '#6d655a'); q.addColorStop(0.5, '#8d8372'); q.addColorStop(1, '#3f3a33'); lg.fillStyle = q; lg.beginPath(); lg.moveTo(W * 0.42, 0); lg.lineTo(W * 0.52, H * 0.12); lg.lineTo(W * 0.62, H * 0.16); lg.lineTo(W * 0.67, H * 0.5); lg.lineTo(W * 0.63, H * 0.7); lg.lineTo(W * 0.7, H); lg.lineTo(W, H); lg.lineTo(W, 0); lg.fill();
@@ -201,9 +202,11 @@ export function makeMeadow(G) {
   function render(sim, W, H, { now, dt, light: Y }) {
     const s = sim.s, p = sim.season(); leafSeason = p;
     const at = s.world ?? 'home', goal = at === 'home' && s.air < 2.5 && p > 0.6 ? 1 : 0; snow += (goal - snow) * (landAt < 0 ? 1 : 1 - Math.exp(-dt * (goal ? 0.12 + s.rain * 0.3 : 0.25)));
-    if (cv.width !== W || cv.height !== H) { cv.width = land.width = W; cv.height = land.height = H; landAt = -9; if (tex) gl.deleteTexture(tex.tex); tex = G.texture(W, H, { ifmt: gl.SRGB8_ALPHA8 }); }
-    h0 = H / 86;
-    if (now - landAt > 0.8 || now < landAt) { paintLand(sim, W, H, Y); landAt = now; }
+    if (cv.width !== W || cv.height !== H) { cv.width = land.width = next.width = W; cv.height = land.height = next.height = H; landAt = drawnAt = -9; if (tex) gl.deleteTexture(tex.tex); tex = G.texture(W, H, { ifmt: gl.SRGB8_ALPHA8 }); }
+    if (now > drawnAt && now - drawnAt < 0.03) return tex; // small and far away: thirty times a second will do
+    drawnAt = now; h0 = H / 86;
+    if (now - landAt > 0.8 || now < landAt || at !== was) { painting = paintLand(sim, W, H); lg = next.getContext('2d'); if (now < landAt || landAt < 0 || at !== was) for (const _ of painting); landAt = now; was = at; }
+    if (painting) for (let k = 0; k < 3; k++) if (painting.next().done) { [land, next] = [next, land]; painting = null; break; }
     g.drawImage(land, 0, 0);
     // foragers, each on her own trip
     if (at === 'hollow') scent(s, W, H, now);

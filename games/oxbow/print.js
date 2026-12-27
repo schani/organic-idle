@@ -2,7 +2,7 @@
 // The last pass lays them on paper, each slightly out of register.
 import { program, mesh, texture, plates } from './gl.js';
 import { atlas, COLS, ROWS } from './glyphs.js';
-import { COURSE, STROKE } from './geometry.js';
+import { COURSE, CHANNEL, STROKE } from './geometry.js';
 import { MX, MY, NX, NY } from './valley.js';
 import { PALETTES } from './palettes.js';
 
@@ -16,14 +16,16 @@ const NOISE = `
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 float noise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + 1.0), f.x), f.y); }
 `;
+// a course may bring where it lies at the end of the year too; u_part is how much of the year has gone. u_grow widens it.
 const COURSE_VS = `
-layout(location=0) in vec4 a; layout(location=1) in vec4 b;
+layout(location=0) in vec4 a0; layout(location=1) in vec4 b0; layout(location=2) in vec4 a1; layout(location=3) in vec4 b1;
 ${VIEW}
-uniform float u_slim;
+uniform float u_slim, u_part, u_grow;
 out float v_n, v_s, v_c, v_hw; out vec2 v_w;
 void main() {
-  v_n = b.x; v_s = b.y; v_c = b.z; v_hw = b.w * u_slim;
-  v_w = a.xy + a.zw * v_n * v_hw;
+  vec4 a = mix(a0, a1, u_part), b = mix(b0, b1, u_part);
+  v_n = b0.x; v_s = b.y; v_c = b.z; v_hw = b.w * u_slim;
+  v_w = a.xy + a.zw * (v_n * v_hw + sign(v_n) * u_grow);
   gl_Position = place(onSheet(v_w));
 }`;
 
@@ -257,6 +259,10 @@ void main() {
   o_line = vec4(0.0, (1.0 - smoothstep(w * 0.5, w * 0.5 + 0.9, f)) * dash * smoothstep(0.06, 0.2, d) * 0.6, 0.0, 0.0);
 }`;
 
+const COPY_FS = `
+uniform sampler2D u_tint, u_line; ${OUT}
+void main() { ivec2 p = ivec2(gl_FragCoord.xy); o_tint = texelFetch(u_tint, p, 0); o_line = texelFetch(u_line, p, 0); }`;
+
 const FULL_VS = `void main() { gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0); }`;
 const PRESS_FS = `
 uniform sampler2D u_tint, u_line, u_paper; uniform vec2 u_res; uniform float u_dpr; uniform vec3 u_sheet, u_ta, u_tb, u_tc, u_la, u_lb, u_lc;
@@ -312,21 +318,22 @@ function paperTile() { // r: tooth, g and b: slow drifts, a: fibres
 }
 
 export function makePress(canvas) {
-  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' });
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' }); // kept, because most frames print only the water again
   if (!gl) throw new Error('WebGL2 is needed to print the map');
   const P = {
-    ribbon: program(gl, COURSE_VS, RIBBON_FS, ['a', 'b']), water: program(gl, COURSE_VS, WATER_FS, ['a', 'b']),
+    ribbon: program(gl, COURSE_VS, RIBBON_FS, ['a0', 'b0', 'a1', 'b1']), water: program(gl, COURSE_VS, WATER_FS, ['a0', 'b0', 'a1', 'b1']),
     stroke: program(gl, STROKE_VS, STROKE_FS, ['a', 'b']), mark: program(gl, MARK_VS, MARK_FS, ['a', 'b']), plot: program(gl, PLOT_VS, PLOT_FS, ['a', 'b']),
     ground: program(gl, SHEET_VS, GROUND_FS, []), flood: program(gl, SHEET_VS, FLOOD_FS, []), cover: program(gl, SHEET_VS, COVER_FS, []), press: program(gl, FULL_VS, PRESS_FS, []),
+    copy: program(gl, COURSE_VS, COPY_FS, ['a0', 'b0', 'a1', 'b1']), patch: program(gl, COURSE_VS, PRESS_FS, ['a0', 'b0', 'a1', 'b1']),
   };
-  const still = plates(gl), wetp = plates(gl), blank = gl.createVertexArray();
+  const still = plates(gl), wetp = plates(gl, true), blank = gl.createVertexArray();
   const paper = texture(gl, { wrap: gl.REPEAT, min: gl.LINEAR_MIPMAP_LINEAR });
   { const { N, d } = paperTile(); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, d); gl.generateMipmap(gl.TEXTURE_2D); }
   const symbols = texture(gl, { min: gl.LINEAR_MIPMAP_LINEAR });
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, atlas()); gl.generateMipmap(gl.TEXTURE_2D);
   const ground = texture(gl), flood = texture(gl), mask = texture(gl), edge = texture(gl);
-  let pal = PALETTES.valley, kind = 0;
+  let kind = 0;
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
   let cam, prog;
@@ -349,19 +356,23 @@ export function makePress(canvas) {
 
   return {
     gl, use, over, print,
-    course: () => mesh(gl, COURSE, { usage: gl.DYNAMIC_DRAW }), stroke: () => mesh(gl, STROKE, { usage: gl.DYNAMIC_DRAW }), marks: () => mesh(gl, [4, 4], { divisor: 1, usage: gl.DYNAMIC_DRAW }),
+    course: () => mesh(gl, COURSE, { usage: gl.DYNAMIC_DRAW }), channel: () => mesh(gl, CHANNEL, { usage: gl.DYNAMIC_DRAW }), stroke: (watch) => mesh(gl, STROKE, { usage: gl.DYNAMIC_DRAW, watch }), marks: () => mesh(gl, [4, 4], { divisor: 1, usage: gl.DYNAMIC_DRAW, watch: true }),
     ground(bytes) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ground); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, NX, NY, 0, gl.RGBA, gl.UNSIGNED_BYTE, bytes); },
     flood(bytes) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, flood); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, NX, NY, 0, gl.RED, gl.UNSIGNED_BYTE, bytes); },
     edge(floats) { gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, edge); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, NX, NY, 0, gl.RED, gl.FLOAT, floats); },
-    inks(p, k) { pal = p; kind = k; },
+    inks(pal, k) {
+      kind = k;
+      for (const { p, u } of [P.press, P.patch]) { gl.useProgram(p); gl.uniform3f(u.u_sheet, ...pal.paper); 'abc'.split('').forEach((q, i) => { gl.uniform3f(u[`u_t${q}`], ...pal.tints[i]); gl.uniform3f(u[`u_l${q}`], ...pal.lines[i]); }); }
+    },
     mask(w, h, bytes) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, mask); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, bytes); },
     sheet() { gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); },
     // cam: { mat, ox, oy, px, w, h, frame: [x, y, w, h] } in device pixels, y down
-    begin(which, c, fresh) {
+    // region(uniforms) draws the shapes to be done again; all else stays as it is on the plate. Without it the whole sheet is done.
+    begin(which, c, fresh, region) {
       cam = c;
       still.size(c.w, c.h); wetp.size(c.w, c.h);
       const t = which === 'still' ? still : wetp;
-      if (!fresh) {
+      if (!fresh && !region) {
         gl.disable(gl.SCISSOR_TEST);
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, still.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, wetp.fb);
         for (const i of [0, 1]) { gl.readBuffer(gl.COLOR_ATTACHMENT0 + i); gl.drawBuffers(i ? [gl.NONE, gl.COLOR_ATTACHMENT1] : [gl.COLOR_ATTACHMENT0, gl.NONE]); gl.blitFramebuffer(0, 0, c.w, c.h, 0, 0, c.w, c.h, gl.COLOR_BUFFER_BIT, gl.NEAREST); }
@@ -370,18 +381,23 @@ export function makePress(canvas) {
       gl.viewport(0, 0, c.w, c.h);
       if (fresh) { gl.disable(gl.SCISSOR_TEST); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
       gl.enable(gl.SCISSOR_TEST); gl.scissor(c.frame[0], c.h - c.frame[1] - c.frame[3], c.frame[2], c.frame[3]);
+      if (region) {
+        gl.clear(gl.STENCIL_BUFFER_BIT); gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.ALWAYS, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE); gl.disable(gl.BLEND);
+        const u = use('copy'); bind(5, still.tex[0], u.u_tint); bind(6, still.tex[1], u.u_line);
+        region(u);
+        gl.stencilFunc(gl.EQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+      }
       gl.enable(gl.BLEND);
     },
     blank([x, y, w, h]) { gl.scissor(x, cam.h - y - h, w, h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.scissor(cam.frame[0], cam.h - cam.frame[1] - cam.frame[3], cam.frame[2], cam.frame[3]); },
-    lay(dpr) {
-      gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND);
+    lay(dpr, region) {
+      gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.STENCIL_ATTACHMENT]);
+      gl.disable(gl.SCISSOR_TEST); gl.disable(gl.BLEND); gl.disable(gl.STENCIL_TEST);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cam.w, cam.h);
-      const { p, u } = P.press;
-      gl.useProgram(p);
+      const u = use(region ? 'patch' : 'press');
       bind(0, wetp.tex[0], u.u_tint); bind(1, wetp.tex[1], u.u_line); bind(2, paper, u.u_paper);
       gl.uniform2f(u.u_res, cam.w, cam.h); gl.uniform1f(u.u_dpr, dpr);
-      gl.uniform3f(u.u_sheet, ...pal.paper); 'abc'.split('').forEach((k, i) => { gl.uniform3f(u[`u_t${k}`], ...pal.tints[i]); gl.uniform3f(u[`u_l${k}`], ...pal.lines[i]); });
-      gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      if (region) region(u); else { gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLES, 0, 3); }
     },
   };
 }

@@ -60,6 +60,7 @@ button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; borde
 .pan.ripe { color: var(--ink); }
 .pan.ripe canvas { animation: ripe 2.4s infinite; }
 .pan.no canvas { animation: shake .3s; }
+body:is(.rest, .bare) .pan canvas { animation: none; }
 @keyframes ripe { 50% { transform: translateY(-3px); } }
 @keyframes shake { 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
 

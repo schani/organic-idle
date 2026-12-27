@@ -34,8 +34,9 @@ canvas#sheet.walking { cursor: grabbing; } canvas#sheet.armed { cursor: crosshai
 .seal.on::before { content: ''; position: absolute; inset: -5px; border: 1.5px solid var(--red); border-radius: 5px; }
 .seal.poor .cut { opacity: .5; }
 .seal.blank .cut { background: none; color: #b0382a88; box-shadow: inset 0 0 0 1.5px #b0382a77; }
-.seal.blank.ready .cut { color: var(--red); box-shadow: inset 0 0 0 2px var(--red); animation: breathe 2.2s ease-in-out infinite; }
-@keyframes breathe { 50% { background: #b0382a30; } }
+.seal.blank.ready .cut { color: var(--red); box-shadow: inset 0 0 0 2px var(--red); animation: breathe 2.2s steps(3) infinite; }
+/* each step cuts the seal anew through #rough, so it breathes in few of them */
+@keyframes breathe { 12.5%, 87.5% { background: #b0382a06; } 25%, 75% { background: #b0382a18; } 37.5%, 62.5% { background: #b0382a2a; } 50% { background: #b0382a30; } }
 .seal .cost { position: absolute; left: 50%; top: calc(100% - 7px); transform: translateX(-50%); background: var(--paper); font: 500 11.5px/1 var(--en); padding: 1px 4px; white-space: nowrap; color: var(--ink); }
 .seal .tip { position: absolute; left: calc(100% + 12px); top: 50%; transform: translateY(-50%); width: 218px; padding: 9px 12px 10px; background: var(--paper); border: 1px solid var(--line); opacity: 0; pointer-events: none; transition: opacity .15s; text-align: left; z-index: 5; font-size: 13px; }
 .seal .tip b { font: 400 20px/1.1 var(--cap); display: block; margin-bottom: 2px; }

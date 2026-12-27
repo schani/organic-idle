@@ -1,6 +1,6 @@
 // Draws the hive: comb, bees, meadow slit, wooden frame. Reads the sim, keeps only decorative state of its own.
 import { makeGL } from './gl.js';
-import { COMB_FS, NOISE_FS } from './comb.glsl.js';
+import { COMB_FS, FAR_FS, LAY_FS, NOISE_FS } from './comb.glsl.js';
 import { HOLLOW_FS } from './hollow.glsl.js';
 import { buildBee, wingTexture, BODY_VS, BODY_FS, HAIR_VS, HAIR_FS, WING_VS, WING_FS } from './bee.js';
 import { POST } from './post.glsl.js';
@@ -42,8 +42,8 @@ export function createView(canvas) {
   if (!G) return null;
   const { gl } = G;
   const prog = {
-    noise: G.program(G.FULL_VS, NOISE_FS), comb: G.program(G.FULL_VS, COMB_FS), hollow: G.program(G.FULL_VS, HOLLOW_FS), body: G.program(BODY_VS, BODY_FS), hair: G.program(HAIR_VS, HAIR_FS), wing: G.program(WING_VS, WING_FS),
-    copy: G.program(G.FULL_VS, POST.copy), down: G.program(G.FULL_VS, POST.down), dof: G.program(G.FULL_VS, POST.dof), final: G.program(G.FULL_VS, POST.final), blur: G.program(G.FULL_VS, POST.blur),
+    noise: G.program(G.FULL_VS, NOISE_FS), far: G.program(G.FULL_VS, FAR_FS), comb: G.program(G.FULL_VS, COMB_FS), lay: G.program(G.FULL_VS, LAY_FS), hollow: G.program(G.FULL_VS, HOLLOW_FS), body: G.program(BODY_VS, BODY_FS), hair: G.program(HAIR_VS, HAIR_FS), wing: G.program(WING_VS, WING_FS),
+    down: G.program(G.FULL_VS, POST.down), dof: G.program(G.FULL_VS, POST.dof), final: G.program(G.FULL_VS, POST.final), blur: G.program(G.FULL_VS, POST.blur),
   };
   const noiseT = (() => {
     const t = G.target(512, 512, { min: gl.LINEAR, wrap: gl.REPEAT });
@@ -57,7 +57,7 @@ export function createView(canvas) {
   const shown = { wax: new Float32Array(N), amt: new Float32Array(N), cap: new Float32Array(N), old: new Float32Array(N), prog: new Float32Array(N), kind: new Uint8Array(N), rgb: new Float32Array(N * 3), lens: new Float32Array(N) };
 
   // bee geometry
-  const bee = buildBee();
+  const bee = buildBee(), small = buildBee(2), blot = buildBee(3);
   const inst = new Float32Array((MAXB + 80) * 16);
   const instB = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, instB); gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
   const vao = (verts, index) => {
@@ -70,17 +70,20 @@ export function createView(canvas) {
     gl.bindVertexArray(null);
     return v;
   };
-  const bodyV = vao(bee.body[0], bee.body[1]), hairV = vao(bee.hair), wingV = vao(bee.wing[0], bee.wing[1]);
-  const nBody = bee.body[1].length, nHair = bee.hair.length / 10, nWing = bee.wing[1].length;
+  const bodies = [bee, small, blot].map(({ body: [v, i] }) => ({ vao: vao(v, i), n: i.length }));
+  const hairV = vao(bee.hair), wingV = vao(bee.wing[0], bee.wing[1]);
+  const nHair = bee.hair.length / 10, nWing = bee.wing[1].length;
 
   // per-bee presentation state
   const B = { x: new Float32Array(MAXB), y: new Float32Array(MAXB), a: new Float32Array(MAXB), gait: new Float32Array(MAXB), stride: new Float32Array(MAXB), fan: new Float32Array(MAXB), pitch: new Float32Array(MAXB), serial: new Int32Array(MAXB).fill(-1), seen: new Uint8Array(MAXB), out: new Float32Array(MAXB), vis: new Float32Array(MAXB), kind: new Uint8Array(MAXB), hue: new Uint8Array(MAXB) };
   const ghosts = [];
 
   const cam = { x: SPAN_X / 2, y: SPAN_Y / 2, z: 1, tx: SPAN_X / 2, ty: SPAN_Y / 2, tz: 1 };
-  let T = null, dpr = 1, quality = 1, slow = 0, cssW = 0, cssH = 0, first = true;
+  let T = null, dpr = 1, cssW = 0, cssH = 0, first = true;
   const frame = { l: 0, t: 0, r: 0, b: 0, slit: [0, 0, 0, 0] };
   const meadow = makeMeadow(G);
+  // the comb changes slowly: it is drawn in bands, one a frame
+  const BANDS = 8, at = { x: 0, y: 0, z: 0 }; let turn = -1, age = 0, ground_ = null;
   let light = { back: [1, 1, 1], front: [1, 1, 1] };
 
   function layout() {
@@ -90,17 +93,18 @@ export function createView(canvas) {
     // css px, y from the top: where the meadow shows
     frame.slit = phone ? [14, cssH - 184, cssW - 14, cssH - 104] : [Math.max(372, cssW * 0.262), cssH - 104, cssW - Math.max(372, cssW * 0.262), cssH - 18];
   }
-  function resize() {
+  function resize(quality) {
     layout();
     const want = Math.min(devicePixelRatio || 1, 2) * quality;
     const w = Math.max(2, Math.round(cssW * want)), h = Math.max(2, Math.round(cssH * want));
     if (T && canvas.width === w && canvas.height === h) return;
     canvas.width = w; canvas.height = h; dpr = w / cssW;
     if (T) for (const t of Object.values(T)) t.free();
+    at.z = 0;
     const half = (k) => [Math.max(1, w >> k), Math.max(1, h >> k)];
-    const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+    const R8 = { ifmt: gl.R8, fmt: gl.RED }, samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
     T = {
-      comb: G.target(w, h), scene: G.target(w, h), ms: G.msaa(w, h, samples), shadow: G.target(...half(1), { ifmt: gl.R8, fmt: gl.RED }), shadow2: G.target(...half(1), { ifmt: gl.R8, fmt: gl.RED }),
+      comb: G.twin(w, h), far: G.target(...half(2)), scene: G.target(w, h), ms: G.msaa(w, h, samples), s1: G.target(...half(1), R8), s1b: G.target(...half(1), R8), s2: G.target(...half(2), R8), s2b: G.target(...half(2), R8),
       g2: G.target(...half(2)), g3: G.target(...half(3)), g4: G.target(...half(4)), g5: G.target(...half(5)),
       b2: G.target(...half(2)), b3: G.target(...half(3)), b4: G.target(...half(4)), b5: G.target(...half(5)), dof: G.target(...half(1)),
     };
@@ -266,18 +270,18 @@ export function createView(canvas) {
     for (const [id, f] of fliers) if (f.seen !== now) fliers.delete(id);
   }
 
-  function drawBees(uniforms, shadowOnly) {
-    gl.bindBuffer(gl.ARRAY_BUFFER, instB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst.subarray(0, count * 16));
-    G.use(prog.body, uniforms); gl.bindVertexArray(bodyV); gl.drawElementsInstanced(gl.TRIANGLES, nBody, gl.UNSIGNED_SHORT, 0, count);
+  function drawBees(mesh, uniforms) {
+    G.use(prog.body, uniforms); gl.bindVertexArray(mesh.vao); gl.drawElementsInstanced(gl.TRIANGLES, mesh.n, gl.UNSIGNED_SHORT, 0, count);
   }
 
   function render(h, { dt, alpha, now }, opts = {}) {
-    resize();
+    resize(h.quality);
     const sim = h.sim, s = sim.s, p = sim.season();
     const ease = first ? 1 : 1 - Math.exp(-dt * 7); clampCam();
-    cam.x = lerp(cam.x, cam.tx, ease); cam.y = lerp(cam.y, cam.ty, ease); cam.z = lerp(cam.z, cam.tz, ease);
-    const run = h.speed > 0 ? dt : 0;
-    cellsToTexture(sim, dt, opts.lens);
+    const near = 0.01 / scale(); for (const [a, b] of [['x', 'tx'], ['y', 'ty'], ['z', 'tz']]) cam[a] = Math.abs(cam[b] - cam[a]) < near ? cam[b] : lerp(cam[a], cam[b], ease);
+    if (first || cam.x !== at.x || cam.y !== at.y || cam.z !== at.z) { turn = -1; at.x = cam.x; at.y = cam.y; at.z = cam.z; }
+    else turn = (turn + 1) % BANDS;
+    age += dt; if (turn <= 0 || opts.lens) { cellsToTexture(sim, age, opts.lens); age = 0; }
     bees(sim, dt, alpha, now);
 
     const landNo = { home: 0, cliff: 1, hollow: 2 }[sim.land], Y = yearLight(p, sim.land), dull = 1 - 0.34 * s.cloud - 0.16 * Math.min(1, s.rain), low = Math.pow(Math.abs(s.sun * 2 - 1), 3);
@@ -291,28 +295,36 @@ export function createView(canvas) {
     for (const o of s.patches) { const k = o.open * o.size; fw += k; for (let j = 0; j < 3; j++) fl[j] += k * FLORA[o.sp].petal[j]; }
     const bloom = fl.map((v) => (fw ? v / fw : 0.6)), ground = (c) => sq(mix3(c, [0.88, 0.92, 0.98], snow * 0.8));
     const eye = 1.55 * cssW / scale() * 0.62 + 10;
-    const U = { uRes: [w, hh], uCam: [cx, cy, ppc, eye], uTime: now, uNoise: noiseT, uFront: light.front, uLight: light.back, uPx: 1 / ppc, uLand: landNo };
+    const U = { uRes: [w, hh], uCam: [cx, cy, ppc, eye], uTime: now, uNoise: noiseT, uFront: light.front, uLight: light.back, uPx: 1 / ppc, uLand: landNo }, beePx = ppc * 2.3;
 
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
-    // shadow
-    gl.bindFramebuffer(gl.FRAMEBUFFER, T.shadow.fb); gl.viewport(0, 0, T.shadow.w, T.shadow.h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
-    drawBees({ ...U, uFlat: 1, uGlow: noiseT });
-    for (const q of ppc > 60 ? [0.028, 0.055, 0.10] : [0.10]) { G.full(prog.blur, { uT: T.shadow, uD: [ppc * q / w, 0] }, T.shadow2); G.full(prog.blur, { uT: T.shadow2, uD: [0, ppc * q / hh] }, T.shadow); }
-    // comb
-    G.full(landNo === 2 ? prog.hollow : prog.comb, { ...U, uD0: cellTex[0], uD1: cellTex[1], uD2: cellTex[2], uShadow: T.shadow, uGrid: [W, R], uSpan: [SPAN_X, SPAN_Y], uSun: [0.1 + 0.8 * s.sun, 0.62 - 0.42 * Math.sin(Math.PI * s.sun)], uSeasonA: ground(Y[2]), uSeasonB: ground(Y[3]), uSeasonC: ground(Y[4]), uSkyT: sq(sk.top), uSkyH: sq(sk.hzc), uSunC: [1.5 * sk.vis, (1.25 - 0.5 * sk.low) * sk.vis, (0.85 - 0.6 * sk.low) * sk.vis], uBloom: sq(bloom), uBloomN: 0.75 * Math.min(1, fw / 3) * (1 - snow), uSnow: s.air < 1.5 ? Math.min(1, s.rain * 2) : 0, uLens: opts.lensAmount ?? 0 }, T.comb);
-    chain(T.comb, ['g2', 'g3', 'g4', 'g5']);
+    // shadow, softer the closer the camera is
+    const close = ppc > 60, [shadow, spare] = close ? [T.s2, T.s2b] : [T.s1, T.s1b];
+    gl.bindBuffer(gl.ARRAY_BUFFER, instB); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst.subarray(0, count * 16));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadow.fb); gl.viewport(0, 0, shadow.w, shadow.h); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    drawBees(bodies[2], { ...U, uFlat: 1, uGlow: noiseT });
+    for (const q of close ? [0.028, 0.055, 0.10] : [0.10]) { G.full(prog.blur, { uT: shadow, uD: [ppc * q / w, 0] }, spare); G.full(prog.blur, { uT: spare, uD: [0, ppc * q / hh] }, shadow); }
+    // comb: whole when the camera moves, else a band at a time, each round of them in the light of its first
+    if (turn <= 0) {
+      ground_ = { ...U, uD0: cellTex[0], uD1: cellTex[1], uD2: cellTex[2], uGrid: [W, R], uSpan: [SPAN_X, SPAN_Y], uSun: [0.1 + 0.8 * s.sun, 0.62 - 0.42 * Math.sin(Math.PI * s.sun)], uSeasonA: ground(Y[2]), uSeasonB: ground(Y[3]), uSeasonC: ground(Y[4]), uSkyT: sq(sk.top), uSkyH: sq(sk.hzc), uSunC: [1.5 * sk.vis, (1.25 - 0.5 * sk.low) * sk.vis, (0.85 - 0.6 * sk.low) * sk.vis], uBloom: sq(bloom), uBloomN: 0.75 * Math.min(1, fw / 3) * (1 - snow), uSnow: s.air < 1.5 ? Math.min(1, s.rain * 2) : 0, uFar: T.far };
+      if (landNo < 2) G.full(prog.far, { ...ground_, uFar: noiseT }, T.far);
+    }
+    if (turn >= 0) { gl.enable(gl.SCISSOR_TEST); gl.scissor(0, Math.floor(hh * turn / BANDS), w, Math.ceil(hh / BANDS) + 1); }
+    G.full(landNo === 2 ? prog.hollow : prog.comb, ground_, T.comb); gl.disable(gl.SCISSOR_TEST);
+    const L = { ...U, uComb: T.comb, uRobs: T.comb.beside, uShadow: shadow, uD2: cellTex[2], uGrid: [W, R], uLens: opts.lensAmount ?? 0 };
+    G.full(prog.lay, { ...L, uWide: [1 / w, 1 / hh] }, T.g2); chain(T.g2, ['g3', 'g4', 'g5']);
     // bees over it, multisampled
     gl.bindFramebuffer(gl.FRAMEBUFFER, T.ms.fb); gl.viewport(0, 0, w, hh); gl.clear(gl.DEPTH_BUFFER_BIT);
-    G.use(prog.copy, { uT: T.comb }); gl.bindVertexArray(G.empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    G.use(prog.lay, { ...L, uWide: [0, 0] }); gl.bindVertexArray(G.empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     const V = { ...U, uGlow: T.g4, uFlat: 0 };
-    drawBees(V);
-    const beePx = ppc * 2.3;
-    G.use(prog.hair, V); gl.bindVertexArray(hairV); gl.drawArraysInstanced(gl.TRIANGLES, 0, 3 * Math.floor(nHair / 3 * clamp(beePx / 190, 0.3, 1)), count);
+    drawBees(bodies[beePx > 300 ? 0 : 1], V);
+    const furry = clamp(beePx / 190, 0.3, 1), hairs = furry * clamp(beePx / 320, 0.5, 1); // small bees have fewer hairs, and thicker
+    G.use(prog.hair, { ...V, uThick: Math.sqrt(furry / hairs) }); gl.bindVertexArray(hairV); gl.drawArraysInstanced(gl.TRIANGLES, 0, 3 * Math.floor(nHair / 3 * hairs), count);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
     G.use(prog.wing, { ...V, uWing: wingT, uPass: 0 }); gl.bindVertexArray(wingV); gl.drawElementsInstanced(gl.TRIANGLES, nWing, gl.UNSIGNED_SHORT, 0, count);
-    gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.ms.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.scene.fb); gl.blitFramebuffer(0, 0, w, hh, 0, 0, w, hh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.DEPTH_ATTACHMENT]);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.ms.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.scene.fb); gl.blitFramebuffer(0, 0, w, hh, 0, 0, w, hh, gl.COLOR_BUFFER_BIT, gl.NEAREST); gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
     chain(T.scene, ['b2', 'b3', 'b4', 'b5']);
     const focus = [mx / cssW, 1 - my / cssH];
     G.full(prog.dof, { uT: T.scene, uRes: [w, hh], uFocus: focus, uDof: 0.8 + 0.5 * clamp(cam.z - 1, 0, 1.5), uDpr: dpr }, T.dof);
@@ -320,8 +332,6 @@ export function createView(canvas) {
     const px = (r) => [r[0] * dpr, r[1] * dpr, r[2] * dpr, r[3] * dpr];
     G.full(prog.final, { uT: T.scene, uDofT: T.dof, uB2: T.b2, uB3: T.b3, uB4: T.b4, uB5: T.b5, uNoise: noiseT, uSlitT: slit, uRes: [w, hh], uFocus: focus, uDof: 0.8 + 0.5 * clamp(cam.z - 1, 0, 1.5), uDpr: dpr, uTime: now, uFrame: px([frame.l, frame.t, frame.r, frame.b]), uSlit: px(frame.slit), uFront: light.front, uLand: landNo, uChrome: opts.hidden ? 0 : 1 }, null);
     first = false;
-    // drop resolution only if the machine cannot keep up
-    if (h.stats.fps < 46 && !document.hidden) { if (++slow > 150 && quality > 0.55) { quality *= 0.85; slow = 0; } } else slow = 0;
   }
   function chain(src, names) { let s = src; for (const n of names) { G.full(prog.down, { uT: s, uPx: [1 / s.w, 1 / s.h] }, T[n]); s = T[n]; } }
 

@@ -14,8 +14,12 @@ export function createBook(h, view, sound) {
   let only = null, shown = null, rare = false;
 
   // Title slip, name slip, number and seal, drawn onto the sheet itself.
-  function mount(rec, W) {
-    const H = Math.round(W * RATIO), c = view.print(rec, W, H), g = c.getContext('2d'), u = W / 420;
+  function mount(rec, W, soon) {
+    const H = Math.round(W * RATIO), c = view.print(rec, W, H, soon && ((c) => letter(c, rec, W, H))); if (!soon) letter(c, rec, W, H);
+    return c;
+  }
+  function letter(c, rec, W, H) {
+    const g = c.getContext('2d'), u = W / 420;
     const m = W * 0.045 + 9 * u, cap = titled(rec), name = nameOf(rec.form, rec.mod);
     const column = (text, x, y, size, col) => { g.font = `${size}px Yuji, serif`; g.fillStyle = col; g.textAlign = 'center'; g.textBaseline = 'middle'; [...text].forEach((ch, i) => g.fillText(ch, x, y + size * (0.55 + i * 1.06))); return size * 1.06 * text.length; };
     const left = c.side > 0, a = 21 * u, b = 15 * u, wa = a * 1.42, wb = b * 1.5, ha = a * 1.06 * cap.ji.length + a * 0.55, hb = b * 1.06 * name.kanji.length + b * 0.6;
@@ -28,7 +32,6 @@ export function createBook(h, view, sound) {
     g.fillStyle = '#b0382a'; g.fillRect(sx, sy, s, s); g.strokeStyle = '#f4ecd8'; g.lineWidth = 0.7 * u; g.strokeRect(sx + 1.6 * u, sy + 1.6 * u, s - 3.2 * u, s - 3.2 * u); column('森', sx + s / 2, sy + 1.2 * u, s * 0.74, '#f8efdc');
     g.fillStyle = '#4a4540'; g.font = `italic ${11.5 * u}px Grenze, serif`; g.textBaseline = 'alphabetic'; g.textAlign = 'left'; g.fillText(`${cap.en}. ${name.en[0].toUpperCase() + name.en.slice(1)}`, W * 0.05, H - W * 0.034);
     g.textAlign = 'right'; g.font = `${11.5 * u}px Yuji, serif`; g.fillText(SERIES[rec.k] ? `揃物 ${kanjiNumber(ORDER.indexOf(rec.k) + 1)}` : `第${kanjiNumber(rec.n)}`, W * 0.95, H - W * 0.034);
-    return c;
   }
 
   const eye = new IntersectionObserver((es) => { for (const e of es) e.target.want = e.isIntersecting; }, { root: null, rootMargin: '0px 300px' });
@@ -36,7 +39,7 @@ export function createBook(h, view, sound) {
   function work() {
     queue = 0; if (!book.classList.contains('open')) return;
     const p = [...pages.children].find((q) => q.rec && q.want && !q.done);
-    if (p) { p.done = true; const key = p.rec; let c = thumbs.get(key); if (!c) { c = mount(p.rec, Math.min(720, Math.round(p.firstChild.clientWidth * Math.min(2, devicePixelRatio)))); thumbs.set(key, c); if (thumbs.size > 40) thumbs.delete(thumbs.keys().next().value); } p.firstChild.replaceWith(c); }
+    if (p) { p.done = true; const key = p.rec; let c = thumbs.get(key); if (!c) { c = mount(p.rec, Math.min(720, Math.round(p.firstChild.clientWidth * Math.min(2, devicePixelRatio))), true); thumbs.set(key, c); if (thumbs.size > 40) thumbs.delete(thumbs.keys().next().value); } p.firstChild.replaceWith(c); }
     queue = requestAnimationFrame(work);
   }
 
@@ -68,6 +71,6 @@ export function createBook(h, view, sound) {
   }
   frame.addEventListener('click', (e) => { if (e.target === frame || e.target.tagName === 'CANVAS') frame.classList.remove('open'); });
   function step(d) { if (!shown || !frame.classList.contains('open')) { pages.scrollBy({ left: d * 500, behavior: 'smooth' }); return; } const a = SERIES[shown.k] ? ORDER.map((k) => h.sim.state.series[k]).filter(Boolean).reverse() : h.sim.state.album.filter((r) => !only || r.k === only), i = a.indexOf(shown) - d; if (a[i]) enlarge(a[i]); }
-  function shut() { if (frame.classList.contains('open')) { frame.classList.remove('open'); return true; } const was = book.classList.contains('open'); book.classList.remove('open'); return was; }
+  function shut() { if (frame.classList.contains('open')) { frame.classList.remove('open'); return true; } const was = book.classList.contains('open'); book.classList.remove('open'); thumbs.clear(); setTimeout(() => { if (!book.classList.contains('open')) pages.replaceChildren(); }, 400); return was; }
   return { open(series = false) { only = null; rare = series; book.classList.add('open'); fill(); }, close: shut, isOpen: () => book.classList.contains('open') || frame.classList.contains('open'), mount, enlarge, step, titled };
 }

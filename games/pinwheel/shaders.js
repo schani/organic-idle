@@ -92,9 +92,9 @@ void main() {
   vec4 n4 = uTexel < 9e-4 ? carried(p + w1 * .055 + w2 * .022 + w3 * .006, 71., 14., 8.3) : vec4(.5, .30, .5, .5);
   vec4 n5 = uTexel < 2.4e-4 ? carried(p + w1 * .055 + w2 * .022 + w3 * .006 + (vec2(n4.x, n4.w) - .5) * .0016, 290., 11., 2.7) : vec4(.5, .30, .5, .5);
   vec2 wob = w1 * .05 + w2 * .028 + w3 * .010;
-  vec4 s = polar(p + wob, 0.), wide = polar(p + wob * .6, 3.);
+  vec4 s = polar(p + wob, 0.), wide = polar(p + wob * .6, 2.);
   vec2 dir = p / max(r, 1e-3);
-  float lane = polar(p + wob * 1.3 + dir * .028, 1.).g + .6 * polar(p + wob + dir * .055, 1.).b;
+  float lane = polar(p + wob * 1.3 + dir * .028, 0.).g + .6 * polar(p + wob + dir * .055, 0.).b;
   float edge = smoothstep(1.06, .72, r), hole = smoothstep(.035, .14, r);
 
   float ridge = clamp(n2.y * 1.25 - .12, 0., 1.4), fine = clamp(n3.y * 1.25 - .1, 0., 1.4), big = clamp(n1.y * 1.3 - .1, 0., 1.4);
@@ -178,16 +178,18 @@ vec4 toClip(vec3 p) { vec3 d = p - uEye; float z = dot(d, uFwd); return vec4(dot
 const PLATE = `
 uniform sampler2D uMap; uniform vec4 uWin; uniform float uMapPx;
 uniform float uThin; // layers flatten when seen from above, so their detail is not smeared along the line of sight
+uniform float uLag; // seconds since the plate was drawn
 #define HD (.010 * uThin)
 #define HY (.0085 * uThin)
 const vec3 RED = vec3(.55, .95, 1.5);
 vec4 plate(vec2 p, float lod) { vec2 u = (p - uWin.xy) / (uWin.zw - uWin.xy); vec2 i = step(vec2(0.), u) * step(u, vec2(1.)); return textureLod(uMap, u, lod) * i.x * i.y; }
+vec2 drift(vec2 p) { float a = om(length(p) * ROUT) * uLag; return a * vec2(p.y, -p.x) - .5 * a * a * p; } // from a place to where it was then
 `;
 
 // March through old stars, bulge, thin disc and dust, front to back.
 const VOLUME = `${HEAD}${CAM}${PLATE}
 in vec2 vUv; out vec4 o;
-uniform sampler2D uNoise, uRing; uniform vec4 uBar, uBand, uCore, uLook; uniform float uFrame, uSteps, uFine; uniform vec3 uHalo;
+uniform sampler2D uNoise, uRing; uniform vec4 uBar, uBand, uLook; uniform float uFrame, uSteps, uFine;
 vec2 box(float o_, float d, float h) { float a = (-h - o_) / d, b = (h - o_) / d; return vec2(min(a, b), max(a, b)); }
 void main() {
   vec3 d = rayDir(vUv * 2. - 1.), e = uEye;
@@ -205,20 +207,23 @@ void main() {
     s = min(s, 40.);
     float va = asinh((ta - t0) / s), vb = asinh((tb - t0) / s);
     float cz = abs(d.z), N = mix(uSteps * 2.6, uSteps, smoothstep(.03, .35, cz)), dv = (vb - va) / N;
+    float k2 = smoothstep(.3, .05, cz), deep = 8. * HD * (1. + 1.2 * k2); // no dust or young stars above this
     vec3 barX = vec3(cos(uBar.y), sin(uBar.y), 0.);
     for (float k = 0.; k < N; k++) {
       float v = va + dv * (k + dither), t = t0 + s * sinh(v), dt = s * cosh(v) * dv;
       vec3 p = e + d * t; float R = length(p.xy), az = abs(p.z);
       float span = dt * sqrt(A);
-      vec4 m = plate(p.xy, clamp(log2(span * .5 * uMapPx), 0., 5.));
-      float jy = exp(-az / HY) / (2. * HY), jd, dust = m.a;
-      if (cz < .3) { // seen from the side the dust layer is ragged, and reaches past the last stars
-        float k2 = smoothstep(.3, .05, cz), side = dot(p.xy, uRight.xy);
-        vec4 n = textureLod(uNoise, p.xy * .9 + .3, 2.), n2 = textureLod(uNoise, vec2(side * 1.7 + R * .15, p.z * 3.2 + R * .4), 0.), n3 = textureLod(uNoise, vec2(side * 6. + R * .5, p.z * 5.), 0.);
-        float zd = abs(p.z + (n.x - .5) * .012 * k2), h = HD * mix(1., .35 + 1.7 * n2.y + 1.5 * n3.y * n3.y, k2);
-        dust = mix(dust, dust * 2.2 + .22 * smoothstep(1.13, .98, R), k2) * mix(1., .25 + 1.5 * n3.x, k2);
-        jd = exp(-zd / h) / (2. * HD); jy *= mix(1., .45, k2);
-      } else jd = exp(-az / HD) / (2. * HD);
+      vec4 m = vec4(0.); float jy = 0., jd = 0., dust = 0.;
+      if (az < deep) {
+        m = plate(p.xy, clamp(log2(span * .5 * uMapPx), 0., 5.)); jy = exp(-az / HY) / (2. * HY); dust = m.a;
+        if (cz < .3) { // seen from the side the dust layer is ragged, and reaches past the last stars
+          float side = dot(p.xy, uRight.xy);
+          vec4 n = textureLod(uNoise, p.xy * .9 + .3, 2.), n2 = textureLod(uNoise, vec2(side * 1.7 + R * .15, p.z * 3.2 + R * .4), 0.), n3 = textureLod(uNoise, vec2(side * 6. + R * .5, p.z * 5.), 0.);
+          float zd = abs(p.z + (n.x - .5) * .012 * k2), h = HD * mix(1., .35 + 1.7 * n2.y + 1.5 * n3.y * n3.y, k2);
+          dust = mix(dust, dust * 2.2 + .22 * smoothstep(1.13, .98, R), k2) * mix(1., .25 + 1.5 * n3.x, k2);
+          jd = exp(-zd / h) / (2. * HD); jy *= mix(1., .45, k2);
+        } else jd = exp(-az / HD) / (2. * HD);
+      }
       float oldR = texelFetch(uRing, ivec2(int(clamp(R * ROUT - R0, 0., float(NR - 1))), 0), 0).z;
       float fade = smoothstep(1.12, .8, R) * smoothstep(ZM, ZM * .5, az);
       float hz = .034 + .02 * R;
@@ -243,32 +248,56 @@ void main() {
   }
 
   col *= 1. + .9 * smoothstep(.3, .05, abs(d.z)); // edge-on plates are exposed for longer
-
-  // Quasar wind: a hot bicone lined with torn filaments. X-ray band also sees the halo itself.
-  if (uCore.x > .003 || uBand.w > .01) {
-    vec3 oc = e; float b = dot(oc, d), c = dot(oc, oc) - 1.2, q = b * b - c;
-    if (q > 0.) {
-      float t0 = -b - sqrt(q), t1 = -b + sqrt(q), n = 44., dt = (t1 - t0) / n; vec3 acc = vec3(0.);
-      for (float k = 0.; k < n; k++) {
-        vec3 p = e + d * (t0 + dt * (k + dither)); float az = abs(p.z), R = length(p.xy), len = length(p);
-        float half_ = .05 + az * .55, wall = exp(-pow((R - half_) / (.045 + az * .17), 2.)), fill = exp(-pow(R / half_, 2.) * 1.5);
-        float a = atan(p.y, p.x), reach = smoothstep(uCore.y, uCore.y * .55, len) * smoothstep(.0, .05, az);
-        vec4 nz = textureLod(uNoise, vec2(a * .47746 + sign(p.z) * .3, len * 1.1 - uCore.z * .02), 1.5);
-        float f = pow(nz.y, 3.2) * 5. * (.4 + textureLod(uNoise, vec2(a * 1.43239, len * 3.1 - uCore.z * .03), 1.).y);
-        acc += uCore.x * reach * (vec3(1., .30, .30) * wall * f * .42 + vec3(.30, .55, 1.) * fill * .45 * (.25 + .5 * mix(.6, f, smoothstep(.1, .7, R / half_)))) * exp(-len * 3.4) * dt * 9.;
-        float edge_ = max(0., 1. - len * len / 1.2);
-        acc += uBand.w * mix(uHalo, vec3(1., .82, .95), exp(-len * 9.) * .7) * (.35 + 2.2 * nz.y * nz.y + .5 * f) * edge_ * edge_ / pow(1. + 60. * len * len, 1.25) * dt * 2.4;
-      }
-      col += acc * mix(T, vec3(1.), .5);
-    }
-  }
   o = vec4(min(col, vec3(400.)), dot(T, vec3(.333)));
+}`;
+
+// Quasar wind: a hot bicone lined with torn filaments. X-ray band also sees the halo itself.
+const WIND = `${HEAD}${CAM}
+in vec2 vUv; out vec4 o; uniform sampler2D uNoise; uniform vec4 uBand, uCore; uniform float uFrame; uniform vec3 uHalo;
+void main() {
+  vec3 d = rayDir(vUv * 2. - 1.), e = uEye; o = vec4(0.);
+  float dither = fract(52.9829 * fract(dot(gl_FragCoord.xy + 5.588 * mod(uFrame, 64.), vec2(.0671106, .0058372)))); // evens out over 3 x 3 pixels
+  vec3 oc = e; float b = dot(oc, d), c = dot(oc, oc) - 1.2, q = b * b - c;
+  if (q > 0.) {
+    float t0 = -b - sqrt(q), t1 = -b + sqrt(q), n = 44., dt = (t1 - t0) / n; vec3 acc = vec3(0.);
+    for (float k = 0.; k < n; k++) {
+      vec3 p = e + d * (t0 + dt * (k + dither)); float az = abs(p.z), R = length(p.xy), len = length(p);
+      float half_ = .05 + az * .55, wall = exp(-pow((R - half_) / (.045 + az * .17), 2.)), fill = exp(-pow(R / half_, 2.) * 1.5);
+      float a = atan(p.y, p.x), reach = smoothstep(uCore.y, uCore.y * .55, len) * smoothstep(.0, .05, az);
+      vec4 nz = textureLod(uNoise, vec2(a * .47746 + sign(p.z) * .3, len * 1.1 - uCore.z * .02), 1.5);
+      float f = pow(nz.y, 3.2) * 5. * (.4 + textureLod(uNoise, vec2(a * 1.43239, len * 3.1 - uCore.z * .03), 1.).y);
+      acc += uCore.x * reach * (vec3(1., .30, .30) * wall * f * .42 + vec3(.30, .55, 1.) * fill * .45 * (.25 + .5 * mix(.6, f, smoothstep(.1, .7, R / half_)))) * exp(-len * 3.4) * dt * 9.;
+      float edge_ = max(0., 1. - len * len / 1.2);
+      acc += uBand.w * mix(uHalo, vec3(1., .82, .95), exp(-len * 9.) * .7) * (.35 + 2.2 * nz.y * nz.y + .5 * f) * edge_ * edge_ / pow(1. + 60. * len * len, 1.25) * dt * 2.4;
+    }
+    o = vec4(acc, 0.);
+  }
+}`;
+
+// Sky, disc and wind together. The disc was drawn a moment ago (uLag) by a camera that may have moved since (those with a 0):
+// each point of its plane is looked up where it was then. o.a is what the dust lets through.
+const DISC = `${HEAD}${CAM}
+in vec2 vUv; out vec4 o; uniform sampler2D uTex, uWind, uGlow, uSky; uniform vec3 uEye0, uRight0, uUp0, uFwd0; uniform vec2 uTan0; uniform float uLag, uBlow;
+vec2 seen(vec3 p) { vec3 d = p - uEye0; return vec2(dot(d, uRight0) / uTan0.x, dot(d, uUp0) / uTan0.y) / dot(d, uFwd0) * .5 + .5; }
+void main() {
+  vec3 d = rayDir(vUv * 2. - 1.); if (abs(d.z) < 1e-4) d.z = 1e-4;
+  float mid = -dot(uEye, d), face = smoothstep(.05, .3, abs(d.z)), t = mix(mid, clamp(-uEye.z / d.z, mid - 1.3, mid + 1.3), face);
+  vec3 p = uEye + d * max(t, .02); float R = length(p.xy);
+  float a = om(R * ROUT) * uLag * face * smoothstep(1.3, 1.1, R);
+  vec4 m = texture(uTex, seen(vec3(p.xy + a * vec2(p.y, -p.x) - .5 * a * a * p.xy, p.z)));
+  vec3 col = m.rgb + texture(uGlow, vUv).rgb + texture(uSky, vUv).rgb * m.a;
+  if (uBlow > 0.) {
+    vec2 w = seen(p), s = .6 / vec2(textureSize(uWind, 0)); vec3 blow = vec3(0.);
+    for (int k = 0; k < 4; k++) blow += texture(uWind, w + s * vec2((k & 1) * 2 - 1, (k & 2) - 1)).rgb * .25;
+    col += blow * mix(pow(vec3(m.a), vec3(.55, .95, 1.5)), vec3(1.), .5);
+  }
+  o = vec4(col, m.a);
 }`;
 
 const EXTINCT = `
 vec3 seenThrough(vec3 p) {
-  vec3 d = normalize(uEye - p); float cz = max(abs(d.z), .02), side = smoothstep(.3, .05, cz), L = min(.55, 5. * HD / cz + abs(p.z) / cz), tau = 0.;
-  for (int k = 0; k < 6; k++) { float u = (float(k) + .5) / 6., t = L * u * u, dt = L * 2. * u / 6.; vec3 q = p + d * t; tau += (plate(q.xy, 1.).a * (1. + 1.6 * side) + .2 * side) * exp(-abs(q.z) / HD) / (2. * HD) * dt; }
+  vec3 d = normalize(uEye - p); float cz = max(abs(d.z), .02), side = smoothstep(.3, .05, cz), L = min(.55, 5. * HD / cz + abs(p.z) / cz), tau = 0.; vec2 was = p.xy + drift(p.xy);
+  for (int k = 0; k < 6; k++) { float u = (float(k) + .5) / 6., t = L * u * u, dt = L * 2. * u / 6.; vec3 q = p + d * t; tau += (plate(was + d.xy * t, 1.).a * (1. + 1.6 * side) + .2 * side) * exp(-abs(q.z) / HD) / (2. * HD) * dt; }
   return exp(-RED * tau * 1.45);
 }
 vec3 blackbody(float T) {
@@ -408,7 +437,7 @@ void main() {
   }
   vec3 col = arm * tone * (uSoft > .01 ? .05 : aB.y * .5) * lit(j) * uSheet.y * exp(-uFall * aA.x * max(0., 1. - pull * .7)) * (1. + pull * .9) * smoothstep(.75, .3, seg) * (uBand.x + .4 * uBand.y);
   if (uBand.z > .01) col += vec3(.25, .7, .9) * .04 * uSheet.y * uBand.z * .9;
-  if (uSoft > .01) { float wide = 1.4 + 1.3 * pull; col /= wide * wide; float s = min(190., uPx * 36. * uSoft * wide); vP = vec2(s, s * .21); vC = col * .060 * uGain * seenThrough(w); gl_PointSize = s; gl_Position = q; return; }
+  if (uSoft > .01) { float wide = 1.4 + 1.3 * pull; col /= wide * wide; float s = min(190., uPx * 36. * uSoft * wide); vP = vec2(s, s * .21); vC = col * .060 * uGain * seenThrough(w); gl_PointSize = s * .25; gl_Position = q; return; }
   col *= uGain * seenThrough(w); float f = max(col.r, max(col.g, col.b)); if (f < .002) return;
   float sig = .6 * uPx, size = clamp(sig * (4.5 + 2. * log2(1. + f)), 3., 24.);
   vP = vec2(size, sig); vC = col; gl_PointSize = size; gl_Position = q;
@@ -429,7 +458,7 @@ void main() {
   float r = r0 + (a1 - .5) * h * 1.3, a = TAU * (ia + a2) / n + om(r) * age;
   vec2 xy = vec2(cos(a), sin(a)) * r / ROUT; vec3 w = vec3(xy, (a4 - .5) * .010);
   vec4 c = toClip(w); if (c.w < .02 || abs(c.x) > c.w * 1.03 || abs(c.y) > c.w * 1.03) return;
-  vec4 m = textureLod(uPolar, vec2(a / TAU, r / ROUT * ROUT / PR), 1.);
+  vec4 m = textureLod(uPolar, vec2(a / TAU, r / ROUT * ROUT / PR), 0.);
   float old = texelFetch(uRing, ivec2(int(clamp(r - R0, 0., float(NR - 1))), 0), 0).z, young = m.g * 1.4 + m.b * .9;
   float dens = .16 + .5 * old + young, blue = step(a3, .8 * young / dens);
   if (hash(s + 77.7) > dens * 1.5) return;
@@ -545,8 +574,6 @@ void main() {
   vec3 c = vec3(0.); for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) c += texture(uTex, vUv + vec2(x, y) * uPix).rgb * float((2 - abs(x)) * (2 - abs(y)));
   o = vec4(c / 16. * uGain, 1.);
 }`;
-const COPY = `${HEAD}
-in vec2 vUv; out vec4 o; uniform sampler2D uTex; void main() { o = texture(uTex, vUv); }`;
 
 // Develop: asinh stretch as used for survey images, gentle shoulder, grain.
 const DEVELOP = `${HEAD}
@@ -573,9 +600,9 @@ void main() {
 }`;
 
 export const PROGRAMS = {
-  noise: [QUAD, NOISE], unwrap: [QUAD, UNWRAP], map: [QUAD, MAP], hii: [HII_V, HII_F], volume: [QUAD, VOLUME],
+  noise: [QUAD, NOISE], unwrap: [QUAD, UNWRAP], map: [QUAD, MAP], hii: [HII_V, HII_F], volume: [QUAD, VOLUME], wind: [QUAD, WIND], disc: [QUAD, DISC],
   cluster: [CLUSTER_V, STAR_F], field: [FIELD_V, STAR_F], dwarf: [DWARF_V, STAR_F], sprite: [SPRITE_V, SPRITE_F],
   sky: [QUAD, SKY], far: [FAR_V, FAR_F], near: [NEAR_V, NEAR_F],
   sheet: [SHEET_V, STAR_F], micro: [MICRO_V, STAR_F], beam: [BEAM_V, BEAM_F], smudge: [SMUDGE_V, SMUDGE_F],
-  down: [QUAD, DOWN], up: [QUAD, UP], copy: [QUAD, COPY], develop: [QUAD, DEVELOP],
+  down: [QUAD, DOWN], up: [QUAD, UP], develop: [QUAD, DEVELOP],
 };

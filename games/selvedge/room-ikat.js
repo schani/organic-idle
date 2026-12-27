@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { limewash, wood, glaze, timber, vineGeometry, metal, merge } from './room.js';
 import { patch } from './light.js';
 import { warpMesh } from './wool.js';
-import { mesh, vats, CORNERS } from './room-home.js';
+import { mesh, vats, empty, CORNERS } from './room-home.js';
 
 const BLUE = [0.10, 0.36, 0.40], WALNUT = [0.20, 0.12, 0.075], BOX = [0.52, 0.38, 0.22];
 
@@ -35,7 +35,7 @@ export function ikatRoom(kit) {
   group.add(wall, floor, loom, bench, dye.group, basket, ...vines);
 
   return {
-    group, dyes: dye.dyes, stir: dye.stir, stores: dye.stores, hankAt: dye.hankAt,
+    group, get alive() { return [...dye.alive, parts.batten, parts.shuttle, parts.line, parts.slate, warp.mesh, ...vines]; }, dyes: dye.dyes, stir: dye.stir, stores: dye.stores, hankAt: dye.hankAt,
     layout(a) {
       const t = L.tall, h = t ? Math.max(2.74 / a, 2.4) : Math.max(2.40, 4.05 / a);
       Object.assign(L, { h, beamR: t ? 0.105 : 0.060, tan: 0, floor: t ? -h * 0.30 - 0.3 : -0.40, bottom: t ? -h * 0.30 : -0.25, reach: HALF * 0.95 });
@@ -44,7 +44,7 @@ export function ikatRoom(kit) {
       floor.position.set(0, L.floor, 2);
     },
     build() {
-      loom.clear(); bench.clear();
+      empty(loom); empty(bench);
       const R = L.beamR, top = L.bottom + L.h + 0.3, blue = wood('y', WALNUT, 1, { coat: BLUE }), dark = wood('x', WALNUT, 2), pale = wood('x', BOX, 3), brass = metal(0xc79a4e), px = HALF + 0.095;
       const turn = (r, l, m, x, y, z, n = 28) => { const o = mesh(new THREE.CylinderGeometry(r, r, l, n).rotateZ(Math.PI / 2), m, x, y, z); loom.add(o); return o; };
       // slim turned posts
@@ -52,7 +52,7 @@ export function ikatRoom(kit) {
       for (let i = 0; i <= 420; i++) { const y = (i / 420) * H, u = ((y - L.tan + L.floor + 40 * every) % every) / every; prof.push(new THREE.Vector2(0.036 + 0.012 * Math.sin(Math.PI * Math.min(1, u / 0.78)) + bump(u, 0.89, 0.055, 0.030) + bump(u, 0.80, 0.014, 0.018) + bump(u, 0.98, 0.014, 0.018), y)); }
       for (const s of [-1, 1]) loom.add(mesh(new THREE.LatheGeometry(prof, 28), blue, s * px, L.floor, -0.08));
       turn(R, 2 * px + 0.10, dark, 0, L.beam, -R + 0.016, 36);
-      const slate = mesh(new THREE.PlaneGeometry(2 * HALF, 1.9 * R, 1, 16), chalk.mat, 0, L.beam, -R + 0.016);
+      const slate = parts.slate = mesh(new THREE.PlaneGeometry(2 * HALF, 1.9 * R, 1, 16), chalk.mat, 0, L.beam, -R + 0.016);
       { const a = slate.geometry.attributes.position; for (let i = 0; i < a.count; i++) a.setZ(i, Math.sqrt(R * R - a.getY(i) ** 2) + 0.0012); slate.geometry.computeVertexNormals(); }
       slate.castShadow = false; loom.add(slate);
       for (const s of [-1, 1]) turn(R + 0.008, 0.016, brass, s * (HALF + 0.012), L.beam, -R + 0.016);
@@ -99,7 +99,7 @@ export function ikatRoom(kit) {
       parts.batten.position.set(0, edge + 0.006 + lift * 0.14, 0.012 + lift * 0.03); parts.batten.rotation.x = -0.12 * lift;
       const f = ease(sat((phase - 0.10) / 0.56)); // thrown across once a row
       parts.shuttle.position.set(dir * (-1 + 2 * f) * (HALF + 0.045), edge + 0.035, 0.055); parts.shuttle.visible = phase < 0.72 || !L.tall;
-      cocoons.count = Math.max(3, Math.round(46 * Math.min(1, s.moths)));
+      const n = Math.max(3, Math.round(46 * Math.min(1, s.moths))); if (n !== cocoons.count) { cocoons.count = n; kit.touch(cocoons); }
       dye.draw(now, dt, L.tall);
     },
   };

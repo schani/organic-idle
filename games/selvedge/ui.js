@@ -361,7 +361,7 @@ export function createUI(view) {
     hint.style.transform = `translate(${say[2]}px,${say[3]}px) translate(-50%,-50%)`; hint.classList.add('on');
   }
 
-  let beatDue = false, purseText = '', wallText = '', lastRow = -1, before = null, tickAt = 0, place = '';
+  let covered = 0, beatDue = false, purseText = '', wallText = '', lastRow = -1, before = null, tickAt = 0, place = '';
   return {
     before(host) { h = host; sim = host.sim; },
     after(host, { now, dt }) {
@@ -388,6 +388,7 @@ export function createUI(view) {
       const wt = `${s.wall.length}/${sim.hooks}/${view.layout.tall}/${owns('shears')}`;
       if (wt !== wallText) { wallText = wt; wallTag.replaceChildren(woven(['THE WALL', `${s.wall.length} OF ${sim.hooks}`], { ...label, ground: 2 })); wallTag.classList.toggle('empty', !owns('shears')); }
       if (now - tickAt > 0.25) { drawNext(); drawPiece(); drawTools(); guide(now - tickAt); tied?.refresh?.(); tickAt = now; }
+      covered = wall.busy ? covered + dt : 0; view.covered = covered > 0.6;
       crossing(dt); drawString(dt); drawCaptions(dt); mine -= dt;
       root.classList.toggle('close', view.want.zoom > 1.35);
     },

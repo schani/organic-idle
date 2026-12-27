@@ -60,7 +60,8 @@ export function createUI(h, view, canvas) {
   const zoomAt = (x, y, k) => { const [a, b] = toWorld(x, y); cam.s = clamp(cam.s * k, fit, fit * 15); const [c, d] = toWorld(x, y); cam.x += a - c; cam.y += b - d; hold(); };
   function drift(dt) { // left alone, the eye wanders
     if (aim) {
-      const k = 1 - Math.exp(-dt * .55); cam.x += (aim.x - cam.x) * k; cam.y += (aim.y - cam.y) * k; cam.s *= (aim.s / cam.s) ** k; hold();
+      const k = 1 - Math.exp(-dt * .55), { x, y, s } = cam; cam.x += (aim.x - x) * k; cam.y += (aim.y - y) * k; cam.s *= (aim.s / s) ** k; hold();
+      if (Math.hypot(cam.x - x, cam.y - y) * s + Math.abs(cam.s / s - 1) * vw / 2 < .36 * dt) Object.assign(cam, { x, y, s }); // as good as there: rest, and spare the brush
     } else if (vx || vy) { cam.x -= vx * dt; cam.y -= vy * dt; const f = Math.exp(-dt * 4.5); vx *= f; vy *= f; if (Math.hypot(vx, vy) < .05) vx = vy = 0; hold(); }
     if (now - lastTouch > 75 && !open && !tool && !picked && (!aim || now > aim.until)) {
       document.body.classList.add('rest');
@@ -170,7 +171,7 @@ export function createUI(h, view, canvas) {
       for (const o of notes) if (o !== n && o.x !== undefined && Math.abs(o.x - n.x) < 220 && Math.abs(o.y - n.y) < 60) n.y = clamp(o.y + (n.y >= o.y ? 66 : -66), 90, vh - 200);
       for (const o of notes) if (o !== n && o.anchor && o.tx > n.x - 40 && o.tx < n.x + n.w + 40 && o.ty > n.y - 40 && o.ty < n.y + n.h + 40) n.y = clamp(y > o.ty ? o.ty + 48 : o.ty - 48 - n.h, 90, vh - 200);
     }
-    n.d.style.transform = `translate(${n.x}px,${n.y}px)`;
+    const at = `translate(${n.x}px,${n.y}px)`; if (n.at !== at) n.d.style.transform = n.at = at;
   }
 
   // ---- asking ----
@@ -248,7 +249,10 @@ export function createUI(h, view, canvas) {
   function drawInk() {
     const busy = blots.length || notes.length || picked || (tool && hover);
     if (!busy && !inked) return;
-    const c = sheetOf(ink, vw, vh, dpr); c.clearRect(0, 0, vw, vh); inked = !!busy; if (!busy) return;
+    if (picked) { const p = picked.id && !picked.gone ? view.pos(picked.id) : null; if (p) { picked.x = p[0]; picked.y = p[1]; } }
+    const moving = blots.length || (tool && hover), key = moving ? '' : [cam.x, cam.y, cam.s, ...notes.flatMap((n) => [n.x, n.y, clamp((n.until - now) * 2, 0, 1)]), ...(picked ? [picked.x, picked.y, picked.cx, picked.cy, picked.seed, card.offsetWidth, card.offsetHeight, Math.min(1.08, (now - picked.at) * 4)] : [])].join();
+    if (busy && !moving && key === inked) return;
+    const c = sheetOf(ink, vw, vh, dpr); c.clearRect(0, 0, vw, vh); inked = busy && (key || true); ink.style.visibility = busy ? '' : 'hidden'; if (!busy) return;
     c.lineCap = c.lineJoin = 'round';
     const ring = (x, y, r, seed, a = 1, turns = 1.08) => { for (const [w, col] of [[4.2, 'rgba(241,231,211,.75)'], [1.7, INK]]) { c.strokeStyle = col; c.lineWidth = w; c.globalAlpha = a; c.beginPath(); for (let t = 0; t <= turns; t += .02) { const q = t * TAU - 1.2 + seed, z = r * (1 + .018 * Math.sin(q * 3 + seed) + .03 * (t - .5)); c[t ? 'lineTo' : 'moveTo'](x + Math.cos(q) * z, y + Math.sin(q) * z); } c.stroke(); } c.globalAlpha = 1; };
     const lead = (x0, y0, x1, y1) => { for (const [w, col] of [[3.8, 'rgba(241,231,211,.75)'], [1.3, INK]]) { c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x0, y0); c.quadraticCurveTo((x0 + x1) / 2 + (y1 - y0) * .08, (y0 + y1) / 2 - (x1 - x0) * .08, x1, y1); c.stroke(); } };
@@ -264,7 +268,6 @@ export function createUI(h, view, canvas) {
     }
     for (const n of notes) if (n.anchor) { const [x, y] = toScreen(...n.anchor), a = clamp((n.until - now) * 2, 0, 1); c.globalAlpha = a; const bx = clamp(x, n.x + 20, n.x + n.w - 20), by = n.y + n.h / 2 < y ? n.y + n.h - 4 : n.y + 4, R = clamp(cam.s * 1.1, 16, 60), l = Math.hypot(bx - x, by - y) || 1; lead(x + (bx - x) / l * R, y + (by - y) / l * R, bx, by); ring(x, y, R, 1, a); }
     if (picked) {
-      const p = picked.id && !picked.gone ? view.pos(picked.id) : null; if (p) { picked.x = p[0]; picked.y = p[1]; }
       const [x, y] = toScreen(picked.x, picked.y), R = picked.r * cam.s, cw = card.offsetWidth, ch = card.offsetHeight, bx = clamp(x, picked.cx + 6, picked.cx + cw - 6), by = clamp(y, picked.cy + 20, picked.cy + ch - 20), l = Math.hypot(bx - x, by - y) || 1;
       if (l > R) lead(x + (bx - x) / l * R, y + (by - y) / l * R, bx, by); ring(x, y, R, picked.seed, 1, Math.min(1.08, (now - picked.at) * 4));
     }
@@ -473,7 +476,8 @@ export function createUI(h, view, canvas) {
   }
 
   // ---- frame ----
-  let slow = 0, quick = 0, sideAt = 0;
+  let slow = 0, quick = 0, sideAt = 0, seenAt = 0;
+  const write = (e, t) => { if (e.textContent !== t) e.textContent = t; };
   function frame({ dt, now: t }) {
     now = t; if (hostOf() !== shownHost) arrive2(); if (catchup()) return;
     sound.frame(h.sim, now, h.speed);
@@ -483,15 +487,17 @@ export function createUI(h, view, canvas) {
     if (tipEnd && now > tipEnd) hush();
     for (let i = notes.length - 1; i >= 0; i--) { const n = notes[i]; if (now > n.until || open) { n.d.classList.remove('on'); if (now > n.until + .6 || open) { n.d.remove(); notes.splice(i, 1); } } else { setNote(n); if (now > n.until - .5) n.d.classList.remove('on'); } }
     drawInk();
+    if (!document.body.matches('.rest, .bare')) seenAt = now;
+    const shown = now - seenAt < 1.5; // the slips have not faded out
     if (now - quick > .22) {
       quick = now; const S = h.sim.state;
-      purseN.textContent = Math.floor(S.vigour).toLocaleString('en'); purseR.textContent = `vigour +${(S.rate ?? 0).toFixed(1)}`; age.textContent = clock(S.t / TPS);
+      write(purseN, Math.floor(S.vigour).toLocaleString('en')); write(purseR, `vigour +${(S.rate ?? 0).toFixed(1)}`); write(age, clock(S.t / TPS));
       restock(); askAgain();
-      if (open === 'map') drawMap(); else if (open !== 'guide') { const w = chartC.clientWidth; if (w) { chartC.style.height = w + 'px'; drawChart(sheetOf(chartC, w, w, dpr), w, w, h.sim, { sel: picked?.strain, marks: now < marksUntil ? chartMarks : [], bottles: h.sim.state.vials.filter((v) => v.from === hostOf()) }); } }
+      if (open === 'map') drawMap(); else if (open !== 'guide' && shown) { const w = chartC.clientWidth; if (w) { chartC.style.height = w + 'px'; drawChart(sheetOf(chartC, w, w, dpr), w, w, h.sim, { sel: picked?.strain, marks: now < marksUntil ? chartMarks : [], bottles: h.sim.state.vials.filter((v) => v.from === hostOf()) }); } }
     }
     if (now - slow > 1) { slow = now; const v = weigh(); if (now - sideAt > 20 || !past.length) { sideAt = now; past.push({ v: v.slice() }); if (past.length > 12) past.shift(); } weigh.v = v; dressBook(); dressTrip(); teach(); }
     if (weigh.v) { const k = 1 - Math.exp(-dt * 1.5); for (let i = 0; i < 5; i++) shownSides[i] += (weigh.v[i] - shownSides[i]) * k; }
-    if (frame.n = (frame.n ?? 0) + 1, frame.n % 6 === 0) { if (!open) drawSides(sidesC, sidesC.clientWidth, sidesC.clientHeight); else if (small && open === 'map') drawSides(sides2, sides2.clientWidth, 170); }
+    if (frame.n = (frame.n ?? 0) + 1, frame.n % 6 === 0) { if (!open && shown) drawSides(sidesC, sidesC.clientWidth, sidesC.clientHeight); else if (small && open === 'map') drawSides(sides2, sides2.clientWidth, 170); }
   }
   function events(list) { sound.events(list, h.sim); for (const e of list) { if (e.type === 'plate') { book.classList.remove('fresh'); void book.offsetWidth; book.classList.add('fresh'); } jot(e); } }
   function resize(w, hh, d) { const first = vw === 1, k = cam.s / fit; vw = w; vh = hh; dpr = d; small = w <= 760; fit = Math.max(vw / W, vh / H); cam.s = first ? fit : fit * k; hold(); for (const q of panEls.values()) q.sig = ''; inked = true; if (open === 'guide') showPlate(); if (open === 'map') drawMap(); }

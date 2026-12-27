@@ -28,7 +28,7 @@ export function makePost(gl) {
       if (W === w && H === h) return; w = W; h = H;
       scene?.dispose(); chain.forEach((c) => c.dispose()); chain = [];
       const clamp = { wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping };
-      scene = target(w, h, { ...clamp, samples: 4, depthBuffer: true });
+      scene = target(w, h, { ...clamp, samples: 4, depthBuffer: true, resolveDepthBuffer: false });
       for (let k = 0, a = w >> 1, b = h >> 1; k < 6 && b > 4; k++, a >>= 1, b >>= 1) chain.push(target(Math.max(1, a), Math.max(1, b), clamp));
       last.uniforms.uRes.value.set(w, h);
     },
