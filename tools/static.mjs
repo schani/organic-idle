@@ -9,13 +9,13 @@ const TYPES = {
   '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.md': 'text/plain',
 };
 
-export function serve(port = 0) {
+export function serve(port = 0, root = ROOT) {
   const server = http.createServer(async (req, res) => {
     try {
       if (req.url === '/favicon.ico') { res.writeHead(204); return res.end(); }
       const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-      let file = path.join(ROOT, rel);
-      if (file !== ROOT && !file.startsWith(ROOT + path.sep)) throw 0;
+      let file = path.join(root, rel);
+      if (file !== root && !file.startsWith(root + path.sep)) throw 0;
       if ((await stat(file)).isDirectory()) {
         if (!rel.endsWith('/')) { res.writeHead(302, { location: rel + '/' }); return res.end(); }
         file = path.join(file, 'index.html');

@@ -22,7 +22,7 @@ export function startHost({ module, frame, onEvents = () => {} }) {
   const botRng = makeRng(99);
   const botTicks = Math.max(1, Math.round((meta.botEvery ?? 5) * tps));
 
-  let sim, ticks = 0, owed = 0, last = performance.now(), hiddenAt = 0, lastSave = 0;
+  let sim, ticks = 0, owed = 0, last = performance.now(), due = 0, hiddenAt = 0, lastSave = last;
 
   const boot = () => {
     if (stored) {
@@ -38,6 +38,7 @@ export function startHost({ module, frame, onEvents = () => {} }) {
   const h = {
     get sim() { return sim; },
     speed: num('speed', 1),
+    quality: 1, // share of the full resolution to draw at, each way; falls on a machine that cannot keep up
     catchup: null, // { done, total } in sim seconds while fast-forwarding
     stats: { fps: 60, tickMs: 0, frameMs: 0 },
     ready: false,
@@ -61,7 +62,25 @@ export function startHost({ module, frame, onEvents = () => {} }) {
     if (bot && ++ticks % botTicks === 0) bot(sim, botRng);
   }
 
+  // Fewer pixels rather than fewer frames. Tries more again now and then, each time it fails a longer while later.
+  let seen = 0, late = 0, wait = 60000, triedAt = last;
+  function pace(gap, wanted, now) {
+    if (debug || h.catchup || gap > 1000) return;
+    seen++; if (gap > wanted * 1.4) late++;
+    if (seen < 120) return;
+    if (late > 30 && h.quality > 0.5) { if (now - triedAt < 20000) wait = Math.min(wait * 2, 3600000); h.quality = Math.max(0.5, h.quality * 0.85); triedAt = now; }
+    else if (late < 4 && h.quality < 1 && now - triedAt > wait) { h.quality = Math.min(1, h.quality / 0.85); triedAt = now; }
+    seen = late = 0;
+  }
+
+  let frames = 0;
   function loop(now) {
+    requestAnimationFrame(loop);
+    // 60 frames a second on faster screens too, 30 beside a window that is being worked in
+    const wanted = debug || document.hasFocus() ? 1000 / 60 : 1000 / 30;
+    if (now < due - 3) return;
+    due = due + wanted < now ? now + wanted : due + wanted;
+    pace(now - last, wanted, now);
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     h.stats.fps += ((1 / Math.max(dt, 1e-3)) - h.stats.fps) * 0.05;
@@ -73,6 +92,7 @@ export function startHost({ module, frame, onEvents = () => {} }) {
       while (c.done < c.total && performance.now() - t0 < budget) { step(); c.done += 1 / tps; }
       sim.drainEvents();
       if (c.done >= c.total || now - c.wall > c.limit) h.catchup = null;
+      else if (++frames > 20 && frames % 4) return; // time flies faster when little of it is drawn
     } else {
       h.ready = true;
       owed += dt * h.speed * tps;
@@ -83,12 +103,11 @@ export function startHost({ module, frame, onEvents = () => {} }) {
       if (n) h.stats.tickMs += ((performance.now() - t0) / n - h.stats.tickMs) * 0.05;
       const ev = sim.drainEvents();
       if (ev.length) onEvents(ev, h);
-      if (now - lastSave > 15000) { lastSave = now; h.save(); }
+      if (now - lastSave > 60000) { lastSave = now; (window.requestIdleCallback ?? setTimeout)(() => h.save()); }
     }
     const t1 = performance.now();
     frame(h, { dt, alpha, now: now / 1000 });
     h.stats.frameMs += (performance.now() - t1 - h.stats.frameMs) * 0.05;
-    requestAnimationFrame(loop);
   }
 
   document.addEventListener('visibilitychange', () => {
